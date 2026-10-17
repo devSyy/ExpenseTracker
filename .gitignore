@@ -29,3 +29,4 @@ expense-dashboard-data.json
 expense-dashboard.html
 _src_tmp.tgz
 scripts/_*.mjs
+sync/.wrangler

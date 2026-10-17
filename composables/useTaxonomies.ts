@@ -30,6 +30,7 @@ import {
   type PaymentTag,
   type TxType
 } from '~/utils/types'
+import { localOnly } from '~/utils/syncEngine'
 
 const categories = categoriesRepo.state
 const payments = paymentsRepo.state
@@ -475,7 +476,7 @@ function reorderPayments(orderedNames: string[]) {
   payments.value = next
 }
 
-function resetToDefaults() {
+function resetToDefaultsHere() {
   const fixed = new Set(DEFAULT_FIXED_CATEGORIES as readonly string[])
   categories.value = [
     ...DEFAULT_CATEGORIES.map((name) => ({ name, isFixed: fixed.has(name), hidden: false, type: '지출' as TxType, excludeFromCalc: DEFAULT_EXCLUDED_CATEGORIES.includes(name) })),
@@ -559,4 +560,9 @@ export function useTaxonomies() {
     FALLBACK_CATEGORY,
     FALLBACK_PAYMENT
   }
+}
+
+// 초기화는 이 기기에만 적용한다. 다른 기기 반영은 설정 > 기기 동기화의 '동기화 저장'으로 (utils/syncEngine.ts localOnly)
+function resetToDefaults(...args: Parameters<typeof resetToDefaultsHere>): ReturnType<typeof resetToDefaultsHere> {
+  return localOnly(() => resetToDefaultsHere(...args))
 }

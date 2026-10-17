@@ -12,6 +12,7 @@ import {
   type FamilyRole,
   type FamilyState
 } from '~/repositories/familyRepository'
+import { localOnly } from '~/utils/syncEngine'
 
 export type { FamilyMember, FamilyRole, FamilyState }
 export { ROLE_OPTIONS, roleEmoji, roleColor }
@@ -164,7 +165,7 @@ function moveMember(id: string, direction: -1 | 1) {
   state.value = { ...state.value, members: next }
 }
 
-function resetToDefaults() {
+function resetToDefaultsHere() {
   state.value = defaultFamilyState()
 }
 
@@ -206,4 +207,9 @@ export function useFamily() {
     roleEmoji,
     roleColor
   }
+}
+
+// 초기화는 이 기기에만 적용한다. 다른 기기 반영은 설정 > 기기 동기화의 '동기화 저장'으로 (utils/syncEngine.ts localOnly)
+function resetToDefaults(...args: Parameters<typeof resetToDefaultsHere>): ReturnType<typeof resetToDefaultsHere> {
+  return localOnly(() => resetToDefaultsHere(...args))
 }

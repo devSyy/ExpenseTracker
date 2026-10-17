@@ -1196,6 +1196,9 @@ const consumptionPaymentCount = computed(() => payments.value.length - savingsPa
       </section>
     </div>
 
+    <!-- 기기 동기화 -->
+    <SyncPanel @notify="notify" />
+
     <!-- 백업 / 복원 -->
     <section class="card">
       <div class="flex items-center justify-between mb-3 flex-wrap gap-2">

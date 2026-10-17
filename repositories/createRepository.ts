@@ -35,6 +35,17 @@ export interface Repository<T> {
   readonly key: string
 }
 
+/** 저장 키 → 리포지토리. 동기화 엔진이 원격 변경을 저장소에 쓴 뒤 화면 상태를 다시 읽을 때 쓴다. */
+const registry = new Map<string, Repository<unknown>>()
+
+/** 해당 키의 리포지토리 state를 저장소에서 다시 읽는다. 등록된 리포지토리가 없으면 false. */
+export function reloadRepository(key: string): boolean {
+  const repo = registry.get(key)
+  if (!repo) return false
+  repo.load()
+  return true
+}
+
 export function createRepository<T>(opts: RepositoryOptions<T>): Repository<T> {
   const initial = loadInitial(opts)
   const state = ref(initial) as Ref<T>
@@ -62,7 +73,9 @@ export function createRepository<T>(opts: RepositoryOptions<T>): Repository<T> {
     }
   }
 
-  return { state, load, save, reset, key: opts.key }
+  const repo: Repository<T> = { state, load, save, reset, key: opts.key }
+  registry.set(opts.key, repo as Repository<unknown>)
+  return repo
 }
 
 function loadInitial<T>(opts: RepositoryOptions<T>): T {

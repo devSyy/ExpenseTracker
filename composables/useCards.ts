@@ -10,6 +10,7 @@ import { useFamily } from '~/composables/useFamily'
 import { useTaxonomies } from '~/composables/useTaxonomies'
 import { PAYMENT_KINDS, type PaymentKind, type Transaction } from '~/utils/types'
 import { isLocalCurrencyTx } from '~/utils/localCurrency'
+import { localOnly } from '~/utils/syncEngine'
 
 export type { CardBenefitTier, CardItem, CardState }
 
@@ -416,7 +417,7 @@ function setBaseDate(date: string) {
   state.value = { ...state.value, baseDate: date }
 }
 
-function resetToDefaults() {
+function resetToDefaultsHere() {
   state.value = defaultCardState()
 }
 
@@ -450,4 +451,9 @@ export function useCards() {
     setBaseDate,
     resetToDefaults
   }
+}
+
+// 초기화는 이 기기에만 적용한다. 다른 기기 반영은 설정 > 기기 동기화의 '동기화 저장'으로 (utils/syncEngine.ts localOnly)
+function resetToDefaults(...args: Parameters<typeof resetToDefaultsHere>): ReturnType<typeof resetToDefaultsHere> {
+  return localOnly(() => resetToDefaultsHere(...args))
 }

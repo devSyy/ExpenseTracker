@@ -1,6 +1,7 @@
 // 자산 현황 컴포저블 — assetsRepo 위의 액션 레이어.
 import { computed } from 'vue'
 import { assetsRepo, defaultAssetsState } from '~/repositories/assetsRepository'
+import { localOnly } from '~/utils/syncEngine'
 
 export interface AssetCategoryDef {
   key: string
@@ -102,7 +103,7 @@ function removeRemark(idx: number) {
   state.value = { ...state.value, remarks: state.value.remarks.filter((_, i) => i !== idx) }
 }
 
-function resetToDefaults() {
+function resetToDefaultsHere() {
   state.value = defaultAssetsState()
 }
 
@@ -121,4 +122,9 @@ export function useAssets() {
     resetToDefaults,
     ASSET_CATEGORIES
   }
+}
+
+// 초기화는 이 기기에만 적용한다. 다른 기기 반영은 설정 > 기기 동기화의 '동기화 저장'으로 (utils/syncEngine.ts localOnly)
+function resetToDefaults(...args: Parameters<typeof resetToDefaultsHere>): ReturnType<typeof resetToDefaultsHere> {
+  return localOnly(() => resetToDefaultsHere(...args))
 }

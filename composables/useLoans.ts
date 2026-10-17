@@ -4,6 +4,7 @@ import { computed } from 'vue'
 import { loansRepo, defaultLoanState } from '~/repositories/loansRepository'
 import { useFamily } from '~/composables/useFamily'
 import { categoryColors } from '~/utils/chartTheme'
+import { localOnly } from '~/utils/syncEngine'
 
 export type RepaymentMethod = '원리금균등' | '원금균등' | '만기일시상환' | '리볼빙'
 export type LoanStatus = '정상' | '연체' | '휴면' | '만기'
@@ -225,7 +226,7 @@ function setBaseDate(date: string) {
   state.value = { ...state.value, baseDate: date }
 }
 
-function resetToDefaults() {
+function resetToDefaultsHere() {
   state.value = defaultLoanState()
 }
 
@@ -256,4 +257,9 @@ export function useLoans() {
     setBaseDate,
     resetToDefaults
   }
+}
+
+// 초기화는 이 기기에만 적용한다. 다른 기기 반영은 설정 > 기기 동기화의 '동기화 저장'으로 (utils/syncEngine.ts localOnly)
+function resetToDefaults(...args: Parameters<typeof resetToDefaultsHere>): ReturnType<typeof resetToDefaultsHere> {
+  return localOnly(() => resetToDefaultsHere(...args))
 }

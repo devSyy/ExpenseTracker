@@ -17,6 +17,7 @@ import { useFamily } from '~/composables/useFamily'
 import { flowKind, isCategoryExcluded } from '~/composables/useExpenses'
 import { storage } from '~/utils/storage'
 import type { Transaction } from '~/utils/types'
+import { localOnly } from '~/utils/syncEngine'
 
 const products = savingsProductsRepo.state
 const allHistory = savingsHistoryRepo.state
@@ -137,7 +138,7 @@ function saveInfo(): boolean {
   return savingsProductsRepo.save()
 }
 /** 선택된 상품의 입력값만 비운다 (id·이력은 유지, 저장은 하지 않는다) */
-function resetInfo() {
+function resetInfoHere() {
   Object.assign(info.value, defaultSavingsInfo())
 }
 
@@ -371,3 +372,8 @@ export function useSavings() {
 }
 
 export type { SavingsInfo, SavingsProduct, PaymentEntry }
+
+// 초기화는 이 기기에만 적용한다. 다른 기기 반영은 설정 > 기기 동기화의 '동기화 저장'으로 (utils/syncEngine.ts localOnly)
+function resetInfo(...args: Parameters<typeof resetInfoHere>): ReturnType<typeof resetInfoHere> {
+  return localOnly(() => resetInfoHere(...args))
+}

@@ -28,6 +28,7 @@ import type {
   PaymentMethod,
   Transaction
 } from '~/utils/types'
+import { localOnly } from '~/utils/syncEngine'
 
 interface Filters {
   year: 'all' | number
@@ -724,7 +725,7 @@ function registerDiscoveredTaxonomies(txs: Transaction[]) {
   for (const p of pays) tax.addPayment(p)
 }
 
-function reset() {
+function resetHere() {
   transactionsRepo.reset()   // 저장소도 함께 비운다 (autoPersist:false → storage.remove)
   warnings.value = []
   detectedColumns.value = {}
@@ -1434,7 +1435,7 @@ function exportSnapshot(): Record<string, unknown> {
   }
 }
 
-function clearStorage(): void {
+function clearStorageHere(): void {
   repoClearTransactions()
   fileName.value = ''
   lastSavedAt.value = null
@@ -1517,4 +1518,12 @@ export function useExpenses() {
     exportSnapshot,
     clearStorage
   }
+}
+
+// 초기화는 이 기기에만 적용한다. 다른 기기 반영은 설정 > 기기 동기화의 '동기화 저장'으로 (utils/syncEngine.ts localOnly)
+function reset(...args: Parameters<typeof resetHere>): ReturnType<typeof resetHere> {
+  return localOnly(() => resetHere(...args))
+}
+function clearStorage(...args: Parameters<typeof clearStorageHere>): ReturnType<typeof clearStorageHere> {
+  return localOnly(() => clearStorageHere(...args))
 }

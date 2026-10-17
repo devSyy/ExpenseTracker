@@ -8,7 +8,7 @@
 // - pull: seq 커서로 변경분을 받아 복호화 → shadow보다 새로운 것만 저장소에 반영 → 해당 리포지토리 다시 읽기.
 // - 410 RESYNC_REQUIRED(epoch 변경·GC 경과·커서 역전)면 전체 재동기화.
 import { nextTick, reactive, ref } from 'vue'
-import { storage, onStorageWrite, withoutWriteListeners } from './storage'
+import { storage, onStorageWrite } from './storage'
 import { reloadRepository } from '~/repositories/createRepository'
 import {
   applyChanges, clearSynced, configFor, extract, hashOf, isSyncedKey, syncedKeys, type Change
@@ -72,6 +72,13 @@ let retryTimer: ReturnType<typeof setTimeout> | null = null
 let backoff = 2000
 let running = false
 let capturing = 0
+/** 엔진이 원격 변경을 저장소에 쓰는 중 — 자기 쓰기를 로컬 변경으로 오인하지 않게 한다 */
+let applying = 0
+
+function applyingWrites<T>(fn: () => T): T {
+  applying++
+  try { return fn() } finally { applying-- }
+}
 
 export interface Reloader { reload: () => void; isDirty?: () => boolean }
 const reloaders = new Map<string, Reloader>()
@@ -92,8 +99,9 @@ class SyncHttpError extends Error {
 
 export async function initSync(api: string): Promise<void> {
   apiBase = api.replace(/\/+$/, '')
-  onStorageWrite((key) => {
-    if (!cfg || !keys || !isSyncedKey(key)) return
+  // 앱 공용 쓰기 감시(백업 변경 알림과 공유). 원격 변경 적용 중의 쓰기는 무시한다.
+  onStorageWrite((key: string) => {
+    if (applying > 0 || !cfg || !keys || !isSyncedKey(key)) return
     if (capturing > 0) {
       // 초기화 중의 쓰기 → 이 기기에만 적용하고 전파를 보류한다
       const h = heldKeys()
@@ -518,7 +526,7 @@ async function pullAll(): Promise<void> {
     }
 
     if (groups.size) {
-      const failed = withoutWriteListeners(() => {
+      const failed = applyingWrites(() => {
         for (const [key, changes] of groups) {
           const current = storage.getRaw(key) ?? undefined
           const next = applyChanges(configFor(key, current), current, changes)
@@ -628,7 +636,7 @@ async function fullResync(epoch: number, keepPending: boolean): Promise<void> {
 /** 동기화 대상 데이터와 shadow/outbox를 비운다 (미러 행 등 동기화 제외 항목은 남는다) */
 function clearLocalSyncedData(): void {
   const held = heldKeys()
-  withoutWriteListeners(() => {
+  applyingWrites(() => {
     for (const key of syncedKeys()) {
       if (held.has(key)) continue
       const current = storage.getRaw(key) ?? undefined

@@ -56,7 +56,16 @@ gtag('config', 'G-MV0LGVBHMB');`
       ]
     }
   },
+  runtimeConfig: {
+    public: {
+      // 동기화 API(Cloudflare Worker) 주소. 비어 있으면 동기화 기능이 꺼진다.
+      // 빌드 시 NUXT_PUBLIC_SYNC_API=https://expense-sync.<계정>.workers.dev 로 준다.
+      syncApi: process.env.NUXT_PUBLIC_SYNC_API || ''
+    }
+  },
   typescript: {
+    // sync/ 는 Cloudflare Worker 프로젝트(별도 tsconfig·의존성) — 앱 타입 검사에서 뺀다
+    tsConfig: { exclude: ['../sync'] },
     strict: true,
     typeCheck: false
   },
