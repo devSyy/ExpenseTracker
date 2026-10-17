@@ -9,6 +9,8 @@ import { useExpenses } from '~/composables/useExpenses'
 import { useFamily } from '~/composables/useFamily'
 import { downloadBackup } from '~/utils/backup'
 import { withBackupHint } from '~/utils/backupHint'
+import { useRecurring } from '~/composables/useRecurring'
+import { useBackupAutomation } from '~/composables/useBackupAutomation'
 
 // 수입/지출 관리 ↔ 대시보드 미러링 감시자는 useIncomeExpense 모듈을 불러오는 시점에 등록된다.
 // 어느 페이지로 진입하든 미러링이 살아 있도록 레이아웃에서 한 번 호출해 둔다.
@@ -42,6 +44,7 @@ onBeforeUnmount(() => { if (backupTimer) clearTimeout(backupTimer) })
 // 편집 즉시 저장(autoPersist)으로 바꾸는 게 아니라 "이동 시점 저장"이다.
 // 변경이 없으면 저장소를 다시 쓰지 않는다 (빈 메모리로 저장된 데이터를 덮어쓰는 사고 방지).
 const router = useRouter()
+const route = useRoute()
 const navToast = ref<{ kind: 'ok' | 'err'; text: string } | null>(null)
 let navToastTimer: ReturnType<typeof setTimeout> | undefined
 function showNavToast(kind: 'ok' | 'err', text: string) {
@@ -69,6 +72,34 @@ const removeSaveGuard = router.beforeEach((to, from) => {
   // 저장 결과와 무관하게 이동은 막지 않는다
 })
 onBeforeUnmount(() => { removeSaveGuard(); if (navToastTimer) clearTimeout(navToastTimer) })
+
+// ── 정기 거래 자동 입력 + 백업 자동화 ──
+// 앱을 열 때(그리고 탭으로 돌아올 때) 도래한 정기 거래를 만들고, 자동 백업 간격이 지났으면 폴더에 백업한다.
+const recurring = useRecurring()
+const backupAuto = useBackupAutomation()
+function runStartupTasks() {
+  try {
+    const r = recurring.runDue({ onlyAuto: true })
+    if (r.created > 0) showNavToast('ok', `정기 거래 ${r.created}건을 자동 입력했습니다`)
+  } catch { /* 정기 거래 실패가 앱 사용을 막지 않는다 */ }
+  void backupAuto.maybeAutoBackup()
+}
+let lastTaskDay = ''
+function onVisible() {
+  if (document.visibilityState !== 'visible') return
+  const day = new Date().toDateString()
+  if (day === lastTaskDay) return
+  lastTaskDay = day
+  runStartupTasks()
+}
+onMounted(() => {
+  lastTaskDay = new Date().toDateString()
+  runStartupTasks()
+  // 시작 작업(정기 거래 자동 입력 등)이 끝난 뒤부터 데이터 변경을 감시한다
+  nextTick(() => backupAuto.startChangeTracking())
+  document.addEventListener('visibilitychange', onVisible)
+})
+onBeforeUnmount(() => document.removeEventListener('visibilitychange', onVisible))
 const {
   familyName,
   setFamilyName,
@@ -212,6 +243,35 @@ const navSub = 'block px-3 py-1.5 rounded-md text-xs text-slate-500 hover:text-s
       >{{ navToast.text }}</div>
     </transition>
 
+
+    <!-- 데이터 변경 직후 백업 알림 (설정 > 백업·복원 페이지 자신에서는 띄우지 않는다) -->
+    <div v-if="backupAuto.changeAlert.value && route.path !== '/settings'"
+      class="fixed bottom-4 right-4 z-40 max-w-sm rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 shadow text-xs text-emerald-900 space-y-2" role="alert">
+      <p>데이터가 변경되었습니다. 이 브라우저에만 저장되므로 백업해 두세요.</p>
+      <div class="flex gap-2">
+        <button type="button" class="x-btn-sm" @click="onQuickBackup()">지금 백업</button>
+        <NuxtLink to="/settings" class="x-btn-sm">설정</NuxtLink>
+        <button type="button" class="x-btn-sm" @click="backupAuto.dismissChangeAlert()">닫기</button>
+      </div>
+    </div>
+
+    <!-- 백업 리마인더 / 폴더 권한 재확인 -->
+    <div v-else-if="backupAuto.needsPermission.value || backupAuto.reminder.value !== 'none'"
+      class="fixed bottom-4 right-4 z-40 max-w-sm rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 shadow text-xs text-amber-900 space-y-2" role="status">
+      <template v-if="backupAuto.needsPermission.value">
+        <p>자동 백업 폴더 접근 권한을 다시 허용해야 합니다.</p>
+        <button type="button" class="x-btn-sm" @click="backupAuto.grantPermission()">허용하고 지금 백업</button>
+      </template>
+      <template v-else>
+        <p>{{ backupAuto.reminder.value === 'never' ? '아직 백업한 적이 없습니다.' : `마지막 백업이 ${backupAuto.lastBackupDays.value}일 전입니다.` }} 데이터는 이 브라우저에만 저장돼 있어요.</p>
+        <div class="flex gap-2">
+          <button type="button" class="x-btn-sm" @click="onQuickBackup(); backupAuto.reload()">지금 백업</button>
+          <NuxtLink to="/settings" class="x-btn-sm">설정</NuxtLink>
+          <button type="button" class="x-btn-sm" @click="backupAuto.snoozeToday()">오늘은 닫기</button>
+        </div>
+      </template>
+    </div>
+
     <!-- 사이드바 -->
     <!-- 모바일: 슬라이드 오버레이 / 데스크톱: sticky + 폭 토글 -->
     <aside
@@ -354,6 +414,19 @@ const navSub = 'block px-3 py-1.5 rounded-md text-xs text-slate-500 hover:text-s
           <span class="collapsible-text">수입/지출</span>
         </NuxtLink>
 
+        <NuxtLink to="/recurring" :class="navItem" active-class="bg-brand-50 text-brand-700 font-semibold" title="정기 거래">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="flex-shrink-0"><path d="M21 12a9 9 0 1 1-3-6.7"/><polyline points="21 3 21 9 15 9"/></svg>
+          <span class="collapsible-text">정기 거래</span>
+        </NuxtLink>
+        <NuxtLink to="/rules" :class="navItem" active-class="bg-brand-50 text-brand-700 font-semibold" title="분류 규칙">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="flex-shrink-0"><path d="M3 5h18l-7 8v6l-4-2v-4z"/></svg>
+          <span class="collapsible-text">분류 규칙</span>
+        </NuxtLink>
+        <NuxtLink to="/tags" :class="navItem" active-class="bg-brand-50 text-brand-700 font-semibold" title="태그·영수증">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="flex-shrink-0"><path d="M20 12l-8 8-9-9V3h8z"/><circle cx="7.5" cy="7.5" r="1.5"/></svg>
+          <span class="collapsible-text">태그·영수증</span>
+        </NuxtLink>
+
         <NuxtLink to="/spending-goals" :class="navItem" active-class="bg-brand-50 text-brand-700 font-semibold" title="지출 목표/추이">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="flex-shrink-0"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.5"/></svg>
           <span class="collapsible-text">지출 목표/추이</span>
@@ -374,6 +447,8 @@ const navSub = 'block px-3 py-1.5 rounded-md text-xs text-slate-500 hover:text-s
             <NuxtLink to="/assets" :class="navSub" active-class="bg-brand-50 text-brand-700 font-semibold">자산 현황</NuxtLink>
             <NuxtLink to="/savings" :class="navSub" active-class="bg-brand-50 text-brand-700 font-semibold">예금/적금</NuxtLink>
             <NuxtLink to="/loans" :class="navSub" active-class="bg-brand-50 text-brand-700 font-semibold">대출</NuxtLink>
+            <NuxtLink to="/savings-goals" :class="navSub" active-class="bg-brand-50 text-brand-700 font-semibold">저축 목표</NuxtLink>
+            <NuxtLink to="/car-plan" :class="navSub" active-class="bg-brand-50 text-brand-700 font-semibold">차량 구매</NuxtLink>
             <NuxtLink to="/cards" :class="navSub" active-class="bg-brand-50 text-brand-700 font-semibold">카드</NuxtLink>
           </div>
         </div>
@@ -387,6 +462,7 @@ const navSub = 'block px-3 py-1.5 rounded-md text-xs text-slate-500 hover:text-s
           <div class="ml-7 mt-1 space-y-0.5 collapsible-section">
             <NuxtLink to="/contracts" :class="navSub" active-class="bg-brand-50 text-brand-700 font-semibold">계약 관리</NuxtLink>
             <NuxtLink to="/anniversaries" :class="navSub" active-class="bg-brand-50 text-brand-700 font-semibold">기념일 관리</NuxtLink>
+            <NuxtLink to="/calendar" :class="navSub" active-class="bg-brand-50 text-brand-700 font-semibold">만기·납부 캘린더</NuxtLink>
           </div>
         </div>
 
@@ -395,10 +471,10 @@ const navSub = 'block px-3 py-1.5 rounded-md text-xs text-slate-500 hover:text-s
           <span class="collapsible-text">사용법</span>
         </NuxtLink>
 
-        <span :class="navItemDisabled" title="보고서 (준비 중)">
+        <NuxtLink to="/report" :class="navItem" active-class="bg-brand-50 text-brand-700 font-semibold" title="보고서">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="flex-shrink-0"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="9" y1="13" x2="15" y2="13"/><line x1="9" y1="17" x2="15" y2="17"/></svg>
           <span class="collapsible-text">보고서</span>
-        </span>
+        </NuxtLink>
 
         <NuxtLink to="/settings" :class="navItem" active-class="bg-brand-50 text-brand-700 font-semibold" title="설정">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="flex-shrink-0"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.31.07.62.21.91.42l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82z"/></svg>

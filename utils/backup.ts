@@ -1,6 +1,8 @@
 // 백업 모듈 — 모든 도메인의 저장소 키를 단일 JSON으로 묶거나 풀어낸다.
 // Storage 계층만 사용하고 도메인 로직에는 의존하지 않는다.
 import { storage, APP_STORAGE_KEYS } from './storage'
+import { writeBackupMeta } from './backupMeta'
+import { isCarKey, mergeCarRaw, normalizeCarRaw } from './carData'
 
 export interface BackupPayload {
   version: number
@@ -46,6 +48,7 @@ export function downloadBackup(filename?: string, liveData: Record<string, unkno
   a.download = filename || `expense-tracker-backup-${stamp}.json`
   a.click()
   URL.revokeObjectURL(url)
+  writeBackupMeta({ lastBackupAt: new Date().toISOString(), snoozedAt: '' })
 }
 
 export type ImportStrategy = 'replace' | 'merge'
@@ -86,6 +89,16 @@ export function importFromJSON(json: string, strategy: ImportStrategy = 'replace
     // 알 수 없는 키는 건너뜀 (안전)
     if (!(APP_STORAGE_KEYS as readonly string[]).includes(key)) {
       result.skipped++
+      continue
+    }
+    // 차량 데이터는 일반 키처럼 그대로 덮거나 spread 하지 않는다:
+    //  - 복원 값은 검증·정규화 후 저장 (손상된 값이 화면을 깨뜨리지 못하게)
+    //  - 병합은 견적·체크리스트·후보를 id 기준으로 합친다 (일반 객체 spread 는 배열을 통째로 덮는다)
+    if (isCarKey(key)) {
+      const next = strategy === 'replace' ? normalizeCarRaw(key, value) : mergeCarRaw(key, storage.getRaw(key), value)
+      if (next == null) { result.skipped++; continue }
+      const ok = storage.set(key, next)
+      ok ? result.imported++ : result.errors.push(`저장 실패: ${key}`)
       continue
     }
     if (strategy === 'replace') {

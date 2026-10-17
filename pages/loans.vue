@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { formatGrouped } from '~/utils/format'
+import { formatGrouped, todayYmd } from '~/utils/format'
 // 대출 현황 페이지 (목업 기반 고도화)
 // 헤더 → KPI 4장(액센트 바) → 내역 테이블(전폭) → [잔액 비중 | 상환 스케줄] → [금리 현황 | 대출 요약]
 // 차트는 Chart.js 대신 SVG/CSS로 그린다: 값·범례가 항상 화면에 보이고 의존성이 줄어든다.
@@ -48,14 +48,14 @@ const editingId = ref<string | null>(null)
 const editDraft = reactive<Loan>({
   id: '', type: '', institution: '', product: '',
   balance: 0, limit: 0, rate: 0, repaymentMethod: '원리금균등',
-  maturityDate: '', monthlyPayment: 0, status: '정상', note: ''
+  maturityDate: '', monthlyPayment: 0, payDay: null, status: '정상', note: ''
 })
 const adding = ref(false)
 function blankDraft(): Omit<Loan, 'id'> {
   return {
     type: '주택담보대출', institution: '', product: '',
     balance: 0, limit: 0, rate: 0, repaymentMethod: '원리금균등',
-    maturityDate: new Date().toISOString().slice(0, 10), monthlyPayment: 0, status: '정상', note: ''
+    maturityDate: todayYmd(), monthlyPayment: 0, payDay: null, status: '정상', note: ''
   }
 }
 const newDraft = reactive<Omit<Loan, 'id'>>(blankDraft())
@@ -65,19 +65,34 @@ const REPAYMENT_OPTIONS = ['원리금균등', '원금균등', '만기일시상�
 const STATUS_OPTIONS = ['정상', '연체', '휴면', '만기']
 const TYPE_OPTIONS = [...LOAN_TYPES]
 
+// 추가·수정은 표 위 폼 하나로 처리한다 (표 안 인라인 입력은 좁아서 보기 어려웠음)
+const formOpen = computed(() => adding.value || editingId.value !== null)
+const activeDraft = computed(() => (editingId.value ? editDraft : newDraft))
+function submitForm() { editingId.value ? commitEdit() : onAdd() }
+function cancelForm() { editingId.value = null; adding.value = false }
+
+/** 상환일: 1~31 정수만 인정, 아니면 null */
+function normPayDay(v: unknown): number | null {
+  const n = Math.floor(Number(v))
+  return Number.isFinite(n) && n >= 1 && n <= 31 ? n : null
+}
+
 function openAdd() {
+  editingId.value = null
   adding.value = true
   tableCard.value?.scrollIntoView({ behavior: 'smooth', block: 'start' })
 }
 function startEdit(loan: Loan) {
+  adding.value = false
   editingId.value = loan.id
-  Object.assign(editDraft, loan)
+  Object.assign(editDraft, { payDay: null }, loan)
+  tableCard.value?.scrollIntoView({ behavior: 'smooth', block: 'start' })
 }
 function cancelEdit() { editingId.value = null }
 function commitEdit() {
   if (!editingId.value) return
   if (!editDraft.type) { notify('err', '구분을 입력하세요'); return }
-  updateLoan(editingId.value, { ...editDraft })
+  updateLoan(editingId.value, { ...editDraft, payDay: normPayDay(editDraft.payDay) })
   editingId.value = null
   notify('ok', withBackupHint('수정되었습니다'))
 }
@@ -95,7 +110,7 @@ function onRemoveAll() {
 }
 function onAdd() {
   if (!newDraft.type || !newDraft.institution) { notify('err', '구분과 금융기관을 입력하세요'); return }
-  addLoan({ ...newDraft })
+  addLoan({ ...newDraft, payDay: normPayDay(newDraft.payDay) })
   Object.assign(newDraft, blankDraft())
   adding.value = false
   notify('ok', withBackupHint('대출이 추가되었습니다'))
@@ -254,9 +269,10 @@ function rateBarPct(rate: number): number {
 
     <!-- 대출 내역 (전폭) -->
     <section ref="tableCard" class="card scroll-mt-4">
-      <div class="flex items-center justify-between flex-wrap gap-2 mb-3">
-        <h3 class="font-bold text-slate-900">
-          대출 내역 <span class="text-slate-400 font-medium text-xs">· {{ visibleLoans.length }}건</span>
+      <div class="flex items-center justify-between flex-wrap gap-2 mb-4">
+        <h3 class="text-lg font-extrabold text-slate-900 flex items-center gap-2">
+          대출 내역
+          <span class="count-pill">{{ visibleLoans.length }}건</span>
         </h3>
         <div class="flex items-center gap-2">
           <button
@@ -265,139 +281,170 @@ function rateBarPct(rate: number): number {
             :disabled="visibleLoans.length === 0"
             @click="onRemoveAll"
           >전체 삭제</button>
-          <button v-if="!adding" type="button" class="btn-primary" @click="openAdd">+ 대출 추가</button>
+          <button v-if="!formOpen" type="button" class="btn-primary" @click="openAdd">+ 대출 추가</button>
         </div>
       </div>
 
-      <div class="overflow-x-auto">
-        <table class="min-w-full text-[13px] tabular-nums">
+      <!-- 추가 / 수정 폼 -->
+      <form v-if="formOpen" class="form-panel" @submit.prevent="submitForm">
+        <div class="flex items-center justify-between mb-3">
+          <b class="text-sm text-slate-900">{{ editingId ? '대출 수정' : '새 대출 추가' }}</b>
+          <button type="button" class="text-xs text-slate-500 hover:text-slate-800" @click="cancelForm">닫기 ✕</button>
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-x-4 gap-y-3">
+          <label class="fld">
+            <span>구분</span>
+            <select v-model="activeDraft.type" class="form-input-md">
+              <option v-for="t in TYPE_OPTIONS" :key="t" :value="t">{{ t }}</option>
+            </select>
+          </label>
+          <label class="fld">
+            <span>금융기관</span>
+            <input v-model="activeDraft.institution" type="text" class="form-input-md" placeholder="A은행" />
+          </label>
+          <label class="fld lg:col-span-2">
+            <span>대출 상품</span>
+            <input v-model="activeDraft.product" type="text" class="form-input-md" placeholder="상품명" />
+          </label>
+
+          <div class="fld">
+            <span>대출 잔액</span>
+            <div class="relative">
+              <CommaInput v-model="activeDraft.balance" placeholder="0" class="form-input-md num tabular-nums" />
+              <i class="sfx">원</i>
+            </div>
+            <KoAmount :value="activeDraft.balance" />
+          </div>
+          <div class="fld">
+            <span>대출 한도</span>
+            <div class="relative">
+              <CommaInput v-model="activeDraft.limit" placeholder="0" class="form-input-md num tabular-nums" />
+              <i class="sfx">원</i>
+            </div>
+            <KoAmount :value="activeDraft.limit" />
+          </div>
+          <div class="fld">
+            <span>월 상환액 (예상)</span>
+            <div class="relative">
+              <CommaInput v-model="activeDraft.monthlyPayment" placeholder="0" class="form-input-md num tabular-nums" />
+              <i class="sfx">원</i>
+            </div>
+            <KoAmount :value="activeDraft.monthlyPayment" />
+          </div>
+          <label class="fld">
+            <span>상환일 (매월, 선택)</span>
+            <input v-model.number="activeDraft.payDay" type="number" min="1" max="31" class="form-input-md text-right tabular-nums" placeholder="만기일의 일자" />
+          </label>
+          <div class="fld">
+            <span>금리 (연)</span>
+            <div class="relative">
+              <input v-model.number="activeDraft.rate" type="number" step="0.01" class="form-input-md num tabular-nums" />
+              <i class="sfx">%</i>
+            </div>
+          </div>
+
+          <label class="fld">
+            <span>상환방식</span>
+            <select v-model="activeDraft.repaymentMethod" class="form-input-md">
+              <option v-for="r in REPAYMENT_OPTIONS" :key="r" :value="r">{{ r }}</option>
+            </select>
+          </label>
+          <label class="fld">
+            <span>만기일</span>
+            <input v-model="activeDraft.maturityDate" type="date" class="form-input-md" />
+          </label>
+          <label class="fld">
+            <span>상태</span>
+            <select v-model="activeDraft.status" class="form-input-md">
+              <option v-for="s in STATUS_OPTIONS" :key="s" :value="s">{{ s }}</option>
+            </select>
+          </label>
+          <label class="fld">
+            <span>비고</span>
+            <input v-model="activeDraft.note" type="text" class="form-input-md" />
+          </label>
+        </div>
+        <div class="flex justify-end gap-2 mt-4">
+          <button type="button" class="btn-outline" @click="cancelForm">취소</button>
+          <button type="submit" class="btn-primary">{{ editingId ? '저장' : '추가' }}</button>
+        </div>
+      </form>
+
+      <!-- 빈 상태 -->
+      <div v-if="visibleLoans.length === 0 && !formOpen" class="py-14 text-center">
+        <div class="text-slate-500 text-sm">등록된 대출이 없습니다.</div>
+        <button type="button" class="btn-primary mt-3" @click="openAdd">+ 대출 추가</button>
+      </div>
+
+      <div v-if="visibleLoans.length > 0" class="overflow-x-auto rounded-xl border border-slate-200">
+        <table class="min-w-[56rem] w-full text-sm tabular-nums">
           <thead>
-            <tr class="text-xs text-slate-500">
+            <tr class="bg-slate-50 text-xs text-slate-500">
               <th class="th text-left">구분</th>
-              <th class="th text-left">금융기관</th>
               <th class="th text-left">대출 상품</th>
               <th class="th text-right">대출 잔액</th>
               <th class="th text-right">대출 한도</th>
               <th class="th text-right">금리</th>
               <th class="th text-left">상환방식</th>
               <th class="th text-right">만기일</th>
-              <th class="th text-right">월 상환액<br />(예상)</th>
-              <th class="th text-left">상태</th>
-              <th class="th text-left">비고</th>
+              <th class="th text-right">월 상환액 (예상)</th>
+              <th class="th text-center">상태</th>
               <th class="th w-20"></th>
             </tr>
           </thead>
           <tbody>
-            <!-- 추가 폼 -->
-            <tr v-if="adding" class="bg-brand-50/60">
-              <td class="py-1.5 px-1">
-                <select v-model="newDraft.type" class="form-input-xs w-full">
-                  <option v-for="t in TYPE_OPTIONS" :key="t" :value="t">{{ t }}</option>
-                </select>
+            <tr
+              v-for="loan in visibleLoans"
+              :key="loan.id"
+              :class="['loan-row', editingId === loan.id && 'is-editing', loan.status === '연체' && 'is-late']"
+            >
+              <td class="py-4 px-3"><span class="chip-type">{{ shortType(loan.type) }}</span></td>
+              <td class="py-4 px-3 min-w-[10rem]">
+                <div class="font-bold text-slate-900">{{ loan.product || '-' }}</div>
+                <div class="text-xs text-slate-500 mt-0.5">{{ loan.institution }}<template v-if="loan.note"> · {{ loan.note }}</template></div>
               </td>
-              <td class="py-1.5 px-1"><input v-model="newDraft.institution" type="text" class="form-input-xs w-full" placeholder="A은행" /></td>
-              <td class="py-1.5 px-1"><input v-model="newDraft.product" type="text" class="form-input-xs w-full" placeholder="상품명" /></td>
-              <td class="py-1.5 px-1"><input v-model.number="newDraft.balance" type="number" class="form-input-xs w-28 text-right" /></td>
-              <td class="py-1.5 px-1"><input v-model.number="newDraft.limit" type="number" class="form-input-xs w-28 text-right" /></td>
-              <td class="py-1.5 px-1"><input v-model.number="newDraft.rate" type="number" step="0.01" class="form-input-xs w-16 text-right" /></td>
-              <td class="py-1.5 px-1">
-                <select v-model="newDraft.repaymentMethod" class="form-input-xs w-full">
-                  <option v-for="r in REPAYMENT_OPTIONS" :key="r" :value="r">{{ r }}</option>
-                </select>
+              <td class="py-4 px-3 text-right min-w-[9rem]">
+                <div class="text-[15px] font-extrabold text-slate-900">{{ fmtKRW(loan.balance) }}<span class="unit">원</span></div>
+                <template v-if="loan.limit > 0">
+                  <div class="h-1.5 rounded-full bg-slate-100 overflow-hidden mt-1.5 ml-auto w-28">
+                    <div class="h-full rounded-full bg-orange-500" :style="{ width: Math.min(100, (loan.balance / loan.limit) * 100) + '%' }"></div>
+                  </div>
+                  <div class="text-[11px] text-slate-400 mt-0.5">한도 대비 {{ fmtPct(loan.balance / loan.limit) }}</div>
+                </template>
               </td>
-              <td class="py-1.5 px-1"><input v-model="newDraft.maturityDate" type="date" class="form-input-xs" /></td>
-              <td class="py-1.5 px-1"><input v-model.number="newDraft.monthlyPayment" type="number" class="form-input-xs w-24 text-right" /></td>
-              <td class="py-1.5 px-1">
-                <select v-model="newDraft.status" class="form-input-xs">
-                  <option v-for="s in STATUS_OPTIONS" :key="s" :value="s">{{ s }}</option>
-                </select>
+              <td class="py-4 px-3 text-right text-slate-600">{{ fmtKRW(loan.limit) }}<span class="unit">원</span></td>
+              <td class="py-4 px-3 text-right"><span class="rate-badge">{{ loan.rate.toFixed(2) }}%</span></td>
+              <td class="py-4 px-3 text-slate-600 whitespace-nowrap">{{ loan.repaymentMethod }}</td>
+              <td class="py-4 px-3 text-right whitespace-nowrap" :class="isMaturingSoon(loan) ? 'text-amber-700' : 'text-slate-700'">
+                <div :class="isMaturingSoon(loan) && 'font-bold'">{{ loan.maturityDate }}</div>
+                <div class="text-[11px] mt-0.5" :class="isMaturingSoon(loan) ? 'text-amber-600' : 'text-slate-400'">{{ loan.status === '만기' ? '만기' : fmtRemaining(monthsUntilMaturity(loan)) }}</div>
               </td>
-              <td class="py-1.5 px-1"><input v-model="newDraft.note" type="text" class="form-input-xs w-full" /></td>
-              <td class="py-1.5 px-1 text-center whitespace-nowrap">
-                <button type="button" class="btn-mini-primary" @click="onAdd">추가</button>
-                <button type="button" class="btn-mini ml-1" @click="adding = false">취소</button>
+              <td class="py-4 px-3 text-right font-extrabold text-slate-900">{{ loan.monthlyPayment > 0 ? fmtKRW(loan.monthlyPayment) : '-' }}<span v-if="loan.monthlyPayment > 0" class="unit">원</span>
+                <div v-if="loan.monthlyPayment > 0 && loan.payDay" class="text-[11px] font-medium text-slate-400 mt-0.5">매월 {{ loan.payDay }}일</div></td>
+              <td class="py-4 px-3 text-center"><span :class="['status-badge', statusClass(loan.status)]">{{ loan.status }}</span></td>
+              <td class="py-2 px-1 text-center whitespace-nowrap">
+                <button type="button" class="icon-btn" aria-label="수정" title="수정" @click="startEdit(loan)">
+                  <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4L19 9l-4-4L4 16v4zM13.5 6.5l4 4"/></svg>
+                </button>
+                <button type="button" class="icon-btn hover:text-rose-600" aria-label="삭제" title="삭제" @click="onRemove(loan.id)">
+                  <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14"/></svg>
+                </button>
               </td>
             </tr>
-
-            <!-- 빈 상태 -->
-            <tr v-if="visibleLoans.length === 0 && !adding">
-              <td colspan="12" class="py-12 text-center">
-                <div class="text-slate-500 text-sm">등록된 대출이 없습니다.</div>
-                <button type="button" class="btn-primary mt-3" @click="openAdd">+ 대출 추가</button>
-              </td>
-            </tr>
-
-            <!-- 데이터 행 -->
-            <template v-for="loan in visibleLoans" :key="loan.id">
-              <tr v-if="editingId !== loan.id" class="border-t border-slate-100 hover:bg-slate-50/60 transition-colors">
-                <td class="py-3 px-2"><span class="chip-type">{{ shortType(loan.type) }}</span></td>
-                <td class="py-3 px-2 text-slate-700 min-w-[5rem]">{{ loan.institution }}</td>
-                <td class="py-3 px-2 font-bold text-slate-900 min-w-[7rem]">{{ loan.product }}</td>
-                <td class="py-3 px-2 text-right">{{ fmtKRW(loan.balance) }}</td>
-                <td class="py-3 px-2 text-right text-slate-600">{{ fmtKRW(loan.limit) }}</td>
-                <td class="py-3 px-2 text-right text-slate-700">{{ loan.rate.toFixed(2) }}%</td>
-                <td class="py-3 px-2 text-slate-600 whitespace-nowrap">{{ loan.repaymentMethod }}</td>
-                <td
-                  class="py-3 px-2 text-right whitespace-nowrap"
-                  :class="isMaturingSoon(loan) ? 'text-amber-700 font-semibold' : 'text-slate-600'"
-                  :title="isMaturingSoon(loan) ? '1년 이내 만기' : undefined"
-                >{{ loan.maturityDate }}</td>
-                <td class="py-3 px-2 text-right font-bold text-slate-900">{{ loan.monthlyPayment > 0 ? fmtKRW(loan.monthlyPayment) : '-' }}</td>
-                <td class="py-3 px-2"><span :class="['status-badge', statusClass(loan.status)]">{{ loan.status }}</span></td>
-                <td class="py-3 px-2 text-slate-500 max-w-[8rem] truncate" :title="loan.note">{{ loan.note || '-' }}</td>
-                <td class="py-1 px-1 text-center whitespace-nowrap">
-                  <button type="button" class="icon-btn" aria-label="수정" title="수정" @click="startEdit(loan)">
-                    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4L19 9l-4-4L4 16v4zM13.5 6.5l4 4"/></svg>
-                  </button>
-                  <button type="button" class="icon-btn hover:text-rose-600" aria-label="삭제" title="삭제" @click="onRemove(loan.id)">
-                    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14"/></svg>
-                  </button>
-                </td>
-              </tr>
-              <tr v-else class="border-t border-slate-100 bg-amber-50/50">
-                <td class="py-1.5 px-1">
-                  <select v-model="editDraft.type" class="form-input-xs w-full">
-                    <option v-for="t in TYPE_OPTIONS" :key="t" :value="t">{{ t }}</option>
-                  </select>
-                </td>
-                <td class="py-1.5 px-1"><input v-model="editDraft.institution" type="text" class="form-input-xs w-full" /></td>
-                <td class="py-1.5 px-1"><input v-model="editDraft.product" type="text" class="form-input-xs w-full" /></td>
-                <td class="py-1.5 px-1"><input v-model.number="editDraft.balance" type="number" class="form-input-xs w-28 text-right" /></td>
-                <td class="py-1.5 px-1"><input v-model.number="editDraft.limit" type="number" class="form-input-xs w-28 text-right" /></td>
-                <td class="py-1.5 px-1"><input v-model.number="editDraft.rate" type="number" step="0.01" class="form-input-xs w-16 text-right" /></td>
-                <td class="py-1.5 px-1">
-                  <select v-model="editDraft.repaymentMethod" class="form-input-xs w-full">
-                    <option v-for="r in REPAYMENT_OPTIONS" :key="r" :value="r">{{ r }}</option>
-                  </select>
-                </td>
-                <td class="py-1.5 px-1"><input v-model="editDraft.maturityDate" type="date" class="form-input-xs" /></td>
-                <td class="py-1.5 px-1"><input v-model.number="editDraft.monthlyPayment" type="number" class="form-input-xs w-24 text-right" /></td>
-                <td class="py-1.5 px-1">
-                  <select v-model="editDraft.status" class="form-input-xs">
-                    <option v-for="s in STATUS_OPTIONS" :key="s" :value="s">{{ s }}</option>
-                  </select>
-                </td>
-                <td class="py-1.5 px-1"><input v-model="editDraft.note" type="text" class="form-input-xs w-full" /></td>
-                <td class="py-1.5 px-1 text-center whitespace-nowrap">
-                  <button type="button" class="btn-mini-primary" @click="commitEdit">저장</button>
-                  <button type="button" class="btn-mini ml-1" @click="cancelEdit">취소</button>
-                </td>
-              </tr>
-            </template>
           </tbody>
           <!-- 합계 -->
-          <tfoot v-if="visibleLoans.length > 0">
-            <tr class="bg-slate-50 font-extrabold text-slate-900">
-              <td class="py-3 px-2 rounded-l-lg" colspan="3">
+          <tfoot>
+            <tr class="bg-slate-50 font-extrabold text-slate-900 border-t-2 border-slate-200">
+              <td class="py-3.5 px-3" colspan="2">
                 합계 <span class="font-medium text-slate-400 text-xs">({{ visibleLoans.length }}건)</span>
               </td>
-              <td class="py-3 px-2 text-right">{{ fmtKRW(totalBalance) }}</td>
-              <td class="py-3 px-2 text-right">{{ fmtKRW(totalLimit) }}</td>
-              <td class="py-3 px-2 text-right">{{ weightedAvgRate.toFixed(2) }}%</td>
+              <td class="py-3.5 px-3 text-right">{{ fmtKRW(totalBalance) }}<span class="unit">원</span></td>
+              <td class="py-3.5 px-3 text-right">{{ fmtKRW(totalLimit) }}<span class="unit">원</span></td>
+              <td class="py-3.5 px-3 text-right">{{ weightedAvgRate.toFixed(2) }}%</td>
               <td></td>
               <td></td>
-              <td class="py-3 px-2 text-right">{{ fmtKRW(totalMonthlyPayment) }}</td>
-              <td colspan="3" class="rounded-r-lg"></td>
+              <td class="py-3.5 px-3 text-right">{{ fmtKRW(totalMonthlyPayment) }}<span class="unit">원</span></td>
+              <td colspan="2"></td>
             </tr>
           </tfoot>
         </table>
@@ -554,6 +601,9 @@ function rateBarPct(rate: number): number {
       </section>
     </div>
 
+    <!-- 상환 시뮬레이터 -->
+    <LoanSimulator />
+
     <!-- 안내 -->
     <p class="text-xs text-slate-500 flex items-start gap-1.5 px-1">
       <svg class="mt-0.5 flex-shrink-0" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
@@ -566,9 +616,27 @@ function rateBarPct(rate: number): number {
 .form-input-sm {
   @apply rounded-md border-slate-300 text-xs py-1.5 focus:border-brand-500 focus:ring-brand-500;
 }
-.form-input-xs {
-  @apply rounded border-slate-300 text-[11px] py-1 px-1.5 focus:border-brand-500 focus:ring-brand-500;
+.form-input-md {
+  /* 모든 입력칸 높이·좌우 여백·줄높이를 통일해 텍스트가 같은 위치에 오게 한다 */
+  @apply block w-full h-10 rounded-lg border-slate-300 text-sm leading-5 py-0 px-3 focus:border-brand-500 focus:ring-brand-500;
 }
+select.form-input-md { @apply pr-9; }              /* 드롭다운 화살표와 글자가 겹치지 않게 */
+input[type='date'].form-input-md { @apply pr-2; }
+.form-input-md::placeholder { @apply text-slate-400; }
+.form-input-md.num { @apply text-right pr-9; }   /* 숫자 입력: 오른쪽 정렬 + 단위(원, %) 자리 확보 */
+.form-panel {
+  @apply mb-4 rounded-xl border border-brand-200 bg-brand-50/50 p-4;
+}
+.fld { @apply flex flex-col gap-1; }
+.fld > span { @apply text-xs font-bold text-slate-500; }
+.sfx { @apply absolute right-3 top-0 h-10 flex items-center text-xs not-italic text-slate-400 pointer-events-none; }
+.count-pill { @apply px-2 py-0.5 rounded-full bg-slate-100 text-slate-500 text-xs font-bold; }
+.unit { @apply ml-0.5 text-[11px] font-medium text-slate-400; }
+.rate-badge { @apply inline-block px-2 py-0.5 rounded-md bg-teal-50 text-teal-700 text-xs font-bold; }
+.loan-row { @apply border-t border-slate-100 transition-colors hover:bg-slate-50/70; box-shadow: inset 3px 0 0 transparent; }
+.loan-row:first-child { @apply border-t-0; }
+.loan-row.is-late { box-shadow: inset 3px 0 0 rgb(220 38 38); }
+.loan-row.is-editing { @apply bg-amber-50/60; box-shadow: inset 3px 0 0 rgb(217 119 6); }
 
 /* 버튼 */
 .btn-primary {
@@ -576,12 +644,6 @@ function rateBarPct(rate: number): number {
 }
 .btn-outline {
   @apply inline-flex items-center gap-1.5 min-h-[40px] px-4 rounded-lg border border-slate-300 bg-white text-sm font-bold whitespace-nowrap hover:bg-slate-50 transition-colors disabled:opacity-40 disabled:cursor-not-allowed;
-}
-.btn-mini {
-  @apply px-2 py-0.5 rounded border border-slate-300 bg-white text-slate-600 text-xs hover:bg-slate-50;
-}
-.btn-mini-primary {
-  @apply px-2 py-0.5 rounded bg-brand-600 text-white text-xs hover:bg-brand-700;
 }
 .icon-btn {
   @apply inline-grid place-items-center w-8 h-9 rounded-md text-slate-400 hover:bg-slate-100 hover:text-slate-700 transition-colors;
@@ -603,7 +665,7 @@ function rateBarPct(rate: number): number {
 
 /* 테이블 */
 .th {
-  @apply py-2.5 px-2 font-bold leading-tight border-b border-slate-200 whitespace-nowrap;
+  @apply py-3 px-3 font-bold leading-tight border-b border-slate-200 whitespace-nowrap;
 }
 .chip-type {
   @apply inline-block px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-600 text-xs font-bold whitespace-nowrap;

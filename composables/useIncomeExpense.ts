@@ -8,6 +8,7 @@ import { useTaxonomies } from '~/composables/useTaxonomies'
 import { flowKind, isSavingsFlow, isCategoryExcluded } from '~/composables/useExpenses'
 import { deriveFields } from '~/utils/classify'
 import type { Transaction } from '~/utils/types'
+import { formatDate } from '~/utils/format'
 
 export type TxKind = '수입' | '지출'
 /** 항목 출처 — 'manual'은 사용자가 수기로 입력, 'dashboard'는 사용내역에서 가져옴 */
@@ -206,10 +207,13 @@ function syncMirrorToDashboard(): void {
     if (before === after) return               // 달라진 게 없으면 배열을 건드리지 않는다
 
     // 사용자가 대시보드에서 직접 켠 "지출 계산 제외"는 보존한다
-    const keptExcluded = new Map(existingMirrors.map((t) => [t.id, t.excluded === true]))
-    const merged = desired.map((t) =>
-      keptExcluded.get(t.id) === true ? { ...t, excluded: true } : t
-    )
+    // 원본 항목에서 오지 않는 필드(지역화폐 표시·환불 표식 등)도 기존 미러 행에서 그대로 이어받는다.
+    const oldById = new Map(existingMirrors.map((t) => [t.id, t]))
+    const merged = desired.map((t) => {
+      const old = oldById.get(t.id)
+      if (!old) return t
+      return { ...old, ...t, excluded: old.excluded === true ? true : t.excluded }
+    })
 
     transactionsRepo.state.value = [...current.filter((t) => !isIncomeExpenseMirror(t)), ...merged]
       .sort((a, b) => a.date.getTime() - b.date.getTime())
@@ -304,14 +308,14 @@ function importFromDashboard(
     for (const t of dashboardTxs) {
       const kind = dashboardKind(t)
       if (kind === null) continue
-      const ym = t.monthLabel || (t.date instanceof Date ? t.date.toISOString().slice(0, 7) : '')
+      const ym = t.monthLabel || (t.date instanceof Date ? formatDate(t.date).slice(0, 7) : '')
       if (!ym) continue
       const cat = (t.category ?? '').trim() || '기타'
       // 카테고리 기본 유형과 다른 거래(예: 수입 카테고리의 음수 = 지출)는 별도 그룹으로 분리한다.
       // 기본 유형과 같으면 예전 키(`연월::카테고리`)를 그대로 써서 이미 가져온 항목과 중복되지 않는다.
       const key = kind === kindOfCategory(cat) ? `${ym}::${cat}` : `${ym}::${cat}::${kind}`
       const dateStr = t.date instanceof Date && !isNaN(t.date.getTime())
-        ? t.date.toISOString().slice(0, 10) : ''
+        ? formatDate(t.date) : ''
       const g = groups.get(key) ?? { ym, category: cat, kind, amount: 0, count: 0, pms: new Set(), lastDate: '' }
       g.amount += Math.abs(Number(t.amount) || 0)
       g.count += 1
@@ -352,7 +356,7 @@ function importFromDashboard(
       if (kind === null) continue
       if (onlyNew && existingSourceIds.has(t.id)) { skipped++; continue }
       const dateStr = t.date instanceof Date && !isNaN(t.date.getTime())
-        ? t.date.toISOString().slice(0, 10) : String(t.date)
+        ? formatDate(t.date) : String(t.date)
       newEntries.push({
         id: `imp-${t.id}-${Date.now().toString(36)}`,
         date: dateStr,

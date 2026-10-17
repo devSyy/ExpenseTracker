@@ -10,6 +10,8 @@ export { txTableViewRepo, defaultTxTableView, TX_TABLE_VIEW_KEY } from './txTabl
 export type { TxTableView } from './txTableViewRepository'
 export { assetsRepo, defaultAssetsState } from './assetsRepository'
 export { loansRepo, defaultLoanState } from './loansRepository'
+export { carPlanRepo, defaultCarPlan, CAR_PLAN_KEY } from './carPlanRepository'
+export { carPurchaseRepo, defaultCarPurchase, CAR_PURCHASE_KEY } from './carPurchaseRepository'
 export { savingsInfoRepo, savingsHistoryRepo, savingsProductsRepo, defaultSavingsInfo } from './savingsRepository'
 export type { SavingsInfo, SavingsProduct, PaymentEntry } from './savingsRepository'
 export { cardsRepo, defaultCardState } from './cardsRepository'

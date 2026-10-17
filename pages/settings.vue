@@ -8,7 +8,10 @@ import { useIncomeExpense } from '~/composables/useIncomeExpense'
 import { useTaxonomies } from '~/composables/useTaxonomies'
 import { useLocalCurrency } from '~/composables/useLocalCurrency'
 import { downloadBackup, importFromJSON, type ImportStrategy } from '~/utils/backup'
-import { REFUND_CATEGORY, type PaymentTag, type TxType } from '~/utils/types'
+import {
+  REFUND_CATEGORY, PAYMENT_KINDS, PAYMENT_KIND_COLORS, PAYMENT_EXTRA_COLORS,
+  type PaymentKind, type PaymentTag, type TxType
+} from '~/utils/types'
 
 /** 안내 문구에서 쓰는 환불 카테고리 이름 (자동 배정에서 보호되는 카테고리) */
 const REFUND_CATEGORY_LABEL = REFUND_CATEGORY
@@ -43,6 +46,11 @@ const {
   reorderPayments,
   paymentTag,
   setPaymentTag,
+  paymentKind,
+  paymentColor,
+  hasCustomPaymentColor,
+  setPaymentKind,
+  setPaymentColor,
   paymentCategoryMap,
   paymentMappedCategory,
   setPaymentCategoryMap,
@@ -84,6 +92,8 @@ const CATEGORY_TYPE_OPTIONS: { type: TxType; title: string }[] = [
 const newPaymentName = ref('')
 /** 새 결제수단의 소비/저축 태그 */
 const newPaymentTag = ref<PaymentTag>('소비')
+/** 새 결제수단의 구분(신용카드/체크카드/계좌/기타) */
+const newPaymentKind = ref<PaymentKind>('신용카드')
 
 // ── 인라인 이름 편집 상태 ──
 const editingCategory = ref<string | null>(null)
@@ -194,11 +204,33 @@ function onRemoveCategory(name: string) {
 
 // ── 결제수단 액션 ──
 function onAddPayment() {
-  const r = addPayment(newPaymentName.value, newPaymentTag.value)
+  const r = addPayment(newPaymentName.value, newPaymentTag.value, newPaymentKind.value)
   if (!r.ok) { paymentError.value = r.reason ?? '추가 실패'; return notify('err', paymentError.value) }
   paymentError.value = ''
-  notify('ok', `${newPaymentTag.value} 결제수단 추가됨: ${newPaymentName.value.trim()}`)
+  notify('ok', `${newPaymentKind.value}(${newPaymentTag.value}) 결제수단 추가됨: ${newPaymentName.value.trim()}`)
   newPaymentName.value = ''
+}
+
+// ── 결제수단 구분(신용카드/체크카드/계좌/기타) · 색상 ──
+// 구분·색상은 표시·필터용이다. 색을 직접 지정하지 않으면 구분별 추천 색을 따라간다.
+// 카드 관리(/cards)는 연결된 결제수단의 구분·색을 그대로 가져다 쓴다.
+function onChangePaymentKind(name: string, kind: PaymentKind) {
+  if (paymentKind(name) === kind) return
+  setPaymentKind(name, kind)
+  notify('ok', `'${name}' 구분: ${kind}${hasCustomPaymentColor(name) ? '' : ' · 추천 색상 적용'}`)
+}
+function onChangePaymentColor(name: string, color: string) {
+  const r = setPaymentColor(name, color)
+  if (!r.ok) notify('err', r.reason ?? '색상 변경 실패')
+}
+function onResetPaymentColor(name: string) {
+  setPaymentColor(name, null)
+  notify('ok', `'${name}' 색상: ${paymentKind(name)} 추천 색으로 복귀`)
+}
+/** 색상 후보 — 이 구분의 추천 색 → 다른 구분 색 → 추가 추천 색 (중복 제거) */
+function colorChoices(name: string): string[] {
+  const own = PAYMENT_KIND_COLORS[paymentKind(name)]
+  return Array.from(new Set([own, ...Object.values(PAYMENT_KIND_COLORS), ...PAYMENT_EXTRA_COLORS]))
 }
 
 // ── 결제수단 태그(소비/저축) · 카테고리 매핑 ──
@@ -928,6 +960,13 @@ const consumptionPaymentCount = computed(() => payments.value.length - savingsPa
               @click="newPaymentTag = '저축'"
             >저축</button>
           </div>
+          <!-- 구분(신용카드/체크카드/계좌/기타) — 추천 색상이 함께 적용된다 -->
+          <label class="flex items-center gap-1.5">
+            <i class="pay-dot" :style="{ background: PAYMENT_KIND_COLORS[newPaymentKind] }" aria-hidden="true"></i>
+            <select v-model="newPaymentKind" class="map-select" aria-label="결제수단 구분">
+              <option v-for="k in PAYMENT_KINDS" :key="k" :value="k">{{ k }}</option>
+            </select>
+          </label>
           <input
             v-model="newPaymentName"
             type="text"
@@ -990,6 +1029,7 @@ const consumptionPaymentCount = computed(() => payments.value.length - savingsPa
                       @keydown.esc="cancelEditPayment"
                     />
                     <template v-else>
+                      <i class="pay-dot" :style="{ background: paymentColor(pm.name) }" :title="`${paymentKind(pm.name)} · ${paymentColor(pm.name)}`" aria-hidden="true"></i>
                       <button type="button" class="rw-name-text" :title="`${pm.name} — 클릭하여 이름 변경`" @click="startEditPayment(pm.name)">{{ pm.name }}</button>
                       <span class="rw-count" :title="`전체 거래의 ${pctOf(payUsage(pm.name), totalPaymentUsage)}%`">{{ payUsage(pm.name).toLocaleString('ko-KR') }}건<template v-if="payUsage(pm.name) > 0"> · {{ pctOf(payUsage(pm.name), totalPaymentUsage) }}%</template></span>
                       <span v-if="payUsage(pm.name) > 0" class="rw-mini" aria-hidden="true"><span :style="{ width: Math.max(4, pctOf(payUsage(pm.name), totalPaymentUsage)) + '%' }"></span></span>
@@ -1043,6 +1083,48 @@ const consumptionPaymentCount = computed(() => payments.value.length - savingsPa
                     >삭제</button>
                   </template>
                 </div>
+              </div>
+            </div>
+
+            <!-- 구분 · 색상: 구분을 바꾸면 추천 색이 따라가고, 색을 직접 고르면 그 색이 고정된다 -->
+            <div class="rw-kind">
+              <label class="text-[11px] text-slate-500 whitespace-nowrap">구분</label>
+              <div class="rw-seg" role="group" :aria-label="`${pm.name} 구분`">
+                <button
+                  v-for="k in PAYMENT_KINDS"
+                  :key="k"
+                  type="button"
+                  :class="{ on: paymentKind(pm.name) === k }"
+                  :style="paymentKind(pm.name) === k ? { background: PAYMENT_KIND_COLORS[k] } : undefined"
+                  @click="onChangePaymentKind(pm.name, k)"
+                >{{ k }}</button>
+              </div>
+              <label class="text-[11px] text-slate-500 whitespace-nowrap ml-1">색상</label>
+              <div class="pay-swatches" role="group" :aria-label="`${pm.name} 색상`">
+                <button
+                  v-for="(c, ci) in colorChoices(pm.name)"
+                  :key="c"
+                  type="button"
+                  :class="['pay-swatch', paymentColor(pm.name) === c ? 'on' : '']"
+                  :style="{ background: c }"
+                  :title="ci === 0 ? `${paymentKind(pm.name)} 추천 색 ${c}` : c"
+                  :aria-label="c"
+                  @click="onChangePaymentColor(pm.name, c)"
+                ></button>
+                <input
+                  type="color"
+                  class="pay-color-input"
+                  :value="paymentColor(pm.name)"
+                  title="직접 선택"
+                  @change="onChangePaymentColor(pm.name, ($event.target as HTMLInputElement).value)"
+                />
+                <button
+                  v-if="hasCustomPaymentColor(pm.name)"
+                  type="button"
+                  class="rw-btn"
+                  title="직접 지정한 색을 지우고 구분 추천 색으로 되돌립니다"
+                  @click="onResetPaymentColor(pm.name)"
+                >추천색</button>
               </div>
             </div>
 
@@ -1157,6 +1239,8 @@ const consumptionPaymentCount = computed(() => payments.value.length - savingsPa
         가져오기 직후 페이지가 자동으로 새로고침됩니다.
       </p>
     </section>
+
+    <BackupAutomationPanel />
 
     <!-- 안내 박스 -->
     <section class="card bg-slate-50 border-slate-200">
@@ -1363,6 +1447,18 @@ const consumptionPaymentCount = computed(() => payments.value.length - savingsPa
 /* 결제수단: 1행(rw-main) + 2행(매핑) 세로 구조 */
 .rw-col { flex-direction: column; align-items: stretch; justify-content: flex-start; gap: 6px; }
 .rw-main { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.rw-kind {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+  padding-top: 6px; border-top: 1px dashed var(--c-line);
+}
+.pay-dot { display: inline-block; width: 10px; height: 10px; border-radius: 9999px; flex: none; box-shadow: 0 0 0 1px rgba(0,0,0,.08) inset; }
+.pay-swatches { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 4px; }
+.pay-swatch {
+  width: 18px; height: 18px; border-radius: 9999px; border: 2px solid #fff;
+  box-shadow: 0 0 0 1px rgba(15, 23, 42, .15); cursor: pointer; padding: 0;
+}
+.pay-swatch.on { box-shadow: 0 0 0 2px #0f172a; }
+.pay-color-input { width: 22px; height: 22px; padding: 0; border: 0; background: none; cursor: pointer; }
 .rw-map {
   display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
   padding-top: 6px; border-top: 1px dashed var(--c-line);

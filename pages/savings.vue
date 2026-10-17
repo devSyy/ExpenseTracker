@@ -53,7 +53,7 @@ function notify(kind: 'ok' | 'err', text: string) {
 
 // ── 납입 이력 입력 ──
 const draft = reactive({
-  date: new Date().toISOString().slice(0, 10),
+  date: todayYmd(),
   amount: null as number | null,
   note: ''
 })
@@ -437,17 +437,21 @@ function fmtDateTime(iso: string): string {
         <div>
           <label class="kpi-label">예금액 (월 납입 계획)</label>
           <div class="relative mt-1">
-            <input type="number" v-model.number="info.targetAmount" placeholder="0" class="form-input pr-10 text-right tabular-nums" />
+            <CommaInput v-model="info.targetAmount" placeholder="0" class="form-input pr-10 text-right tabular-nums" />
             <span class="suffix">원</span>
           </div>
+          <KoAmount :value="info.targetAmount" />
           <p class="hint">적금은 월 납입액 × 납입 개월수({{ termMonths || '기간 미설정' }})가 목표금액입니다<template v-if="goalAmount && goalAmount !== targetAmount"> → {{ fmtKRW(goalAmount) }}원</template>. 예금은 예금액이 목표입니다</p>
         </div>
         <div class="col-span-2">
           <label class="kpi-label">이자금액 (세후)</label>
           <div class="flex gap-2 mt-1">
-            <div class="relative flex-1">
-              <input type="number" v-model.number="info.interestAmount" placeholder="0" class="form-input pr-10 text-right tabular-nums" />
-              <span class="suffix">원</span>
+            <div class="flex-1">
+              <div class="relative">
+                <CommaInput v-model="info.interestAmount" placeholder="0" class="form-input pr-10 text-right tabular-nums" />
+                <span class="suffix">원</span>
+              </div>
+              <KoAmount :value="info.interestAmount" />
             </div>
             <button type="button" class="btn-soft" @click="autoEstimateInterest">자동 추정</button>
           </div>
@@ -483,9 +487,10 @@ function fmtDateTime(iso: string): string {
         <div class="min-w-[14rem]">
           <label class="kpi-label">납입 금액</label>
           <div class="relative mt-1">
-            <input id="pay-amount" type="number" v-model.number="draft.amount" placeholder="0" class="form-input pr-10 text-right tabular-nums" @keydown.enter="onAddPayment" />
+            <CommaInput id="pay-amount" v-model="draft.amount" nullable placeholder="0" class="form-input pr-10 text-right tabular-nums" @keydown.enter="onAddPayment" />
             <span class="suffix">원</span>
           </div>
+          <KoAmount :value="draft.amount" />
         </div>
         <div class="min-w-[14rem] flex-1">
           <label class="kpi-label">비고 (선택)</label>
@@ -576,7 +581,8 @@ function fmtDateTime(iso: string): string {
                 <td class="py-2 px-3 text-center tabular-nums text-slate-600">{{ item.no }}</td>
                 <td class="py-2 px-3"><input type="date" v-model="editDraft.date" class="form-input-sm" /></td>
                 <td class="py-2 px-3 text-right">
-                  <input type="number" v-model.number="editDraft.amount" class="form-input-sm text-right tabular-nums" />
+                  <CommaInput v-model="editDraft.amount" nullable class="form-input-sm text-right tabular-nums" />
+                  <KoAmount :value="editDraft.amount" compact />
                 </td>
                 <td class="py-2 px-3 text-right tabular-nums text-slate-500">{{ fmtKRW(item.balance) }}원</td>
                 <td class="py-2 px-3"><input type="text" v-model="editDraft.note" class="form-input-sm" /></td>

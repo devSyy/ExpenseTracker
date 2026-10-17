@@ -530,6 +530,9 @@ const trendOptions = {
       </div>
     </section>
 
+    <!-- 순자산 추이 (자산 − 대출) -->
+    <NetWorthCard />
+
     <!-- 주요 비고 -->
     <section class="card">
       <div class="mb-4">

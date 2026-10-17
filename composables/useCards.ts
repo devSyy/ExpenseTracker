@@ -8,7 +8,7 @@ import type { CardBenefitTier, CardItem, CardState } from '~/repositories/cardsR
 import { useExpenses, isExcluded, flowKind } from '~/composables/useExpenses'
 import { useFamily } from '~/composables/useFamily'
 import { useTaxonomies } from '~/composables/useTaxonomies'
-import type { Transaction } from '~/utils/types'
+import { PAYMENT_KINDS, type PaymentKind, type Transaction } from '~/utils/types'
 import { isLocalCurrencyTx } from '~/utils/localCurrency'
 
 export type { CardBenefitTier, CardItem, CardState }
@@ -146,6 +146,12 @@ export interface BenefitAchievement {
 
 export interface CardDetail {
   card: CardItem
+  /** 표시용 구분 — 연결된 결제수단(설정 > 결제수단)의 구분 우선, 없으면 카드 자체 type */
+  kind: string
+  /** 필터용 구분 그룹 (하이브리드 등 알 수 없는 값은 '기타') */
+  group: PaymentKind
+  /** 표시 색상 — 연결된 결제수단 색(지정색 → 구분 추천색) 우선, 없으면 카드 자체 color */
+  color: string
   spending: number
   linked: boolean
   achievements: BenefitAchievement[]
@@ -153,6 +159,23 @@ export interface CardDetail {
   remainingToNext: number
   progressToNext: number
   achievedRatio: number
+}
+
+/** 설정에 등록된 결제수단 중 이 카드에 연결된 첫 번째 것 — 구분·색상의 소스 */
+function primaryPayment(card: CardItem): string | undefined {
+  const tax = useTaxonomies()
+  return (card.linkedPaymentMethods ?? []).find((pm) => tax.findPayment(pm))
+}
+function kindOf(card: CardItem): string {
+  const pm = primaryPayment(card)
+  return pm ? useTaxonomies().paymentKind(pm) : card.type
+}
+function groupOf(kind: string): PaymentKind {
+  return (PAYMENT_KINDS as readonly string[]).includes(kind) ? (kind as PaymentKind) : '기타'
+}
+function colorOf(card: CardItem): string {
+  const pm = primaryPayment(card)
+  return pm ? useTaxonomies().paymentColor(pm) : card.color
 }
 
 const cardDetails = computed<CardDetail[]>(() =>
@@ -175,8 +198,12 @@ const cardDetails = computed<CardDetail[]>(() =>
     const achievedRatio = sorted.length > 0
       ? achievements.filter((a) => a.achieved).length / sorted.length
       : 0
+    const kind = kindOf(card)
     return {
       card,
+      kind,
+      group: groupOf(kind),
+      color: colorOf(card),
       spending,
       linked: isLinked(card),
       achievements,
@@ -325,6 +352,7 @@ function autoGenerateFromDashboard(): { added: number; skipped: number } {
     for (const pm of c.linkedPaymentMethods ?? []) existingLinks.add(pm)
   }
   const palette = ['#0046ff', '#10b981', '#f59e0b', '#ef4444', '#8b5cf6', '#0ea5e9', '#f97316', '#22c55e', '#1428a0', '#ffbc00']
+  const tax = useTaxonomies()
   let added = 0
   let skipped = 0
   const newCards: CardItem[] = []
@@ -335,9 +363,10 @@ function autoGenerateFromDashboard(): { added: number; skipped: number } {
       id: createId('cd_'),
       name: pm,
       issuer: inferIssuer(pm),
-      type: pm.includes('체크') ? '체크카드' : pm.includes('카드') ? '신용카드' : '하이브리드',
+      // 구분·색은 설정 > 결제수단에서 가져온다 (미등록 이름이면 이름으로 추정)
+      type: tax.paymentKind(pm),
       number: '',
-      color: palette[colorIdx],
+      color: tax.findPayment(pm) ? tax.paymentColor(pm) : palette[colorIdx],
       monthlySpending: 0,
       benefits: [],
       note: '',

@@ -8,11 +8,12 @@
 //  - 리셋(Reset)은 그 멤버의 임시 상태만 비운다. 이미 저장된 데이터는 건드리지 않는다.
 //
 // 기존 아키텍처(모듈 스코프 상태 + use* 접근자)를 그대로 따르며 새 상태관리 라이브러리는 도입하지 않는다.
+import { dupKey } from '~/utils/dupKey'
 import { computed, reactive } from 'vue'
 import { joinURL } from 'ufo'
 import { tryUseNuxtApp } from '#app'
 import { parseExpenseFile, isSupportedFileName, SUPPORTED_EXTENSIONS, ACCEPT_ATTR } from '~/utils/parseExcel'
-import { applyPaymentMappings, useExpenses, type MemberSaveResult, type SaveMode } from '~/composables/useExpenses'
+import { applyAutoRules, applyPaymentMappings, useExpenses, type MemberSaveResult, type SaveMode } from '~/composables/useExpenses'
 import { useFamily } from '~/composables/useFamily'
 import { useTaxonomies } from '~/composables/useTaxonomies'
 import type { ParseResult, Transaction } from '~/utils/types'
@@ -90,10 +91,6 @@ function emptyUpload(): MemberUpload {
 function uploadOf(memberId: string): MemberUpload {
   if (!uploads[memberId]) uploads[memberId] = emptyUpload()
   return uploads[memberId]
-}
-
-function dupKey(t: Transaction): string {
-  return `${t.date.toISOString().slice(0, 10)}|${t.description}|${t.amount}`
 }
 
 function countDuplicates(txs: Transaction[]): number {
@@ -187,7 +184,8 @@ async function handleFile(memberId: string | null | undefined, file: File): Prom
   // 결제수단 → 카테고리 매핑 적용.
   // 파싱이 끝난 뒤(= 환불 짝짓기까지 끝난 뒤)에 적용하므로 환불로 분류된 거래는 보호되며,
   // 미리보기에도 실제로 저장될 카테고리가 그대로 보인다. 매핑이 없으면 원본 그대로다.
-  const mapped = applyPaymentMappings(result.transactions)
+  // 그 다음 분류 규칙(설정 > 분류 규칙, 기본 규칙 포함) — 아직 '기타'인 거래만 채운다. 파일에 적힌 카테고리·결제수단 매핑 결과는 덮어쓰지 않는다.
+  const mapped = applyAutoRules(applyPaymentMappings(result.transactions))
 
   slot.transactions = mapped
   slot.duplicateInFile = countDuplicates(mapped)
@@ -211,6 +209,48 @@ function publicAssetUrl(path: string): string {
   return joinURL(base, path)
 }
 
+/**
+ * 샘플 CSV(정적 파일)의 날짜를 "오늘 기준 최신"으로 평행 이동한다.
+ *
+ * - 일(day)이 아니라 **월 단위**로 밀어 매월 1일 관리비 같은 고정비의 일자를 보존한다.
+ * - 가장 늦은 거래월이 이번 달이 되도록 이동하고, 오늘 이후(미래) 거래는 버린다.
+ * - 말일 넘침(31일→30일, 2/29→2/28)은 해당 월 말일로 맞춘다.
+ * - 첫 열이 YYYY-MM-DD 가 아닌 줄(헤더 등)은 그대로 둔다.
+ */
+function shiftSampleToToday(csv: string): string {
+  const re = /^(\d{4})-(\d{2})-(\d{2})/
+  const lines = csv.split(/\r?\n/)
+
+  let maxYm = -1
+  for (const line of lines) {
+    const m = re.exec(line.replace(/^\uFEFF/, ''))
+    if (m) maxYm = Math.max(maxYm, Number(m[1]) * 12 + Number(m[2]) - 1)
+  }
+  if (maxYm < 0) return csv
+
+  const now = new Date()
+  const shift = now.getFullYear() * 12 + now.getMonth() - maxYm
+  const pad = (n: number) => String(n).padStart(2, '0')
+  const todayStr = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`
+
+  const out: string[] = []
+  for (const line of lines) {
+    const bom = line.startsWith('\uFEFF') ? '\uFEFF' : ''
+    const body = bom ? line.slice(1) : line
+    const m = re.exec(body)
+    if (!m) { out.push(line); continue }
+    const ym = Number(m[1]) * 12 + Number(m[2]) - 1 + shift
+    const y = Math.floor(ym / 12)
+    const mo = ym % 12
+    const last = new Date(y, mo + 1, 0).getDate()
+    const d = Math.min(Number(m[3]), last)
+    const date = `${y}-${pad(mo + 1)}-${pad(d)}`
+    if (date > todayStr) continue
+    out.push(bom + date + body.slice(10))
+  }
+  return out.join('\n')
+}
+
 /** 샘플 CSV를 특정 멤버 슬롯으로 불러온다. (기존 "샘플 데이터 불러오기" 기능 유지) */
 async function loadSample(memberId: string | null | undefined): Promise<void> {
   if (!memberId) return
@@ -220,8 +260,8 @@ async function loadSample(memberId: string | null | undefined): Promise<void> {
   try {
     const res = await fetch(publicAssetUrl('sample-expenses.csv'))
     if (!res.ok) throw new Error('샘플 파일을 불러올 수 없습니다.')
-    const blob = await res.blob()
-    await handleFile(memberId, new File([blob], 'sample-expenses.csv', { type: 'text/csv' }))
+    const csv = shiftSampleToToday(await res.text())
+    await handleFile(memberId, new File([csv], 'sample-expenses.csv', { type: 'text/csv' }))
   } catch (e) {
     slot.status = 'error'
     slot.error = `샘플 데이터를 불러오지 못했습니다: ${(e as Error).message}`

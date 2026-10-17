@@ -137,10 +137,43 @@ export const PAYMENT_TAGS = ['소비', '저축'] as const
 /** 태그가 지정되지 않은 결제수단의 기본값 (구버전 데이터 호환 — 기존 동작 유지) */
 export const DEFAULT_PAYMENT_TAG: PaymentTag = '소비'
 
-/** 결제수단 정의 — 이름 + 표시 여부 + 소비/저축 태그 + 태그별 카테고리 매핑 */
+/**
+ * 결제수단 구분 — 카드/계좌 종류. 소비/저축 태그와는 별개의 축이다.
+ * 구분은 표시·필터(카드 관리)용이며 집계 규칙에는 영향을 주지 않는다.
+ */
+export type PaymentKind = '신용카드' | '체크카드' | '계좌' | '기타'
+
+export const PAYMENT_KINDS = ['신용카드', '체크카드', '계좌', '기타'] as const
+
+/** 구분별 추천 색상 — 결제수단에 색을 따로 지정하지 않으면 이 색을 쓴다 */
+export const PAYMENT_KIND_COLORS: Record<PaymentKind, string> = {
+  신용카드: '#2563eb', // blue
+  체크카드: '#16a34a', // green
+  계좌: '#7c3aed',     // violet
+  기타: '#64748b'      // slate
+}
+
+/** 구분 외 추가 추천 색상 (간편결제·현금·상품권 등 '기타' 용도) */
+export const PAYMENT_EXTRA_COLORS = [
+  '#ef4444', '#f97316', '#f59e0b', '#eab308', '#14b8a6', '#06b6d4', '#ec4899', '#0f172a'
+] as const
+
+/** 이름으로 구분 추정 — 구분이 저장되지 않은 구버전 데이터 마이그레이션용 */
+export function inferPaymentKind(name: string): PaymentKind {
+  if (/체크/.test(name)) return '체크카드'
+  if (/통장|계좌|입출금|예금|적금|뱅크|은행/.test(name) && !/카드/.test(name)) return '계좌'
+  if (/카드/.test(name)) return '신용카드'
+  return '기타'
+}
+
+/** 결제수단 정의 — 이름 + 표시 여부 + 구분/색상 + 소비/저축 태그 + 태그별 카테고리 매핑 */
 export interface PaymentDef {
   name: string
   hidden?: boolean
+  /** 카드/계좌 구분. 리포지토리 로드 시 항상 채워진다(구버전은 이름으로 추정). */
+  kind?: PaymentKind
+  /** 사용자 지정 색상(#rrggbb). 없으면 구분별 추천 색상을 쓴다. */
+  color?: string
   /**
    * 소비/저축 태그. 값이 없으면(구버전 저장 데이터) '소비'로 간주한다.
    * 리포지토리 로드 시 항상 채워지므로 런타임에서는 사실상 필수다.

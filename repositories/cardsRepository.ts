@@ -11,7 +11,7 @@ export interface CardBenefitTier {
   benefitValue?: number
 }
 
-export type CardKind = '신용카드' | '체크카드' | '하이브리드'
+export type CardKind = '신용카드' | '체크카드' | '계좌' | '하이브리드' | '기타'
 
 export interface CardItem {
   id: string

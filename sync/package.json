@@ -1,0 +1,16 @@
+{
+  "name": "expense-sync",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "db:init": "wrangler d1 execute expense-sync --remote --file=./schema.sql",
+    "db:init:local": "wrangler d1 execute expense-sync --local --file=./schema.sql"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "4.20250927.0",
+    "typescript": "^5.4.5",
+    "wrangler": "4.40.0"
+  }
+}

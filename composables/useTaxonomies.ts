@@ -19,10 +19,14 @@ import {
   DEFAULT_PAYMENT_METHODS,
   DEFAULT_PAYMENT_TAG,
   DEFAULT_TX_TYPE,
+  PAYMENT_KINDS,
+  PAYMENT_KIND_COLORS,
   PAYMENT_TAGS,
+  inferPaymentKind,
   TRANSFER_CATEGORY,
   type CategoryDef,
   type PaymentDef,
+  type PaymentKind,
   type PaymentTag,
   type TxType
 } from '~/utils/types'
@@ -249,13 +253,13 @@ function reorderCategories(orderedNames: string[]) {
 }
 
 // ── 결제수단 액션 ──
-function addPayment(name: string, tag: PaymentTag = DEFAULT_PAYMENT_TAG): { ok: boolean; reason?: string } {
+function addPayment(name: string, tag: PaymentTag = DEFAULT_PAYMENT_TAG, kind?: PaymentKind): { ok: boolean; reason?: string } {
   const v = name.trim()
   if (!v) return { ok: false, reason: '이름을 입력하세요' }
   if (payments.value.some((p) => p.name === v)) return { ok: false, reason: '이미 존재하는 결제수단' }
   const t: PaymentTag = tag === '저축' ? '저축' : DEFAULT_PAYMENT_TAG
   // 매핑은 비워둔다 — 매핑이 없으면 자동 카테고리 배정이 일어나지 않는다(기존 동작).
-  payments.value = [...payments.value, { name: v, hidden: false, tag: t }]
+  payments.value = [...payments.value, { name: v, hidden: false, tag: t, kind: kind && PAYMENT_KINDS.includes(kind) ? kind : inferPaymentKind(v) }]
   return { ok: true }
 }
 
@@ -272,6 +276,48 @@ function setPaymentTag(name: string, tag: PaymentTag) {
   const next = [...payments.value]
   next[idx] = { ...next[idx], tag: t }
   payments.value = next
+}
+
+// ── 결제수단 구분(신용카드/체크카드/계좌/기타) · 색상 ──
+// 구분·색상은 표시·필터용이며 집계 규칙과 무관하다. 색상이 없으면 구분별 추천 색을 쓴다.
+
+/** 결제수단 구분 (등록되지 않은 이름·미지정은 이름으로 추정) */
+function paymentKind(name: string): PaymentKind {
+  const p = findPayment(name)
+  return p?.kind && PAYMENT_KINDS.includes(p.kind) ? p.kind : inferPaymentKind(name)
+}
+
+/** 결제수단 표시 색 — 사용자 지정 색 → 구분별 추천 색 순 */
+function paymentColor(name: string): string {
+  return findPayment(name)?.color ?? PAYMENT_KIND_COLORS[paymentKind(name)]
+}
+
+/** 사용자가 색을 직접 지정했는지 (false면 구분별 추천 색을 따라간다) */
+function hasCustomPaymentColor(name: string): boolean {
+  return Boolean(findPayment(name)?.color)
+}
+
+function setPaymentKind(name: string, kind: PaymentKind) {
+  const idx = payments.value.findIndex((p) => p.name === name)
+  if (idx === -1 || !PAYMENT_KINDS.includes(kind)) return
+  const next = [...payments.value]
+  next[idx] = { ...next[idx], kind }
+  payments.value = next
+}
+
+/** color가 null/빈 값이면 지정 해제 → 구분별 추천 색으로 복귀 */
+function setPaymentColor(name: string, color: string | null | undefined): { ok: boolean; reason?: string } {
+  const idx = payments.value.findIndex((p) => p.name === name)
+  if (idx === -1) return { ok: false, reason: '대상 결제수단 없음' }
+  const v = (color ?? '').trim().toLowerCase()
+  if (v && !/^#[0-9a-f]{6}$/.test(v)) return { ok: false, reason: '색상 형식 오류' }
+  const def: PaymentDef = { ...payments.value[idx] }
+  if (v) def.color = v
+  else delete def.color
+  const next = [...payments.value]
+  next[idx] = def
+  payments.value = next
+  return { ok: true }
 }
 
 /** 특정 결제수단·태그에 매핑된 카테고리 (없으면 undefined) */
@@ -440,7 +486,7 @@ function resetToDefaults() {
   ]
   // 초기화된 결제수단은 모두 '소비' 태그이며 카테고리 매핑은 비어 있다
   payments.value = DEFAULT_PAYMENT_METHODS.map((name) => ({
-    name, hidden: false, tag: DEFAULT_PAYMENT_TAG
+    name, hidden: false, tag: DEFAULT_PAYMENT_TAG, kind: inferPaymentKind(name)
   }))
 }
 
@@ -479,6 +525,12 @@ export function useTaxonomies() {
     paymentTag,
     isSavingsPayment,
     setPaymentTag,
+    paymentKind,
+    paymentColor,
+    hasCustomPaymentColor,
+    setPaymentKind,
+    setPaymentColor,
+    PAYMENT_KINDS,
     paymentCategoryMap,
     paymentMappedCategory,
     setPaymentCategoryMap,

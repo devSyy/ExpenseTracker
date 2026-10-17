@@ -5,6 +5,7 @@ import { formatDate, formatGrouped } from '~/utils/format'
 import { computed, reactive, ref, watch } from 'vue'
 import { Bar } from 'vue-chartjs'
 import { useCards, type CardItem, type CardBenefitTier } from '~/composables/useCards'
+import { PAYMENT_KINDS, PAYMENT_KIND_COLORS, type PaymentKind } from '~/utils/types'
 import { withBackupHint } from '~/utils/backupHint'
 
 useHead({ title: '카드 관리 · 가계부' })
@@ -15,12 +16,12 @@ const {
   periodLabel,
   availablePeriods,
   availablePaymentMethods,
-  cardCount,
-  linkedCardCount,
-  totalSpending,
-  totalBenefitTiers,
-  achievedTiers,
-  achievedValue,
+  cardCount: _all_cardCount,
+  linkedCardCount: _all_linkedCardCount,
+  totalSpending: _all_totalSpending,
+  totalBenefitTiers: _all_totalBenefitTiers,
+  achievedTiers: _all_achievedTiers,
+  achievedValue: _all_achievedValue,
   cardDetails,
   usageOf,
   ownerOf,
@@ -54,7 +55,7 @@ const newCardDraft = reactive<Omit<CardItem, 'id'>>({
   color: '#3b82f6', monthlySpending: 0, benefits: [], note: '',
   linkedPaymentMethods: []
 })
-const TYPE_OPTIONS = ['신용카드', '체크카드', '하이브리드']
+const TYPE_OPTIONS = ['신용카드', '체크카드', '계좌', '하이브리드', '기타']
 const ISSUER_OPTIONS = ['신한카드', 'KB국민카드', '삼성카드', '현대카드', '롯데카드', '하나카드', 'NH농협카드', 'BC카드', '우리카드', '카카오뱅크', '토스뱅크']
 const COLOR_PRESETS = ['#0046ff', '#1428a0', '#ffbc00', '#e60012', '#22c55e', '#0ea5e9', '#8b5cf6', '#f97316', '#0f172a']
 
@@ -184,8 +185,39 @@ const SORT_OPTIONS: { value: SortKey; label: string }[] = [
   { value: 'name', label: '이름순' }
 ]
 const sortKey = ref<SortKey>('spend-desc')
+
+// ── 구분 필터 (기본: 전체) ──
+// 구분·색상은 설정 > 결제수단에서 지정한 값을 따른다 (결제수단이 연결된 카드 기준).
+type KindFilter = 'all' | PaymentKind
+const kindFilter = ref<KindFilter>('all')
+const kindCounts = computed<Record<KindFilter, number>>(() => {
+  const c: Record<KindFilter, number> = { all: cardDetails.value.length, 신용카드: 0, 체크카드: 0, 계좌: 0, 기타: 0 }
+  for (const d of cardDetails.value) c[d.group]++
+  return c
+})
+const filteredDetails = computed(() =>
+  kindFilter.value === 'all' ? cardDetails.value : cardDetails.value.filter((d) => d.group === kindFilter.value)
+)
+const kindChips = computed(() => [
+  { value: 'all' as KindFilter, label: '전체', color: '#0f172a' },
+  ...PAYMENT_KINDS.map((k) => ({ value: k as KindFilter, label: k as string, color: PAYMENT_KIND_COLORS[k] }))
+])
+
+// ── 상단 요약: 필터에 맞춰 다시 계산 (전체일 때는 composable 합계와 동일) ──
+const cardCount = computed(() => filteredDetails.value.length)
+const linkedCardCount = computed(() => filteredDetails.value.filter((d) => d.linked).length)
+const totalSpending = computed(() => filteredDetails.value.reduce((n, d) => n + d.spending, 0))
+const totalBenefitTiers = computed(() => filteredDetails.value.reduce((n, d) => n + d.achievements.length, 0))
+const achievedTiers = computed(() =>
+  filteredDetails.value.reduce((n, d) => n + d.achievements.filter((a) => a.achieved).length, 0)
+)
+const achievedValue = computed(() =>
+  filteredDetails.value.reduce((n, d) =>
+    n + d.achievements.reduce((m, a) => m + (a.achieved ? Number(a.tier.benefitValue) || 0 : 0), 0), 0)
+)
+
 const sortedDetails = computed(() => {
-  const list = cardDetails.value.slice() // 원본 순서(등록순)는 건드리지 않는다
+  const list = filteredDetails.value.slice() // 원본 순서(등록순)는 건드리지 않는다
   switch (sortKey.value) {
     case 'spend-desc': return list.sort((a, b) => b.spending - a.spending || a.card.name.localeCompare(b.card.name, 'ko'))
     case 'spend-asc': return list.sort((a, b) => a.spending - b.spending || a.card.name.localeCompare(b.card.name, 'ko'))
@@ -197,7 +229,7 @@ const sortedDetails = computed(() => {
 // ── 사용내역 (선택한 카드) ──
 const selectedId = ref<string | null>(null)
 const selected = computed(() => {
-  const list = cardDetails.value
+  const list = filteredDetails.value
   return list.find((d) => d.card.id === selectedId.value) ?? list[0] ?? null
 })
 const usage = computed(() => (selected.value ? usageOf(selected.value.card) : null))
@@ -265,14 +297,14 @@ function pctText(p: number): string {
 // ── 차트: 카드별 사용금액 (수평 바) ──
 // d.spending(계산된 사용금액)을 사용해 대시보드 데이터에 따라 자동 갱신.
 const spendingChartData = computed(() => {
-  const sorted = cardDetails.value.slice().sort((a, b) => b.spending - a.spending)
+  const sorted = filteredDetails.value.slice().sort((a, b) => b.spending - a.spending)
   return {
     labels: sorted.map((d) => d.card.name),
     datasets: [
       {
         label: `사용금액 (${periodLabel.value})`,
         data: sorted.map((d) => Math.round(d.spending / 10_000)),
-        backgroundColor: sorted.map((d) => d.card.color),
+        backgroundColor: sorted.map((d) => d.color),
         borderRadius: 6,
         maxBarThickness: 24
       }
@@ -447,6 +479,22 @@ function lightenColor(hex: string, amount = 30): string {
         </div>
       </div>
 
+      <!-- 구분 필터: 기본 전체 · 설정 > 결제수단의 구분(신용카드/체크카드/계좌/기타)과 색상을 따른다 -->
+      <div class="flex items-center gap-1.5 flex-wrap mb-3" role="group" aria-label="구분 필터">
+        <button
+          v-for="k in kindChips"
+          :key="k.value"
+          type="button"
+          :class="['kind-chip', kindFilter === k.value ? 'kind-chip-on' : '']"
+          :style="kindFilter === k.value ? { background: k.color, borderColor: k.color } : undefined"
+          :disabled="k.value !== 'all' && kindCounts[k.value] === 0 && kindFilter !== k.value"
+          @click="kindFilter = k.value"
+        >
+          <i v-if="k.value !== 'all'" class="kind-dot" :style="{ background: kindFilter === k.value ? '#fff' : k.color }"></i>
+          {{ k.label }} <b class="tabular-nums">{{ kindCounts[k.value] }}</b>
+        </button>
+      </div>
+
       <!-- 카드 추가 폼 -->
       <div v-if="adding" class="mb-4 p-3 rounded-lg border border-slate-200 bg-slate-50/60">
         <div class="grid grid-cols-1 md:grid-cols-3 gap-2">
@@ -511,6 +559,10 @@ function lightenColor(hex: string, amount = 30): string {
         카드 그리드: 모바일 1, 태블릿 2, 데스크톱 3, FHD 4, QHD 5
         화면이 넓을수록 한 번에 더 많은 카드를 비교할 수 있게 한다
        -->
+      <div v-else-if="filteredDetails.length === 0" class="py-10 text-center text-slate-400 text-sm">
+        '{{ kindFilter }}' 구분의 카드가 없습니다.
+        <button type="button" class="btn-mini ml-2" @click="kindFilter = 'all'">전체 보기</button>
+      </div>
       <div v-else class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4 3xl:grid-cols-5 gap-4">
         <article
           v-for="d in sortedDetails"
@@ -518,7 +570,7 @@ function lightenColor(hex: string, amount = 30): string {
           :class="['card-visual relative rounded-2xl shadow-md text-white p-4 overflow-hidden cursor-pointer transition-all',
             selected && selected.card.id === d.card.id ? 'ring-4 ring-offset-2 ring-brand-500 -translate-y-0.5 shadow-xl' : 'hover:-translate-y-0.5 hover:shadow-lg']"
           @click="editingCardId !== d.card.id && (selectedId = d.card.id)"
-          :style="{ background: `linear-gradient(135deg, ${d.card.color} 0%, ${lightenColor(d.card.color, 40)} 100%)` }"
+          :style="{ background: `linear-gradient(135deg, ${d.color} 0%, ${lightenColor(d.color, 40)} 100%)` }"
         >
           <!-- 편집 모드 -->
           <div v-if="editingCardId === d.card.id" class="space-y-2 text-slate-900">
@@ -570,7 +622,7 @@ function lightenColor(hex: string, amount = 30): string {
                 <div class="text-xs opacity-80">{{ d.card.issuer }}</div>
                 <div class="text-base font-bold mt-0.5">{{ d.card.name }}</div>
               </div>
-              <span class="text-[10px] px-2 py-0.5 rounded-full bg-white/20 backdrop-blur-sm">{{ d.card.type }}</span>
+              <span class="text-[10px] px-2 py-0.5 rounded-full bg-white/20 backdrop-blur-sm">{{ d.kind }}</span>
             </div>
 
             <div v-if="d.linked" class="mt-2 flex flex-wrap gap-1">
@@ -614,7 +666,7 @@ function lightenColor(hex: string, amount = 30): string {
     <section v-if="selected && usage" class="card">
       <div class="flex items-start justify-between gap-3 flex-wrap mb-4">
         <div class="flex items-center gap-3">
-          <span class="w-10 h-6 rounded-md shadow-sm" :style="{ background: `linear-gradient(135deg, ${selected.card.color}, ${lightenColor(selected.card.color, 40)})` }"></span>
+          <span class="w-10 h-6 rounded-md shadow-sm" :style="{ background: `linear-gradient(135deg, ${selected.color}, ${lightenColor(selected.color, 40)})` }"></span>
           <div>
             <h3 class="font-semibold text-slate-900">{{ selected.card.name }} 사용내역</h3>
             <p class="text-[11px] text-slate-500 mt-0.5">
@@ -673,7 +725,7 @@ function lightenColor(hex: string, amount = 30): string {
             <div class="flex items-end gap-2 h-28">
               <div v-for="m in usage.byMonth" :key="m.ym" class="flex-1 flex flex-col items-center justify-end h-full gap-1">
                 <span class="text-[10px] text-slate-500 tabular-nums">{{ m.amount ? fmtMan(m.amount) : '' }}</span>
-                <div class="w-full rounded-t" :style="{ height: Math.max(m.amount ? 4 : 1, (m.amount / maxMonth) * 80) + '%', background: m.amount ? selected.card.color : '#e2e8f0' }"></div>
+                <div class="w-full rounded-t" :style="{ height: Math.max(m.amount ? 4 : 1, (m.amount / maxMonth) * 80) + '%', background: m.amount ? selected.color : '#e2e8f0' }"></div>
                 <span class="text-[10px] text-slate-400">{{ m.ym.slice(5) }}월</span>
               </div>
             </div>
@@ -683,7 +735,7 @@ function lightenColor(hex: string, amount = 30): string {
             <ul v-if="usage.byCategory.length" class="space-y-1.5">
               <li v-for="c in usage.byCategory.slice(0, 5)" :key="c.name" class="flex items-center gap-2 text-xs">
                 <span class="w-20 truncate text-slate-600">{{ c.name }}</span>
-                <div class="flex-1 h-2 rounded-full bg-slate-100 overflow-hidden"><div class="h-full" :style="{ width: (c.ratio * 100) + '%', background: selected.card.color }"></div></div>
+                <div class="flex-1 h-2 rounded-full bg-slate-100 overflow-hidden"><div class="h-full" :style="{ width: (c.ratio * 100) + '%', background: selected.color }"></div></div>
                 <span class="w-24 text-right tabular-nums text-slate-700">{{ fmtKRW(c.amount) }}원</span>
                 <span class="w-9 text-right tabular-nums text-slate-400">{{ pctText(c.ratio) }}</span>
               </li>
@@ -733,7 +785,7 @@ function lightenColor(hex: string, amount = 30): string {
         <h3 class="font-semibold text-slate-900">카드별 사용금액</h3>
         <span class="text-[11px] text-slate-400">단위: 만원</span>
       </div>
-      <div :style="{ height: Math.max(180, state.cards.length * 38) + 'px' }">
+      <div :style="{ height: Math.max(180, filteredDetails.length * 38) + 'px' }">
         <Bar :data="spendingChartData" :options="spendingChartOptions" :plugins="[valueLabelsPlugin]" />
       </div>
     </section>
@@ -747,7 +799,7 @@ function lightenColor(hex: string, amount = 30): string {
         <div v-for="d in sortedDetails" :key="d.card.id" class="border-b border-slate-100 pb-5 last:border-b-0 last:pb-0">
           <header class="flex items-center justify-between mb-3 flex-wrap gap-2">
             <div class="flex items-center gap-2">
-              <span class="inline-block w-3 h-3 rounded-sm" :style="{ background: d.card.color }"></span>
+              <span class="inline-block w-3 h-3 rounded-sm" :style="{ background: d.color }"></span>
               <span class="font-semibold text-slate-900">{{ d.card.name }}</span>
               <span class="text-[11px] text-slate-500">· {{ d.card.issuer }}</span>
             </div>
@@ -883,6 +935,16 @@ function lightenColor(hex: string, amount = 30): string {
 .btn-mini-danger {
   @apply px-2 py-0.5 rounded border border-rose-200 bg-white text-rose-600 text-xs hover:bg-rose-50;
 }
+.kind-chip {
+  display: inline-flex; align-items: center; gap: 5px;
+  padding: 3px 11px; font-size: 12px; border-radius: 9999px;
+  border: 1px solid rgb(203 213 225); background: #fff; color: rgb(71 85 105);
+  cursor: pointer; transition: all .12s;
+}
+.kind-chip:hover:not(:disabled) { border-color: rgb(100 116 139); color: rgb(15 23 42); }
+.kind-chip:disabled { opacity: .45; cursor: not-allowed; }
+.kind-chip-on, .kind-chip-on:hover:not(:disabled) { color: #fff; font-weight: 600; }
+.kind-dot { display: inline-block; width: 8px; height: 8px; border-radius: 9999px; }
 .card-visual {
   min-height: 200px;
 }

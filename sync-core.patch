@@ -1,0 +1,390 @@
+diff --git a/.gitignore b/.gitignore
+index 1c7fc41..4d106cd 100644
+--- a/.gitignore
++++ b/.gitignore
+@@ -23,3 +23,7 @@ pnpm-debug.log*
+ # 작업 중 생성되는 검증 스크린샷 등 (git add -A 에 휩쓸리지 않게)
+ # 이미 추적 중인 파일은 영향받지 않는다 — 지우려면 git rm -r --cached "Claude outputs"
+ Claude outputs/
++
++# 동기화 Worker
++sync/node_modules
++sync/.wrangler
+diff --git a/app.vue b/app.vue
+index 511c91e..2d5bede 100644
+--- a/app.vue
++++ b/app.vue
+@@ -8,4 +8,5 @@ useHead({
+   <NuxtLayout>
+     <NuxtPage />
+   </NuxtLayout>
++  <SyncHeldNotice />
+ </template>
+diff --git a/composables/useAssets.ts b/composables/useAssets.ts
+index c0b3d7c..82e6a66 100644
+--- a/composables/useAssets.ts
++++ b/composables/useAssets.ts
+@@ -1,6 +1,7 @@
+ // 자산 현황 컴포저블 — assetsRepo 위의 액션 레이어.
+ import { computed } from 'vue'
+ import { assetsRepo, defaultAssetsState } from '~/repositories/assetsRepository'
++import { localOnly } from '~/utils/syncEngine'
+ 
+ export interface AssetCategoryDef {
+   key: string
+@@ -102,7 +103,7 @@ function removeRemark(idx: number) {
+   state.value = { ...state.value, remarks: state.value.remarks.filter((_, i) => i !== idx) }
+ }
+ 
+-function resetToDefaults() {
++function resetToDefaultsHere() {
+   state.value = defaultAssetsState()
+ }
+ 
+@@ -122,3 +123,8 @@ export function useAssets() {
+     ASSET_CATEGORIES
+   }
+ }
++
++// 초기화는 이 기기에만 적용한다. 다른 기기 반영은 설정 > 기기 동기화의 '동기화 저장'으로 (utils/syncEngine.ts localOnly)
++function resetToDefaults(...args: Parameters<typeof resetToDefaultsHere>): ReturnType<typeof resetToDefaultsHere> {
++  return localOnly(() => resetToDefaultsHere(...args))
++}
+diff --git a/composables/useCards.ts b/composables/useCards.ts
+index ae4fb68..c890423 100644
+--- a/composables/useCards.ts
++++ b/composables/useCards.ts
+@@ -10,6 +10,7 @@ import { useFamily } from '~/composables/useFamily'
+ import { useTaxonomies } from '~/composables/useTaxonomies'
+ import type { Transaction } from '~/utils/types'
+ import { isLocalCurrencyTx } from '~/utils/localCurrency'
++import { localOnly } from '~/utils/syncEngine'
+ 
+ export type { CardBenefitTier, CardItem, CardState }
+ 
+@@ -387,7 +388,7 @@ function setBaseDate(date: string) {
+   state.value = { ...state.value, baseDate: date }
+ }
+ 
+-function resetToDefaults() {
++function resetToDefaultsHere() {
+   state.value = defaultCardState()
+ }
+ 
+@@ -422,3 +423,8 @@ export function useCards() {
+     resetToDefaults
+   }
+ }
++
++// 초기화는 이 기기에만 적용한다. 다른 기기 반영은 설정 > 기기 동기화의 '동기화 저장'으로 (utils/syncEngine.ts localOnly)
++function resetToDefaults(...args: Parameters<typeof resetToDefaultsHere>): ReturnType<typeof resetToDefaultsHere> {
++  return localOnly(() => resetToDefaultsHere(...args))
++}
+diff --git a/composables/useExpenses.ts b/composables/useExpenses.ts
+index f9baa22..e3e530a 100644
+--- a/composables/useExpenses.ts
++++ b/composables/useExpenses.ts
+@@ -25,6 +25,7 @@ import type {
+   PaymentMethod,
+   Transaction
+ } from '~/utils/types'
++import { localOnly } from '~/utils/syncEngine'
+ 
+ interface Filters {
+   year: 'all' | number
+@@ -698,7 +699,7 @@ function registerDiscoveredTaxonomies(txs: Transaction[]) {
+   for (const p of pays) tax.addPayment(p)
+ }
+ 
+-function reset() {
++function resetHere() {
+   transactionsRepo.reset()   // 저장소도 함께 비운다 (autoPersist:false → storage.remove)
+   warnings.value = []
+   detectedColumns.value = {}
+@@ -1382,7 +1383,7 @@ function exportSnapshot(): Record<string, unknown> {
+   }
+ }
+ 
+-function clearStorage(): void {
++function clearStorageHere(): void {
+   repoClearTransactions()
+   fileName.value = ''
+   lastSavedAt.value = null
+@@ -1466,3 +1467,11 @@ export function useExpenses() {
+     clearStorage
+   }
+ }
++
++// 초기화는 이 기기에만 적용한다. 다른 기기 반영은 설정 > 기기 동기화의 '동기화 저장'으로 (utils/syncEngine.ts localOnly)
++function reset(...args: Parameters<typeof resetHere>): ReturnType<typeof resetHere> {
++  return localOnly(() => resetHere(...args))
++}
++function clearStorage(...args: Parameters<typeof clearStorageHere>): ReturnType<typeof clearStorageHere> {
++  return localOnly(() => clearStorageHere(...args))
++}
+diff --git a/composables/useFamily.ts b/composables/useFamily.ts
+index dbfeb3f..401b126 100644
+--- a/composables/useFamily.ts
++++ b/composables/useFamily.ts
+@@ -12,6 +12,7 @@ import {
+   type FamilyRole,
+   type FamilyState
+ } from '~/repositories/familyRepository'
++import { localOnly } from '~/utils/syncEngine'
+ 
+ export type { FamilyMember, FamilyRole, FamilyState }
+ export { ROLE_OPTIONS, roleEmoji, roleColor }
+@@ -164,7 +165,7 @@ function moveMember(id: string, direction: -1 | 1) {
+   state.value = { ...state.value, members: next }
+ }
+ 
+-function resetToDefaults() {
++function resetToDefaultsHere() {
+   state.value = defaultFamilyState()
+ }
+ 
+@@ -207,3 +208,8 @@ export function useFamily() {
+     roleColor
+   }
+ }
++
++// 초기화는 이 기기에만 적용한다. 다른 기기 반영은 설정 > 기기 동기화의 '동기화 저장'으로 (utils/syncEngine.ts localOnly)
++function resetToDefaults(...args: Parameters<typeof resetToDefaultsHere>): ReturnType<typeof resetToDefaultsHere> {
++  return localOnly(() => resetToDefaultsHere(...args))
++}
+diff --git a/composables/useLoans.ts b/composables/useLoans.ts
+index 6ee4fdc..4773baa 100644
+--- a/composables/useLoans.ts
++++ b/composables/useLoans.ts
+@@ -4,6 +4,7 @@ import { computed } from 'vue'
+ import { loansRepo, defaultLoanState } from '~/repositories/loansRepository'
+ import { useFamily } from '~/composables/useFamily'
+ import { categoryColors } from '~/utils/chartTheme'
++import { localOnly } from '~/utils/syncEngine'
+ 
+ export type RepaymentMethod = '원리금균등' | '원금균등' | '만기일시상환' | '리볼빙'
+ export type LoanStatus = '정상' | '연체' | '휴면' | '만기'
+@@ -223,7 +224,7 @@ function setBaseDate(date: string) {
+   state.value = { ...state.value, baseDate: date }
+ }
+ 
+-function resetToDefaults() {
++function resetToDefaultsHere() {
+   state.value = defaultLoanState()
+ }
+ 
+@@ -255,3 +256,8 @@ export function useLoans() {
+     resetToDefaults
+   }
+ }
++
++// 초기화는 이 기기에만 적용한다. 다른 기기 반영은 설정 > 기기 동기화의 '동기화 저장'으로 (utils/syncEngine.ts localOnly)
++function resetToDefaults(...args: Parameters<typeof resetToDefaultsHere>): ReturnType<typeof resetToDefaultsHere> {
++  return localOnly(() => resetToDefaultsHere(...args))
++}
+diff --git a/composables/useSavings.ts b/composables/useSavings.ts
+index 533fa5a..aa84333 100644
+--- a/composables/useSavings.ts
++++ b/composables/useSavings.ts
+@@ -17,6 +17,7 @@ import { useFamily } from '~/composables/useFamily'
+ import { flowKind, isCategoryExcluded } from '~/composables/useExpenses'
+ import { storage } from '~/utils/storage'
+ import type { Transaction } from '~/utils/types'
++import { localOnly } from '~/utils/syncEngine'
+ 
+ const products = savingsProductsRepo.state
+ const allHistory = savingsHistoryRepo.state
+@@ -137,7 +138,7 @@ function saveInfo(): boolean {
+   return savingsProductsRepo.save()
+ }
+ /** 선택된 상품의 입력값만 비운다 (id·이력은 유지, 저장은 하지 않는다) */
+-function resetInfo() {
++function resetInfoHere() {
+   Object.assign(info.value, defaultSavingsInfo())
+ }
+ 
+@@ -371,3 +372,8 @@ export function useSavings() {
+ }
+ 
+ export type { SavingsInfo, SavingsProduct, PaymentEntry }
++
++// 초기화는 이 기기에만 적용한다. 다른 기기 반영은 설정 > 기기 동기화의 '동기화 저장'으로 (utils/syncEngine.ts localOnly)
++function resetInfo(...args: Parameters<typeof resetInfoHere>): ReturnType<typeof resetInfoHere> {
++  return localOnly(() => resetInfoHere(...args))
++}
+diff --git a/composables/useTaxonomies.ts b/composables/useTaxonomies.ts
+index 53c0362..5c18948 100644
+--- a/composables/useTaxonomies.ts
++++ b/composables/useTaxonomies.ts
+@@ -26,6 +26,7 @@ import {
+   type PaymentTag,
+   type TxType
+ } from '~/utils/types'
++import { localOnly } from '~/utils/syncEngine'
+ 
+ const categories = categoriesRepo.state
+ const payments = paymentsRepo.state
+@@ -429,7 +430,7 @@ function reorderPayments(orderedNames: string[]) {
+   payments.value = next
+ }
+ 
+-function resetToDefaults() {
++function resetToDefaultsHere() {
+   const fixed = new Set(DEFAULT_FIXED_CATEGORIES as readonly string[])
+   categories.value = [
+     ...DEFAULT_CATEGORIES.map((name) => ({ name, isFixed: fixed.has(name), hidden: false, type: '지출' as TxType, excludeFromCalc: DEFAULT_EXCLUDED_CATEGORIES.includes(name) })),
+@@ -508,3 +509,8 @@ export function useTaxonomies() {
+     FALLBACK_PAYMENT
+   }
+ }
++
++// 초기화는 이 기기에만 적용한다. 다른 기기 반영은 설정 > 기기 동기화의 '동기화 저장'으로 (utils/syncEngine.ts localOnly)
++function resetToDefaults(...args: Parameters<typeof resetToDefaultsHere>): ReturnType<typeof resetToDefaultsHere> {
++  return localOnly(() => resetToDefaultsHere(...args))
++}
+diff --git a/nuxt.config.ts b/nuxt.config.ts
+index f0a713e..21934be 100644
+--- a/nuxt.config.ts
++++ b/nuxt.config.ts
+@@ -56,7 +56,16 @@ gtag('config', 'G-MV0LGVBHMB');`
+       ]
+     }
+   },
++  runtimeConfig: {
++    public: {
++      // 동기화 API(Cloudflare Worker) 주소. 비어 있으면 동기화 기능이 꺼진다.
++      // 빌드 시 NUXT_PUBLIC_SYNC_API=https://expense-sync.<계정>.workers.dev 로 준다.
++      syncApi: process.env.NUXT_PUBLIC_SYNC_API || ''
++    }
++  },
+   typescript: {
++    // sync/ 는 Cloudflare Worker 프로젝트(별도 tsconfig·의존성) — 앱 타입 검사에서 뺀다
++    tsConfig: { exclude: ['../sync'] },
+     strict: true,
+     typeCheck: false
+   },
+diff --git a/package.json b/package.json
+index da462c6..975a751 100644
+--- a/package.json
++++ b/package.json
+@@ -15,6 +15,7 @@
+     "dexie": "^4.4.2",
+     "echarts": "^6.1.0",
+     "nuxt": "3.11.2",
++    "qrcode": "1.5.4",
+     "vue": "3.4.27",
+     "vue-chartjs": "^5.3.2",
+     "vue-router": "4.3.2",
+@@ -22,6 +23,7 @@
+   },
+   "devDependencies": {
+     "@nuxtjs/tailwindcss": "6.12.0",
++    "@types/qrcode": "1.5.5",
+     "gh-pages": "^6.1.1",
+     "typescript": "^5.4.5"
+   },
+diff --git a/pages/settings.vue b/pages/settings.vue
+index e212bc4..50d6f35 100644
+--- a/pages/settings.vue
++++ b/pages/settings.vue
+@@ -1114,6 +1114,9 @@ const consumptionPaymentCount = computed(() => payments.value.length - savingsPa
+       </section>
+     </div>
+ 
++    <!-- 기기 동기화 -->
++    <SyncPanel @notify="notify" />
++
+     <!-- 백업 / 복원 -->
+     <section class="card">
+       <div class="flex items-center justify-between mb-3 flex-wrap gap-2">
+diff --git a/repositories/createRepository.ts b/repositories/createRepository.ts
+index e0a7060..9f7e5b6 100644
+--- a/repositories/createRepository.ts
++++ b/repositories/createRepository.ts
+@@ -35,6 +35,17 @@ export interface Repository<T> {
+   readonly key: string
+ }
+ 
++/** 저장 키 → 리포지토리. 동기화 엔진이 원격 변경을 저장소에 쓴 뒤 화면 상태를 다시 읽을 때 쓴다. */
++const registry = new Map<string, Repository<unknown>>()
++
++/** 해당 키의 리포지토리 state를 저장소에서 다시 읽는다. 등록된 리포지토리가 없으면 false. */
++export function reloadRepository(key: string): boolean {
++  const repo = registry.get(key)
++  if (!repo) return false
++  repo.load()
++  return true
++}
++
+ export function createRepository<T>(opts: RepositoryOptions<T>): Repository<T> {
+   const initial = loadInitial(opts)
+   const state = ref(initial) as Ref<T>
+@@ -62,7 +73,9 @@ export function createRepository<T>(opts: RepositoryOptions<T>): Repository<T> {
+     }
+   }
+ 
+-  return { state, load, save, reset, key: opts.key }
++  const repo: Repository<T> = { state, load, save, reset, key: opts.key }
++  registry.set(opts.key, repo as Repository<unknown>)
++  return repo
+ }
+ 
+ function loadInitial<T>(opts: RepositoryOptions<T>): T {
+diff --git a/utils/storage.ts b/utils/storage.ts
+index 25830a9..4d8eb47 100644
+--- a/utils/storage.ts
++++ b/utils/storage.ts
+@@ -13,6 +13,32 @@ export interface StorageAdapter {
+   has(key: string): boolean
+ }
+ 
++/**
++ * 저장소 쓰기 감시 — 동기화 엔진(utils/syncEngine.ts)이 변경을 감지하는 데 쓴다.
++ * 도메인 코드는 신경 쓸 필요가 없다. 엔진이 원격 변경을 적용할 때는 withoutWriteListeners로 감싸
++ * 자기 쓰기를 다시 로컬 변경으로 오인하지 않게 한다.
++ */
++export type WriteListener = (key: string, value: unknown | undefined) => void
++const writeListeners = new Set<WriteListener>()
++let listenersMuted = 0
++
++export function onStorageWrite(fn: WriteListener): () => void {
++  writeListeners.add(fn)
++  return () => writeListeners.delete(fn)
++}
++
++export function withoutWriteListeners<T>(fn: () => T): T {
++  listenersMuted++
++  try { return fn() } finally { listenersMuted-- }
++}
++
++function emitWrite(key: string, value: unknown | undefined): void {
++  if (listenersMuted > 0) return
++  for (const fn of writeListeners) {
++    try { fn(key, value) } catch (e) { console.error('[storage] write listener', e) }
++  }
++}
++
+ function isBrowser(): boolean {
+   return typeof window !== 'undefined' && typeof localStorage !== 'undefined'
+ }
+@@ -40,6 +66,7 @@ class LocalStorageAdapter implements StorageAdapter {
+   set(key: string, value: unknown): boolean {
+     try {
+       localStorage.setItem(key, JSON.stringify(value))
++      emitWrite(key, value)
+       return true
+     } catch {
+       // QuotaExceeded 등은 호출자가 결정. 여기서는 false만 반환.
+@@ -47,7 +74,11 @@ class LocalStorageAdapter implements StorageAdapter {
+     }
+   }
+   remove(key: string): void {
+-    try { localStorage.removeItem(key) } catch { /* ignore */ }
++    try {
++      const had = localStorage.getItem(key) !== null
++      localStorage.removeItem(key)
++      if (had) emitWrite(key, undefined)
++    } catch { /* ignore */ }
+   }
+   keys(prefix?: string): string[] {
+     const out: string[] = []

@@ -50,6 +50,7 @@ const {
   countRelated,
   updateCategoryScoped,
   addTransaction,
+  updateTransaction,
   saveToStorage,
   lastSavedAt,
   unsavedChanges,
@@ -408,6 +409,26 @@ const footerTotals = computed(() => {
   }
 })
 
+// 호버 요약용 거래 목록 — 위 합계와 같은 판정식을 쓴다
+/** 상단 '환불' 알약 (배지와 같은 기준: 현재 카테고리가 '환불') */
+const refundItems = computed(() => filteredAll.value.filter((t) => isRefundCategory(t)))
+/** 상단 '지출 계산 제외' 알약 (useExpenses.excludedCount 와 같은 기준) */
+const excludedPillItems = computed(() => filteredAll.value.filter((t) => {
+  if (isIncomeCategory(t.category)) return false
+  if (isNeutralCategory(t.category) && t.excluded !== true) return false // 카테고리 설정만으로 제외된 이체·저축은 뺀다
+  return isExcluded(t)
+}))
+/** 하단 '제외' 타일 */
+const footExcludedItems = computed(() => tableFiltered.value.filter((t) => {
+  if (isNeutralCategory(t.category)) return false
+  if (isIncomeCategory(t.category)) return !!t.autoExcludedIncome
+  return isUserExcluded(t)
+}))
+/** 하단 '환불 상계분' 타일 */
+const footOffsetItems = computed(() => tableFiltered.value.filter((t) =>
+  !isNeutralCategory(t.category) && !isIncomeCategory(t.category) && !isUserExcluded(t) && isRefundOffset(t)
+))
+
 // ───────── 지출 계산 제외 ─────────
 //
 // 개별 체크박스: 그 거래 1건만.
@@ -760,7 +781,7 @@ const saveHint = computed(() =>
 const showAddForm = ref(false)
 function emptyDraft() {
   return {
-    date: new Date().toISOString().slice(0, 10),
+    date: formatDate(new Date()),
     description: '',
     amount: 0 as number | string,
     category: '기타' as string,
@@ -828,6 +849,16 @@ const draftPaymentOptions = computed<string[]>(() => {
 })
 
 const txCount = computed(() => transactions.value.length)
+
+// ── 태그 · 메모 · 영수증 서랍 ──
+const metaTarget = ref<Transaction | null>(null)
+const metaOpen = ref(false)
+function openMeta(t: Transaction) { metaTarget.value = t; metaOpen.value = true }
+function saveMetaNote(v: string) {
+  const t = metaTarget.value
+  if (!t) return
+  if (updateTransaction(t.id, { note: v || undefined })) metaTarget.value = { ...t, note: v || undefined }
+}
 </script>
 
 <template>
@@ -847,12 +878,16 @@ const txCount = computed(() => transactions.value.length)
         </p>
         <!-- 환불 · 지출 계산 제외 요약 알약 -->
         <div v-if="refundCount > 0 || excludedCount > 0" class="mt-2 flex flex-wrap gap-2">
-          <span v-if="refundCount > 0" class="tx-pill bg-violet-100 text-violet-800">
-            환불 {{ refundCount.toLocaleString('ko-KR') }}건 · {{ formatKRW(refundAmount) }}
-          </span>
-          <span v-if="excludedCount > 0" class="tx-pill bg-amber-100 text-amber-900">
-            지출 계산 제외 {{ excludedCount.toLocaleString('ko-KR') }}건 · {{ formatKRW(excludedAmount) }}
-          </span>
+          <TxSummaryPop v-if="refundCount > 0" :items="refundItems" title="환불">
+            <span class="tx-pill bg-violet-100 text-violet-800 cursor-help">
+              환불 {{ refundCount.toLocaleString('ko-KR') }}건 · {{ formatKRW(refundAmount) }}
+            </span>
+          </TxSummaryPop>
+          <TxSummaryPop v-if="excludedCount > 0" :items="excludedPillItems" title="지출 계산 제외">
+            <span class="tx-pill bg-amber-100 text-amber-900 cursor-help">
+              지출 계산 제외 {{ excludedCount.toLocaleString('ko-KR') }}건 · {{ formatKRW(excludedAmount) }}
+            </span>
+          </TxSummaryPop>
         </div>
       </div>
       <div class="flex items-center gap-2 flex-wrap">
@@ -1380,6 +1415,7 @@ const txCount = computed(() => transactions.value.length)
                   >{{ localCurrency.currentOf(t)?.name ?? '지역화폐' }}</span>
                 </span>
                 <span class="desc-text" :title="t.description">{{ t.description }}</span>
+                <TxMetaButton :id="t.id" @open="openMeta(t)" />
               </div>
             </td>
 
@@ -1561,14 +1597,18 @@ const txCount = computed(() => transactions.value.length)
                   <span>순액</span>
                   <b :class="footerTotals.net < 0 ? 'text-orange-300' : 'text-emerald-300'">{{ footerTotals.net < 0 ? '-' : '' }}{{ formatKRW(Math.abs(footerTotals.net)) }}</b>
                 </div>
-                <div v-if="footerTotals.exCount > 0" class="foot-tile bg-amber-50 text-amber-900" title="사용자가 '지출 제외'로 표시해 지출 합계에서 빠진 금액">
-                  <span>제외 · {{ footerTotals.exCount.toLocaleString('ko-KR') }}건</span>
-                  <b>{{ formatKRW(footerTotals.excluded) }}</b>
-                </div>
-                <div v-if="footerTotals.offsetCount > 0" class="foot-tile bg-violet-50 text-violet-900" title="지출 합계에 포함된 금액 중, 환불로 상계된 결제·환불 입금의 부분">
-                  <span>환불 상계분 · {{ footerTotals.offsetCount.toLocaleString('ko-KR') }}건</span>
-                  <b>{{ formatKRW(footerTotals.offset) }}</b>
-                </div>
+                <TxSummaryPop v-if="footerTotals.exCount > 0" block placement="top" :items="footExcludedItems" title="제외">
+                  <div class="foot-tile bg-amber-50 text-amber-900 cursor-help">
+                    <span>제외 · {{ footerTotals.exCount.toLocaleString('ko-KR') }}건</span>
+                    <b>{{ formatKRW(footerTotals.excluded) }}</b>
+                  </div>
+                </TxSummaryPop>
+                <TxSummaryPop v-if="footerTotals.offsetCount > 0" block placement="top" :items="footOffsetItems" title="환불 상계분">
+                  <div class="foot-tile bg-violet-50 text-violet-900 cursor-help">
+                    <span>환불 상계분 · {{ footerTotals.offsetCount.toLocaleString('ko-KR') }}건</span>
+                    <b>{{ formatKRW(footerTotals.offset) }}</b>
+                  </div>
+                </TxSummaryPop>
               </div>
             </td>
           </tr>
@@ -1611,6 +1651,16 @@ const txCount = computed(() => transactions.value.length)
         />
       </div>
     </div>
+    <TxDetailDrawer
+      v-if="metaTarget"
+      v-model="metaOpen"
+      :tx-id="metaTarget.id"
+      :title="metaTarget.description"
+      :subtitle="`${formatDate(metaTarget.date)} · ${metaTarget.category} · ${Number(metaTarget.amount).toLocaleString('ko-KR')}원`"
+      :note="metaTarget.note"
+      note-editable
+      @save-note="saveMetaNote"
+    />
   </section>
 </template>
 

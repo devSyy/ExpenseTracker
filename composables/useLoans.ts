@@ -21,6 +21,8 @@ export interface Loan {
   monthlyPayment: number
   status: LoanStatus | string
   note: string
+  /** 매월 상환일(1~31). 없으면 캘린더에서 만기일의 일자를 쓴다 */
+  payDay?: number | null
   /** 가족 멤버 ID — 활성 멤버 필터/합산에 사용 */
   memberId?: string
 }

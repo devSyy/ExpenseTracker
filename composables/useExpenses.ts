@@ -3,6 +3,7 @@
 import { computed, reactive, ref, watch } from 'vue'
 import { classifyCategory, deriveFields } from '~/utils/classify'
 import { computeSavings } from '~/utils/aggregate'
+import { dupKey, countByKey } from '~/utils/dupKey'
 import { incomeExpenseRepo } from '~/repositories/incomeExpenseRepository'
 import {
   transactionsRepo,
@@ -16,6 +17,8 @@ import {
 } from '~/repositories/transactionsRepository'
 import { useTaxonomies } from '~/composables/useTaxonomies'
 import { useFamily } from '~/composables/useFamily'
+import { useAutoRules } from '~/composables/useAutoRules'
+import { useTxMeta } from '~/composables/useTxMeta'
 import { autoExcludeTargets } from '~/utils/txTable'
 import { REFUND_CATEGORY, DEFAULT_INCOME_CATEGORIES, type TxType } from '~/utils/types'
 import type {
@@ -645,11 +648,34 @@ function resetPeriodFilter() {
  * 멤버별 독립 저장을 위해 업로드는 useMemberUploads()의 임시 상태 → saveMemberTransactions() 경로를 사용한다.
  * (외부 호환을 위해 남겨두지만 앱 내부에서는 더 이상 호출하지 않는다.)
  */
+/**
+ * 업로드된 거래에 자동 분류 규칙(설정 > 분류 규칙)을 적용한다.
+ * 규칙은 아직 분류되지 않은('기타') 거래에만 쓰고 환불 거래는 건드리지 않는다 — 파일에 적힌/사용자가 고른 카테고리를 덮어쓰지 않기 위해서다.
+ * 규칙에 태그가 있으면 거래 태그로 붙인다.
+ */
+export function applyAutoRules<T extends Transaction>(list: T[]): T[] {
+  const ar = useAutoRules()
+  if (ar.rules.value.length === 0) return list
+  const meta = useTxMeta()
+  const hits = new Map<string, number>()
+  const out = list.map((t) => {
+    if (t.category !== '기타' || t.category === REFUND_CATEGORY) return t
+    const hit = ar.resolve(t.description)
+    if (!hit || hit.category === t.category) return t
+    hits.set(hit.ruleId, (hits.get(hit.ruleId) ?? 0) + 1)
+    if (hit.tags.length) meta.setTags(t.id, [...meta.tagsOf(t.id), ...hit.tags])
+    return { ...t, category: hit.category, paymentMethod: hit.paymentMethod || t.paymentMethod, costType: costTypeForCategory(hit.category) }
+  })
+  ar.addHits(hits)
+  return out
+}
+
 function setParseResult(r: ParseResult, name: string) {
   // 신규로 파싱된 거래는 모두 현재 primary 멤버로 태깅
   const fam = useFamily()
   const primaryId = fam.primaryMemberId.value ?? undefined
-  transactions.value = r.transactions.map((t) => ({ ...t, memberId: t.memberId ?? primaryId }))
+  const applied = applyAutoRules(r.transactions.map((t) => ({ ...t, memberId: t.memberId ?? primaryId })))
+  transactions.value = applied
   warnings.value = r.warnings
   detectedColumns.value = r.detectedColumns
   fileName.value = name
@@ -661,7 +687,7 @@ function setParseResult(r: ParseResult, name: string) {
   filters.payment = 'all'
   filters.costType = 'all'
   filters.search = ''
-  registerDiscoveredTaxonomies(r.transactions)
+  registerDiscoveredTaxonomies(applied)
 }
 
 /**
@@ -741,13 +767,40 @@ watch(
   },
   { flush: 'sync' }
 )
-type EditablePatch = Partial<Pick<Transaction, 'category' | 'paymentMethod' | 'costType'>>
+type EditablePatch = Partial<Pick<Transaction, 'category' | 'paymentMethod' | 'costType' | 'note'>>
+
+/**
+ * 수입/지출 관리에서 미러링된 거래(ieSourceId)의 카테고리·결제수단·비고 편집을 **원본 항목에 되돌려 쓴다.**
+ * 미러는 원본에서 매번 다시 만들어지므로(syncMirrorToDashboard) 대시보드 쪽만 고치면 즉시 원복된다.
+ * 편집 함수가 배열을 교체하기 직전에 prev → next 차이를 넘기면 된다. 미러가 아닌 행은 건드리지 않는다.
+ */
+function propagateToIncomeExpense(prev: Transaction[], next: Transaction[]): void {
+  const before = new Map(prev.filter((t) => t.ieSourceId).map((t) => [t.id, t]))
+  if (before.size === 0) return
+  const patches = new Map<string, { category?: string; paymentMethod?: string; note?: string }>()
+  for (const t of next) {
+    const o = before.get(t.id)
+    if (!o || !t.ieSourceId || o === t) continue
+    const p: { category?: string; paymentMethod?: string; note?: string } = {}
+    if (t.category !== o.category) p.category = t.category
+    if (t.paymentMethod !== o.paymentMethod) p.paymentMethod = t.paymentMethod
+    if ((t.note ?? '') !== (o.note ?? '')) p.note = t.note ?? ''
+    if (Object.keys(p).length) patches.set(t.ieSourceId, p)
+  }
+  if (patches.size === 0) return
+  incomeExpenseRepo.state.value = incomeExpenseRepo.state.value.map((e) => {
+    const p = patches.get(e.id)
+    return p ? { ...e, ...p } : e
+  })
+}
+
 
 function updateTransaction(id: string, patch: EditablePatch): boolean {
   const idx = transactions.value.findIndex((t) => t.id === id)
   if (idx === -1) return false
   const next = transactions.value.slice()
   next[idx] = { ...next[idx], ...patch }
+  propagateToIncomeExpense(transactions.value, next)
   transactions.value = next
   return true
 }
@@ -759,7 +812,7 @@ function updateByDescription(description: string, patch: EditablePatch): number 
     if (t.description === description) { count++; return { ...t, ...patch } }
     return t
   })
-  if (count > 0) transactions.value = next
+  if (count > 0) { propagateToIncomeExpense(transactions.value, next); transactions.value = next }
   return count
 }
 
@@ -848,6 +901,7 @@ function updatePaymentMethod(id: string, paymentMethod: PaymentMethod): PaymentU
       paymentMethod: name,
       ...(nextCategory ? { category: nextCategory, costType: costTypeForCategory(nextCategory) } : {})
     }
+    propagateToIncomeExpense(snapshot, arr)
     transactions.value = arr
     return { ok: true, paymentMethod: name, category: nextCategory }
   } catch (e) {
@@ -1112,7 +1166,7 @@ function updateCategoryScoped(id: string, category: Category, scope: UpdateScope
       updated++
       return { ...t, category: name, costType: costTypeForCategory(name) }
     })
-    if (updated > 0) transactions.value = next
+    if (updated > 0) { propagateToIncomeExpense(snapshot, next); transactions.value = next }
     return { ok: true, scope, updated, category: name, description: target.description }
   } catch (e) {
     transactions.value = snapshot // 롤백
@@ -1185,7 +1239,8 @@ function addTransaction(input: NewTransactionInput): Transaction | null {
   const description = (input.description ?? '').trim() || '(내용 없음)'
   const paymentMethod = (input.paymentMethod ?? '기타결제').trim() || '기타결제'
   // 카테고리를 지정하지 않았다면 결제수단 매핑을 먼저 본다 (매핑이 없으면 종전처럼 '기타').
-  const category = (input.category ?? '').trim() || mappedCategoryOf(paymentMethod) || '기타'
+  const ruleHit = (input.category ?? '').trim() ? null : useAutoRules().resolve(description)
+  const category = (input.category ?? '').trim() || ruleHit?.category || mappedCategoryOf(paymentMethod) || '기타'
   const costType: CostType = input.costType === '고정비' ? '고정비' : '변동비'
 
   const id = `manual-${d.getTime()}-${Math.random().toString(36).slice(2, 8)}`
@@ -1211,11 +1266,6 @@ function addTransaction(input: NewTransactionInput): Transaction | null {
 /** 거래의 소속 멤버. 태깅이 없는 레거시 거래는 주 멤버 소속으로 간주한다(isMemberActive와 동일 규칙). */
 function ownerOf(t: Transaction): string | undefined {
   return t.memberId ?? (useFamily().primaryMemberId.value ?? undefined)
-}
-
-/** 중복 판정 키: 날짜(일) + 내용 + 금액 */
-function dupKey(t: Transaction): string {
-  return `${t.date.toISOString().slice(0, 10)}|${t.description}|${t.amount}`
 }
 
 /** 특정 멤버에게 귀속된 거래 목록 (메모리 기준 = 저장소와 동일) */
@@ -1282,12 +1332,14 @@ function saveMemberTransactions(
   let replaced = 0
   let skipped = 0
   if (mode === 'append') {
-    const seen = new Set(existing.map(dupKey))
+    // 기존에 같은 키가 n건 있으면 새 파일의 같은 키는 n건까지만 중복으로 본다.
+    // (같은 날 같은 가게 같은 금액의 정상 2건, 결제/취소 쌍이 하나로 합쳐지지 않게)
+    const budget = countByKey(existing)
     mine = existing.slice()
     for (const t of tagged) {
       const k = dupKey(t)
-      if (seen.has(k)) { skipped++; continue }
-      seen.add(k)
+      const left = budget.get(k) ?? 0
+      if (left > 0) { budget.set(k, left - 1); skipped++; continue }
       mine.push(t)
     }
   } else {

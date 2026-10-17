@@ -12,12 +12,14 @@ import {
 } from '~/composables/useIncomeExpense'
 import { useExpenses } from '~/composables/useExpenses'
 import { useTaxonomies } from '~/composables/useTaxonomies'
+import { useTxMeta, normalizeTag } from '~/composables/useTxMeta'
 import { withBackupHint } from '~/utils/backupHint'
 import type { Transaction } from '~/utils/types'
 
 useHead({ title: '수입/지출 관리 · 가계부' })
 
 const tax = useTaxonomies()
+const txMeta = useTxMeta()
 const {
   transactions,
   add,
@@ -210,6 +212,15 @@ function onClearDashboardImports() {
   notify('ok', withBackupHint(`${n}건이 제거되었습니다`))
 }
 
+// ── 태그 · 메모 · 영수증 서랍 ──
+const metaTarget = ref<IncomeExpenseTx | null>(null)
+const metaOpen = ref(false)
+function openMeta(e: IncomeExpenseTx) { metaTarget.value = e; metaOpen.value = true }
+function saveMetaNote(v: string) {
+  const e = metaTarget.value
+  if (e && update(e.id, { note: v })) metaTarget.value = { ...e, note: v }
+}
+
 // ── 입력 폼 ──
 function emptyForm() {
   return {
@@ -219,7 +230,8 @@ function emptyForm() {
     date: ymd(new Date()),
     paymentMethod: PAYMENT_METHODS[0],
     description: '',
-    note: ''
+    note: '',
+    tagText: ''
   }
 }
 const form = reactive(emptyForm())
@@ -269,6 +281,8 @@ function onSubmit() {
     note: form.note
   })
   if (!tx) { notify('err', '저장에 실패했습니다'); return }
+  const newTags = form.tagText.split(/[,\s]+/).map(normalizeTag).filter(Boolean)
+  if (newTags.length) txMeta.setTags(tx.id, newTags)
   notify('ok', withBackupHint(`${form.kind} ${fmtKRW(amt)}원이 추가되었습니다`))
   // 저장한 거래가 현재 조회 범위 밖이면 바로 보이도록 범위를 넓힌다
   if (flt.startDate && form.date < flt.startDate) flt.startDate = form.date
@@ -277,6 +291,7 @@ function onSubmit() {
   form.amount = null
   form.description = ''
   form.note = ''
+  form.tagText = ''
 }
 
 // ── 요약 (KPI) ──
@@ -665,6 +680,7 @@ function fmtNet(n: number): string {
             />
             <span class="suffix">원</span>
           </div>
+          <KoAmount :value="form.amount" />
           <p v-if="errors.amount" class="field-msg">{{ errors.amount }}</p>
         </div>
 
@@ -712,6 +728,18 @@ function fmtNet(n: number): string {
             type="text"
             maxlength="100"
             placeholder="비고를 입력하세요"
+            class="form-input mt-1"
+            @keydown.enter="onSubmit"
+          />
+        </div>
+        <div>
+          <label class="kpi-label" for="ie-tags">태그 (선택)</label>
+          <input
+            id="ie-tags"
+            v-model="form.tagText"
+            type="text"
+            maxlength="60"
+            placeholder="예: 여행 경조사 (공백으로 구분)"
             class="form-input mt-1"
             @keydown.enter="onSubmit"
           />
@@ -930,6 +958,7 @@ function fmtNet(n: number): string {
                     ]"
                   >{{ g.kind === '수입' ? '+' : '-' }}{{ fmtKRW(r.amount) }}원
                     <template v-if="r.entry">
+                      <TxMetaButton :id="r.entry.id" class="ml-1" @open="openMeta(r.entry)" />
                       <button type="button" class="icon-btn icon-edit ml-1" title="수정" aria-label="수정" @click.stop="startEditFromGroup(r.entry)">
                         <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
                       </button>
@@ -1051,7 +1080,8 @@ function fmtNet(n: number): string {
                   </select>
                 </td>
                 <td class="py-2 px-3 text-right">
-                  <input type="number" v-model.number="editDraft.amount" class="form-input-sm text-right tabular-nums" />
+                  <CommaInput v-model="editDraft.amount" nullable class="form-input-sm text-right tabular-nums" />
+                  <KoAmount :value="editDraft.amount" compact />
                 </td>
                 <td class="py-2 px-3"><input type="text" v-model="editDraft.note" class="form-input-sm" /></td>
                 <td class="py-2 px-3 text-center whitespace-nowrap">
@@ -1095,7 +1125,19 @@ function fmtNet(n: number): string {
         </select>
       </div>
     </section>
+  
+    <TxDetailDrawer
+      v-if="metaTarget"
+      v-model="metaOpen"
+      :tx-id="metaTarget.id"
+      :title="metaTarget.description || metaTarget.category"
+      :subtitle="`${metaTarget.date} · ${metaTarget.kind} · ${metaTarget.category} · ${fmtKRW(metaTarget.amount)}원`"
+      :note="metaTarget.note"
+      note-editable
+      @save-note="saveMetaNote"
+    />
   </div>
+
 </template>
 
 <style scoped>

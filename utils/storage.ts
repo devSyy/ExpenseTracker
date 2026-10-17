@@ -17,6 +17,18 @@ function isBrowser(): boolean {
   return typeof window !== 'undefined' && typeof localStorage !== 'undefined'
 }
 
+// 저장소 쓰기 구독 — 백업 알림이 "데이터가 바뀌었다"를 감지하는 용도.
+// 어댑터 한 곳에서 알리므로 리포지토리·백업 복원 등 모든 쓰기 경로를 놓치지 않는다.
+type WriteListener = (key: string) => void
+const writeListeners = new Set<WriteListener>()
+export function onStorageWrite(fn: WriteListener): () => void {
+  writeListeners.add(fn)
+  return () => { writeListeners.delete(fn) }
+}
+function emitWrite(key: string): void {
+  for (const fn of writeListeners) { try { fn(key) } catch { /* 구독자 오류가 저장을 막지 않는다 */ } }
+}
+
 class LocalStorageAdapter implements StorageAdapter {
   get<T>(key: string, defaultValue: T, validator?: (x: unknown) => x is T): T {
     try {
@@ -40,6 +52,7 @@ class LocalStorageAdapter implements StorageAdapter {
   set(key: string, value: unknown): boolean {
     try {
       localStorage.setItem(key, JSON.stringify(value))
+      emitWrite(key)
       return true
     } catch {
       // QuotaExceeded 등은 호출자가 결정. 여기서는 false만 반환.
@@ -47,7 +60,7 @@ class LocalStorageAdapter implements StorageAdapter {
     }
   }
   remove(key: string): void {
-    try { localStorage.removeItem(key) } catch { /* ignore */ }
+    try { localStorage.removeItem(key); emitWrite(key) } catch { /* ignore */ }
   }
   keys(prefix?: string): string[] {
     const out: string[] = []
@@ -116,6 +129,10 @@ export const APP_STORAGE_KEYS = [
   'assets:state:v1',
   // loans
   'loans:state:v1',
+  // 차량 구매 시뮬레이터 (후보·공통 조건)
+  'carplan:state:v1',
+  // 차량 구매 비용 비교 · 혜택 체크리스트
+  'carpurchase:state:v1',
   // savings
   'savings:info:v1',
   'savings:history:v1',
@@ -129,5 +146,18 @@ export const APP_STORAGE_KEYS = [
   // anniversaries
   'anniversaries:state:v1',
   // 선불 자산 (지역화폐·상품권 등) — 정의·충전 원장·카드 연결
-  'prepaid:assets:v1'
+  'prepaid:assets:v1',
+  // 정기 거래 규칙 / 자동 분류 규칙
+  'recurring:rules:v1',
+  'rules:auto:v1',
+  // 순자산 월별 스냅샷 / 목표 저축 플래너
+  'networth:snapshots:v1',
+  'savings:goals:v1',
+  // 월 저축 목표 금액 (대시보드 저축 비율 기준선)
+  'savings:monthlyGoal:v1',
+  // 거래 태그 · 영수증 첨부 (거래 id → 값)
+  'txmeta:tags:v1',
+  'txmeta:receipts:v1',
+  // 월 마감 리포트 메모
+  'report:memos:v1'
 ] as const

@@ -7,6 +7,7 @@
     "dev": "nuxt dev",
     "generate": "nuxt generate",
     "preview": "nuxt preview",
+    "test": "node --test \"tests/**/*.test.ts\"",
     "deploy:pages": "gh-pages --dotfiles -d .output/public"
   },
   "dependencies": {

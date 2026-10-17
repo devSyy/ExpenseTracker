@@ -9,11 +9,14 @@ import {
   DEFAULT_PAYMENT_METHODS,
   DEFAULT_PAYMENT_TAG,
   DEFAULT_TX_TYPE,
+  PAYMENT_KINDS,
   PAYMENT_TAGS,
+  inferPaymentKind,
   REFUND_CATEGORY,
   TRANSFER_CATEGORY,
   type CategoryDef,
   type PaymentDef,
+  type PaymentKind,
   type PaymentTag,
   type TxType
 } from '~/utils/types'
@@ -61,6 +64,16 @@ export function normalizePaymentTag(raw: unknown): PaymentTag {
   return raw === '저축' ? '저축' : DEFAULT_PAYMENT_TAG
 }
 
+/** 저장된 구분이 유효하지 않으면 이름으로 추정 */
+export function normalizePaymentKind(raw: unknown, name: string): PaymentKind {
+  return (PAYMENT_KINDS as readonly string[]).includes(raw as string) ? (raw as PaymentKind) : inferPaymentKind(name)
+}
+
+/** '#rrggbb'만 허용(소문자 정규화). 그 외는 undefined → 구분별 추천 색 사용 */
+export function normalizePaymentColor(raw: unknown): string | undefined {
+  return typeof raw === 'string' && /^#[0-9a-f]{6}$/i.test(raw.trim()) ? raw.trim().toLowerCase() : undefined
+}
+
 /**
  * 태그별 카테고리 매핑 정규화.
  * - 알 수 없는 태그 키는 버린다
@@ -86,7 +99,7 @@ export function normalizeCategoryByTag(raw: unknown): Partial<Record<PaymentTag,
 function defaultPaymentDefs(): PaymentDef[] {
   // 신규 설치의 기본 결제수단은 모두 '소비'이며 카테고리 매핑은 비어 있다
   // (매핑이 비어 있으면 자동 배정이 일어나지 않으므로 기존 동작과 동일하다).
-  return DEFAULT_PAYMENT_METHODS.map((name) => ({ name, hidden: false, tag: DEFAULT_PAYMENT_TAG }))
+  return DEFAULT_PAYMENT_METHODS.map((name) => ({ name, hidden: false, tag: DEFAULT_PAYMENT_TAG, kind: inferPaymentKind(name) }))
 }
 
 /** 모든 결제수단이 유효한 tag/매핑을 갖도록 채운다 (구버전 데이터 마이그레이션). */
@@ -95,9 +108,13 @@ function normalizePaymentDefs(list: PaymentDef[]): PaymentDef[] {
   const next = list.map((p) => {
     const tag = normalizePaymentTag(p.tag)
     const categoryByTag = normalizeCategoryByTag(p.categoryByTag)
-    if (p.tag === tag && p.categoryByTag === categoryByTag) return p
+    const kind = normalizePaymentKind(p.kind, p.name)
+    const color = normalizePaymentColor(p.color)
+    if (p.tag === tag && p.categoryByTag === categoryByTag && p.kind === kind && p.color === color) return p
     changed = true
-    const out: PaymentDef = { ...p, tag }
+    const out: PaymentDef = { ...p, tag, kind }
+    if (color) out.color = color
+    else delete out.color
     if (categoryByTag) out.categoryByTag = categoryByTag
     else delete out.categoryByTag
     return out
@@ -204,7 +221,7 @@ export const paymentsRepo = createRepository<PaymentDef[]>({
     if (!Array.isArray(raw)) return null
     return raw
       .map((x) => {
-        if (typeof x === 'string') return { name: x.trim(), hidden: false, tag: DEFAULT_PAYMENT_TAG }
+        if (typeof x === 'string') return { name: x.trim(), hidden: false, tag: DEFAULT_PAYMENT_TAG, kind: inferPaymentKind(x.trim()) }
         if (x && typeof (x as any).name === 'string') {
           // 태그/매핑이 없는 구버전 항목은 '소비' + 매핑 없음으로 이관된다 (데이터 손실 없음)
           const def: PaymentDef = {
@@ -212,6 +229,9 @@ export const paymentsRepo = createRepository<PaymentDef[]>({
             hidden: Boolean((x as any).hidden),
             tag: normalizePaymentTag((x as any).tag)
           }
+          def.kind = normalizePaymentKind((x as any).kind, def.name)
+          const color = normalizePaymentColor((x as any).color)
+          if (color) def.color = color
           const map = normalizeCategoryByTag((x as any).categoryByTag)
           if (map) def.categoryByTag = map
           return def

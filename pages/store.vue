@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { createId } from '~/utils/id'
+import { todayYmd } from '~/utils/format'
 import { computed, ref, watch } from 'vue'
 import { ACCEPT_ATTR } from '~/utils/parseExcel'
 
@@ -16,7 +17,7 @@ const message = ref<string>('')
 // new-row form
 const draft = ref<Tx>(emptyDraft())
 function emptyDraft(): Tx {
-  return { id: '', date: new Date().toISOString().slice(0, 10), amount: 0, description: '' }
+  return { id: '', date: todayYmd(), amount: 0, description: '' }
 }
 
 // inline edit

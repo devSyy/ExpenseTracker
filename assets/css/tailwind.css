@@ -88,3 +88,54 @@ body {
 .toast-drop-leave-active { transition: opacity 0.5s ease; }
 .toast-drop-enter-from { opacity: 0; transform: translateY(-1.5rem); }
 .toast-drop-leave-to { opacity: 0; }
+
+/* ─────────────────────────────────────────────────────────────
+ * 입력칸 공통 텍스트 위치
+ * @tailwindcss/forms 플러그인이 없어 input/select가 브라우저 기본 패딩(1~2px)이라
+ * 글자가 테두리에 붙어 보였다. :where()로 우선순위 0이라 .py-1, .pr-10, .form-input-sm 등
+ * 개별 클래스는 그대로 덮어쓴다.
+ * (주의: preflight의 `input{padding:0}`이 특이도 (0,0,1)이라 `:where()` 전체(0,0,0)로는 못 이긴다 → 요소 셀렉터(0,0,1)를 뒤에 둔다.)
+ * ───────────────────────────────────────────────────────────── */
+input:where(:not([type='checkbox'], [type='radio'], [type='range'], [type='file'], [type='color'], [type='hidden'], [type='submit'], [type='button'], [type='reset'], [type='image'])),
+select,
+textarea {
+  padding: 0.5rem 0.75rem;
+  line-height: 1.25rem;
+  font-family: inherit;
+}
+select { padding-right: 2rem; }
+input:where([type='date'], [type='month'], [type='time']) { padding-right: 0.5rem; }
+:where(input)::placeholder, :where(textarea)::placeholder { color: #94a3b8; }
+
+/* ─────────────────────────────────────────────────────────────
+ * 공통 UI 조각 (x- 접두사) — 신규 페이지(리포트·캘린더·정기 거래 등)에서 쓴다.
+ * 기존 페이지는 각자 scoped 스타일이 있으므로 이름이 겹치지 않게 접두사를 붙였다.
+ * ───────────────────────────────────────────────────────────── */
+.x-btn { @apply inline-flex items-center justify-center gap-1.5 min-h-[38px] px-3.5 rounded-lg border border-slate-300 bg-white text-sm font-bold text-slate-700 whitespace-nowrap transition-colors hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed; }
+.x-btn-primary { @apply inline-flex items-center justify-center gap-1.5 min-h-[38px] px-4 rounded-lg bg-brand-600 text-white text-sm font-bold whitespace-nowrap transition-colors hover:bg-brand-700 disabled:opacity-40 disabled:cursor-not-allowed; }
+.x-btn-sm { @apply inline-flex items-center justify-center min-h-[30px] px-2.5 rounded-md border border-slate-300 bg-white text-xs font-bold text-slate-600 whitespace-nowrap hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed; }
+.x-btn-danger { @apply text-rose-600 border-rose-200 hover:bg-rose-50; }
+.x-input { @apply block w-full h-10 rounded-lg border border-slate-300 bg-white text-sm text-slate-900 focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/30; }
+textarea.x-input { @apply h-auto; }
+.x-label { @apply text-xs font-bold text-slate-500; }
+.x-field { @apply flex flex-col gap-1; }
+.x-chip { @apply inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-600 text-xs font-bold whitespace-nowrap; }
+.x-th { @apply py-2.5 px-3 text-xs font-bold text-slate-500 whitespace-nowrap border-b border-slate-200; }
+.x-td { @apply py-3 px-3 align-middle; }
+.x-kpi { @apply rounded-xl border border-slate-200 bg-white px-4 py-3; }
+.x-kpi-label { @apply text-xs font-bold text-slate-500; }
+.x-kpi-num { @apply mt-1 font-extrabold tracking-tight tabular-nums text-slate-900; font-size: clamp(1.1rem, 0.9rem + 0.7vw, 1.5rem); line-height: 1.2; }
+.x-panel { @apply rounded-xl border border-brand-200 bg-brand-50/50 p-4; }
+.x-toast { @apply fixed top-6 inset-x-0 mx-auto w-fit max-w-sm z-50 px-4 py-2 rounded-lg shadow text-sm text-center whitespace-pre-line leading-relaxed; }
+.x-toast-ok { @apply bg-emerald-600 text-white; }
+.x-toast-err { @apply bg-rose-600 text-white; }
+.x-empty { @apply py-12 text-center text-sm text-slate-500; }
+.x-seg { @apply inline-flex bg-slate-100 rounded-xl p-1 gap-1; }
+.x-seg button { @apply min-h-[34px] px-3.5 rounded-lg text-sm font-bold text-slate-500 transition-colors; }
+.x-seg button.on { @apply bg-white text-slate-900 shadow-sm; }
+@media print {
+  .no-print { display: none !important; }
+  .print-page { box-shadow: none !important; }
+}
+.fade-enter-active, .fade-leave-active { transition: opacity 0.18s ease; }
+.fade-enter-from, .fade-leave-to { opacity: 0; }
