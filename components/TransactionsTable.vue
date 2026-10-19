@@ -1052,9 +1052,9 @@ function saveMetaNote(v: string) {
         <div class="adv-field">
           <label class="adv-label">금액 범위</label>
           <div class="adv-row">
-            <input v-model="advAmountMin" type="text" inputmode="numeric" placeholder="최소" class="adv-input" />
+            <CommaInput :model-value="advAmountMinNum" nullable placeholder="최소" class="adv-input" @update:model-value="(v) => (advAmountMin = v == null ? '' : String(v))" />
             <span class="adv-tilde">~</span>
-            <input v-model="advAmountMax" type="text" inputmode="numeric" placeholder="최대" class="adv-input" />
+            <CommaInput :model-value="advAmountMaxNum" nullable placeholder="최대" class="adv-input" @update:model-value="(v) => (advAmountMax = v == null ? '' : String(v))" />
           </div>
           <p class="adv-hint">절대값 기준 — 환불(음수) 거래도 금액으로 찾을 수 있습니다</p>
         </div>
@@ -1172,7 +1172,7 @@ function saveMetaNote(v: string) {
         </div>
         <div class="md:col-span-1">
           <label class="kpi-label">금액(원)</label>
-          <input v-model.number="draft.amount" type="number" min="0" step="1" class="mt-1 w-full rounded-md border-slate-300 text-sm text-right tabular-nums" />
+          <CommaInput v-model="draft.amount" placeholder="0" class="mt-1 w-full rounded-md border-slate-300 text-sm text-right tabular-nums" />
         </div>
         <div class="md:col-span-1">
           <label class="kpi-label">카테고리</label>

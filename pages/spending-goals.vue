@@ -35,19 +35,19 @@ const OV_ROWS: { unit: OvUnit; name: string }[] = [
 
 // ── 설정 초안 (저장 전까지는 화면 미리보기에만 쓰인다) ──
 const draft = reactive({
-  monthly: '' as number | '',
+  monthly: null as number | null,
   manual: { quarter: false, half: false, year: false } as Record<OvUnit, boolean>,
-  value: { quarter: '', half: '', year: '' } as Record<OvUnit, number | ''>,
-  categories: {} as Record<string, number | ''>
+  value: { quarter: null, half: null, year: null } as Record<OvUnit, number | null>,
+  categories: {} as Record<string, number | null>
 })
 
 function loadDraft(g: SpendingGoals) {
-  draft.monthly = g.monthly > 0 ? g.monthly : ''
+  draft.monthly = g.monthly > 0 ? g.monthly : null
   draft.categories = { ...(g.categories ?? {}) }
   for (const { unit } of OV_ROWS) {
     const v = g.overrides[unit]
     draft.manual[unit] = v != null && v > 0
-    draft.value[unit] = v != null && v > 0 ? v : ''
+    draft.value[unit] = v != null && v > 0 ? v : null
   }
 }
 loadDraft(savedGoals())
@@ -68,10 +68,10 @@ const MONTHLY_CHIPS = [1500000, 2000000, 2500000, 3000000]
 
 function toggleManual(u: OvUnit) {
   // 체크하는 순간 현재 자동값을 입력칸에 채워 두면 "조금만 고치기"가 쉽다
-  if (draft.manual[u] && draft.value[u] === '') draft.value[u] = Math.round((Number(draft.monthly) || 0) * GOAL_MONTHS[u]) || ''
+  if (draft.manual[u] && draft.value[u] == null) draft.value[u] = Math.round((Number(draft.monthly) || 0) * GOAL_MONTHS[u]) || null
 }
 function resetOverrides() {
-  for (const { unit } of OV_ROWS) { draft.manual[unit] = false; draft.value[unit] = '' }
+  for (const { unit } of OV_ROWS) { draft.manual[unit] = false; draft.value[unit] = null }
   flash('ok', '분기·반기·연 목표를 자동값으로 되돌렸습니다 (저장 전)')
 }
 
@@ -137,7 +137,7 @@ function fillFromAverage(name: string) {
   const a = avgByCat.value.get(name) ?? 0
   if (a > 0) draft.categories[name] = Math.ceil(a / 10000) * 10000
 }
-function clearBudget(name: string) { draft.categories[name] = '' }
+function clearBudget(name: string) { draft.categories[name] = null }
 
 const stClass = { over: 'text-rose-700', warn: 'text-amber-700', prog: 'text-emerald-700', ok: 'text-emerald-700', none: 'text-slate-400' } as const
 const barClass = { over: 'bg-rose-600', warn: 'bg-amber-400', prog: 'bg-brand-600', ok: 'bg-brand-600', none: 'bg-brand-600' } as const
@@ -184,10 +184,10 @@ const barClass = { over: 'bg-rose-600', warn: 'bg-amber-400', prog: 'bg-brand-60
         <div>
           <label for="goal-monthly" class="block text-sm font-semibold text-slate-700">월 목표 지출</label>
           <div class="mt-1.5 flex items-center rounded-lg border border-slate-200 focus-within:border-brand-500 focus-within:ring-2 focus-within:ring-brand-100">
-            <input
+            <CommaInput
               id="goal-monthly"
-              v-model.number="draft.monthly"
-              type="number" min="0" step="10000" inputmode="numeric"
+              v-model="draft.monthly"
+              nullable
               class="min-w-0 flex-1 bg-transparent px-3 py-2.5 text-right text-lg font-bold tabular-nums outline-none"
               placeholder="0"
             />
@@ -231,9 +231,9 @@ const barClass = { over: 'bg-rose-600', warn: 'bg-amber-400', prog: 'bg-brand-60
                     :aria-label="`${r.name} 직접 입력`"
                     @change="toggleManual(r.unit)"
                   />
-                  <input
-                    v-model.number="draft.value[r.unit]"
-                    type="number" min="0" step="100000"
+                  <CommaInput
+                    v-model="draft.value[r.unit]"
+                    nullable
                     :disabled="!draft.manual[r.unit]"
                     :aria-label="`${r.name} 목표 금액`"
                     class="ml-1.5 w-28 rounded-md border border-slate-200 px-2 py-1 text-right disabled:bg-slate-100 disabled:text-slate-400"
@@ -313,9 +313,9 @@ const barClass = { over: 'bg-rose-600', warn: 'bg-amber-400', prog: 'bg-brand-60
                 <span v-else>–</span>
               </td>
               <td class="py-2 text-right whitespace-nowrap">
-                <input
-                  v-model.number="draft.categories[r.name]"
-                  type="number" min="0" step="10000" inputmode="numeric"
+                <CommaInput
+                  v-model="draft.categories[r.name]"
+                  nullable
                   :aria-label="`${r.name} 월 예산`"
                   class="w-28 rounded-md border border-slate-200 px-2 py-1 text-right"
                   placeholder="미설정"

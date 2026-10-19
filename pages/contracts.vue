@@ -287,7 +287,7 @@ function pct(v: ContractView): number {
         </div>
         <div>
           <label class="f-label" for="c-amt">금액</label>
-          <input id="c-amt" v-model="draft.amount" type="number" min="0" step="1000" placeholder="0" class="form-input mt-1 text-right tabular-nums" />
+          <CommaInput id="c-amt" v-model="draft.amount" nullable placeholder="0" class="form-input mt-1 text-right tabular-nums" />
           <p v-if="amountKorean" class="mt-1 text-xs text-right text-slate-500" aria-live="polite">{{ amountKorean }}</p>
         </div>
         <div>

@@ -300,7 +300,7 @@ const paymentGaps = computed(() => gaps.value.filter((g) => g.paymentMethod !== 
         <div class="flex flex-wrap items-end gap-3 mb-3">
           <label class="x-field w-44">
             <span class="x-label">최소 금액 (원)</span>
-            <input v-model.number="minAmount" type="number" min="0" step="10000" class="x-input" />
+            <CommaInput v-model="minAmount" placeholder="0" class="x-input" />
           </label>
           <p class="text-[11px] text-slate-500 flex-1 min-w-[14rem]">같은 계좌에 ±20% 이내 금액이 서로 다른 3개월 이상, ±4일 이내 날짜에 들어오면 후보로 봅니다. 미분류 입출금과 수입 카테고리 입금만 봅니다.</p>
         </div>

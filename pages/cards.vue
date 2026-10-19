@@ -508,7 +508,7 @@ function lightenColor(hex: string, amount = 30): string {
           </select>
           <input v-model="newCardDraft.number" type="text" placeholder="카드번호 (예: **** **** **** 1234)" class="form-input-sm" />
           <div class="relative">
-            <input v-model.number="newCardDraft.monthlySpending" type="number" placeholder="이번 달 사용금액" class="form-input-sm pr-8 text-right tabular-nums" />
+            <CommaInput v-model="newCardDraft.monthlySpending" placeholder="이번 달 사용금액" class="form-input-sm pr-8 text-right tabular-nums" />
             <span class="suffix">원</span>
           </div>
           <div class="flex items-center gap-1">
@@ -578,7 +578,7 @@ function lightenColor(hex: string, amount = 30): string {
             <input v-model="editCardDraft.issuer" type="text" class="form-input-sm w-full" placeholder="카드사" />
             <input v-model="editCardDraft.number" type="text" class="form-input-sm w-full" placeholder="카드번호" />
             <div class="relative">
-              <input v-model.number="editCardDraft.monthlySpending" type="number" class="form-input-sm w-full pr-8 text-right tabular-nums" />
+              <CommaInput v-model="editCardDraft.monthlySpending" placeholder="0" class="form-input-sm w-full pr-8 text-right tabular-nums" />
               <span class="suffix">원</span>
             </div>
             <div class="flex items-center gap-1 flex-wrap">
@@ -821,12 +821,12 @@ function lightenColor(hex: string, amount = 30): string {
               <template v-if="editingBenefit && editingBenefit.cardId === d.card.id && editingBenefit.idx === idx">
                 <div class="col-span-12 grid grid-cols-1 md:grid-cols-12 gap-2 items-center">
                   <div class="md:col-span-3 relative">
-                    <input v-model.number="editBenefitDraft.threshold" type="number" class="form-input-sm w-full pr-8 text-right tabular-nums" />
+                    <CommaInput v-model="editBenefitDraft.threshold" placeholder="0" class="form-input-sm w-full pr-8 text-right tabular-nums" />
                     <span class="suffix">원</span>
                   </div>
                   <input v-model="editBenefitDraft.benefit" type="text" placeholder="혜택" class="md:col-span-5 form-input-sm" />
                   <div class="md:col-span-2 relative">
-                    <input v-model.number="editBenefitDraft.benefitValue" type="number" placeholder="가치" class="form-input-sm w-full pr-8 text-right tabular-nums" />
+                    <CommaInput v-model="editBenefitDraft.benefitValue" placeholder="가치" class="form-input-sm w-full pr-8 text-right tabular-nums" />
                     <span class="suffix">원</span>
                   </div>
                   <div class="md:col-span-2 flex justify-end gap-1">
@@ -872,9 +872,9 @@ function lightenColor(hex: string, amount = 30): string {
           <!-- 혜택 추가 폼 -->
           <div class="mt-3 grid grid-cols-1 md:grid-cols-12 gap-2 items-center bg-slate-50/60 rounded-lg p-2">
             <div class="md:col-span-3 relative">
-              <input
-                v-model.number="getBenefitDraft(d.card.id).threshold"
-                type="number" placeholder="조건 금액"
+              <CommaInput
+                v-model="getBenefitDraft(d.card.id).threshold"
+                placeholder="조건 금액"
                 class="form-input-sm w-full pr-8 text-right tabular-nums"
               />
               <span class="suffix">원</span>
@@ -886,9 +886,9 @@ function lightenColor(hex: string, amount = 30): string {
               @keydown.enter="onAddBenefit(d.card.id)"
             />
             <div class="md:col-span-2 relative">
-              <input
-                v-model.number="getBenefitDraft(d.card.id).benefitValue"
-                type="number" placeholder="가치(선택)"
+              <CommaInput
+                v-model="getBenefitDraft(d.card.id).benefitValue"
+                placeholder="가치(선택)"
                 class="form-input-sm w-full pr-8 text-right tabular-nums"
                 @keydown.enter="onAddBenefit(d.card.id)"
               />

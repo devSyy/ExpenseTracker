@@ -184,7 +184,7 @@ const rechargeFlows = computed(() => Array.from(rechargeByPayment.value.entries(
         <input v-model="newName" type="text" maxlength="20" placeholder="이름 (예: 서울페이)" class="lc-input lc-grow"
                @input="newPresetId = undefined; addError = ''" @keydown.enter="onAdd" />
         <label class="lc-field"><span>할인율</span><input v-model.number="newRate" type="number" min="0" max="100" step="0.5" class="lc-input lc-w-xs" /><em>%</em></label>
-        <label class="lc-field"><span>현재 잔액</span><input v-model.number="newOpening" type="number" step="1000" class="lc-input lc-w-md" /><em>원</em></label>
+        <label class="lc-field"><span>현재 잔액</span><CommaInput v-model="newOpening" placeholder="0" class="lc-input lc-w-md" /><em>원</em></label>
         <button type="button" class="btn-primary" @click="onAdd">추가</button>
       </div>
       <div v-if="addError" class="lc-err" role="alert">{{ addError }}</div>
@@ -264,8 +264,8 @@ const rechargeFlows = computed(() => Array.from(rechargeByPayment.value.entries(
         </label>
         <label class="lc-field" title="이 앱에 등록하기 전부터 있던 잔액 — 충전·사용은 여기에 더하고 뺍니다">
           <span>기초 잔액</span>
-          <input :value="a.openingBalance" type="number" step="1000" class="lc-input lc-w-md"
-                 @change="onField(a.id, 'openingBalance', Number(($event.target as HTMLInputElement).value))" /><em>원</em>
+          <CommaInput :model-value="a.openingBalance" placeholder="0" class="lc-input lc-w-md"
+                 @change="onField(a.id, 'openingBalance', Number(($event.target as HTMLInputElement).value.replace(/,/g, '')) || 0)" /><em>원</em>
         </label>
       </div>
 
@@ -293,10 +293,10 @@ const rechargeFlows = computed(() => Array.from(rechargeByPayment.value.entries(
       <form v-if="isOpen(a.id, 'recharge')" class="lc-form" @submit.prevent="submitRecharge(a.id, a.name)">
         <label class="lc-field"><span>날짜</span><input v-model="form.date" type="date" class="lc-input" required /></label>
         <label class="lc-field"><span>충전액 (액면)</span>
-          <input v-model.number="form.value" type="number" min="1" step="1000" class="lc-input lc-w-md" required @input="onValueInput(a.discountRate)" /><em>원</em>
+          <CommaInput v-model="form.value" placeholder="0" class="lc-input lc-w-md" required @input="onValueInput(a.discountRate)" /><em>원</em>
         </label>
         <label class="lc-field"><span>실결제액</span>
-          <input v-model.number="form.paid" type="number" min="0" step="1000" class="lc-input lc-w-md" @input="onPaidInput(a.discountRate)" /><em>원</em>
+          <CommaInput v-model="form.paid" placeholder="0" class="lc-input lc-w-md" @input="onPaidInput(a.discountRate)" /><em>원</em>
         </label>
         <label class="lc-field"><span>결제수단</span>
           <select v-model="form.paymentMethod" class="lc-input">
@@ -317,7 +317,7 @@ const rechargeFlows = computed(() => Array.from(rechargeByPayment.value.entries(
       <form v-if="isOpen(a.id, 'adjust')" class="lc-form" @submit.prevent="submitAdjust(a.id, a.name)">
         <label class="lc-field"><span>날짜</span><input v-model="form.date" type="date" class="lc-input" required /></label>
         <label class="lc-field"><span>증감액</span>
-          <input v-model.number="form.delta" type="number" step="100" class="lc-input lc-w-md" required /><em>원</em>
+          <CommaInput v-model="form.delta" signed placeholder="예: -5,000" class="lc-input lc-w-md" required /><em>원</em>
         </label>
         <label class="lc-field lc-grow"><span>사유</span><input v-model="form.memo" type="text" maxlength="40" class="lc-input" placeholder="예: 잔액 실사 차이, 소멸" /></label>
         <button type="submit" class="btn-primary">조정 기록</button>

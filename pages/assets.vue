@@ -57,27 +57,21 @@ function notify(kind: 'ok' | 'err', text: string) {
 
 // ── 카테고리 인라인 편집 (Enter 저장 / Esc 취소) ──
 const editingKey = ref<string | null>(null)
-const editAmountText = ref<string>('')
+const editAmount = ref<number | null>(null)
 const editNote = ref<string>('')
 
-// 숫자 외 문자는 입력 즉시 제거 → 음수/소수 입력 자체가 불가능
-const editAmountNum = computed(() => Number(editAmountText.value || 0))
+// CommaInput이 숫자 외 문자를 걸러낸다 → 음수/소수 입력 자체가 불가능
+const editAmountNum = computed(() => editAmount.value ?? 0)
 
-function onAmountInput(e: Event) {
-  const el = e.target as HTMLInputElement
-  const digits = el.value.replace(/\D/g, '').replace(/^0+(?=\d)/, '')
-  editAmountText.value = digits
-  el.value = digits
-}
 function startEditEntry(key: string) {
   const entry = state.value.entries[key] ?? { amount: 0, note: '' }
   editingKey.value = key
-  editAmountText.value = String(entry.amount)
+  editAmount.value = entry.amount
   editNote.value = entry.note
 }
 function commitEditEntry() {
   if (!editingKey.value) return
-  if (editAmountText.value === '') { notify('err', '금액을 입력하세요'); return }
+  if (editAmount.value == null) { notify('err', '금액을 입력하세요'); return }
   setEntry(editingKey.value, editAmountNum.value, editNote.value)
   editingKey.value = null
   notify('ok', withBackupHint('저장되었습니다'))
@@ -440,14 +434,12 @@ const trendOptions = {
                   />
                 </td>
                 <td class="py-3 px-3 text-right">
-                  <input
+                  <CommaInput
+                    v-model="editAmount"
                     v-focus
-                    :value="editAmountText"
-                    type="text"
-                    inputmode="numeric"
+                    nullable
                     :aria-label="b.label + ' 금액'"
                     class="inp w-44 text-right font-bold tabular-nums !border-brand-600 ring-2 ring-brand-600"
-                    @input="onAmountInput"
                     @keydown.enter="commitEditEntry"
                     @keydown.esc="cancelEditEntry"
                   />
