@@ -991,6 +991,26 @@ function setExcludedMany(ids: string[], excluded: boolean): BulkExcludeResult {
   }
 }
 
+// ── 일회성 지출 표시 ──
+// 합계에는 그대로 남고, 평균·추이·월 비교의 "정상 기준선"에서만 빠진다 (지출제외와 별개).
+// 미러 행(ieSourceId)에 붙여도 syncMirrorToDashboard가 기존 행 필드를 이어받으므로 유지된다.
+
+/** 일회성으로 표시된 거래 id — 행마다 배열을 뒤지지 않도록 한 번만 모은다 */
+const oneOffIds = computed<Set<string>>(() => new Set(transactions.value.filter((t) => t.oneOff === true).map((t) => t.id)))
+
+/** 한 거래의 일회성 표시를 켜거나 끈다. 거래를 찾지 못하면 false (저장은 호출 쪽 — 다른 편집과 같다) */
+function setOneOff(id: string, on: boolean): boolean {
+  const idx = transactions.value.findIndex((t) => t.id === id)
+  if (idx === -1) return false
+  const cur = transactions.value[idx]!
+  if ((cur.oneOff === true) === on) return true
+  const arr = transactions.value.slice()
+  const { oneOff: _drop, ...rest } = cur
+  arr[idx] = (on ? { ...rest, oneOff: true } : rest) as Transaction
+  transactions.value = arr
+  return true
+}
+
 // ── 선불 자산(지역화폐) 사용 표시 ──
 //
 // 원본 카드 거래는 **삭제·수정하지 않고** localCurrencyUsed/localCurrencyId 두 필드만 덧붙이거나 뗀다.
@@ -1493,6 +1513,8 @@ export function useExpenses() {
     refundAmount,
     setExcluded,
     setExcludedMany,
+    oneOffIds,
+    setOneOff,
     setLocalCurrency,
     removeTransactions,
     warnings,

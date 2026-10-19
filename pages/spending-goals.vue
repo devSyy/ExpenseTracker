@@ -3,11 +3,15 @@
 // 지출 합계는 대시보드 KPI와 같은 규칙으로 집계한다 (지출제외·환불 상계·이체·저축 제외).
 import { computed, reactive, ref } from 'vue'
 import { useSpendingGoals } from '~/composables/useSpendingGoals'
+import { useTaxonomies } from '~/composables/useTaxonomies'
 import { formatKRW, formatKoreanAmount } from '~/utils/format'
 import {
   GOAL_MONTHS,
+  categoryBudgetRows,
   currentPeriod,
+  normalizeCategoryBudgets,
   periodStatus,
+  recentCategoryAverages,
   startOfDay,
   targetFor,
   type GoalUnit,
@@ -16,8 +20,11 @@ import {
 
 useHead({ title: '지출 목표/추이 · 가계부' })
 
-const { dayMap, firstYear, hasData, savedGoals, saveGoals } = useSpendingGoals()
+const { spendTxs, dayMap, baselineDayMap, hasOneOff, firstYear, hasData, savedGoals, saveGoals } = useSpendingGoals()
+const tax = useTaxonomies()
 const today = startOfDay(new Date())
+// 추이 차트를 일회성 지출을 뺀 '정상 기준선'으로 볼지 (목표 진행 카드는 항상 실제 지출)
+const trendBaseline = ref(false)
 
 type OvUnit = 'quarter' | 'half' | 'year'
 const OV_ROWS: { unit: OvUnit; name: string }[] = [
@@ -30,11 +37,13 @@ const OV_ROWS: { unit: OvUnit; name: string }[] = [
 const draft = reactive({
   monthly: '' as number | '',
   manual: { quarter: false, half: false, year: false } as Record<OvUnit, boolean>,
-  value: { quarter: '', half: '', year: '' } as Record<OvUnit, number | ''>
+  value: { quarter: '', half: '', year: '' } as Record<OvUnit, number | ''>,
+  categories: {} as Record<string, number | ''>
 })
 
 function loadDraft(g: SpendingGoals) {
   draft.monthly = g.monthly > 0 ? g.monthly : ''
+  draft.categories = { ...(g.categories ?? {}) }
   for (const { unit } of OV_ROWS) {
     const v = g.overrides[unit]
     draft.manual[unit] = v != null && v > 0
@@ -46,7 +55,11 @@ loadDraft(savedGoals())
 const effective = computed<SpendingGoals>(() => {
   const m = Number(draft.monthly) || 0
   const ov = (u: OvUnit) => (draft.manual[u] && Number(draft.value[u]) > 0 ? Number(draft.value[u]) : null)
-  return { monthly: m > 0 ? m : 0, overrides: { quarter: ov('quarter'), half: ov('half'), year: ov('year') } }
+  return {
+    monthly: m > 0 ? m : 0,
+    overrides: { quarter: ov('quarter'), half: ov('half'), year: ov('year') },
+    categories: normalizeCategoryBudgets(draft.categories)
+  }
 })
 
 const dirty = computed(() => JSON.stringify(effective.value) !== JSON.stringify(savedGoals()))
@@ -102,6 +115,30 @@ const cards = computed(() =>
     return { unit, name, p, target, st, pct, msg, pace: target * p.ratio }
   })
 )
+// ── 카테고리별 월 예산 ──
+const avgByCat = computed(() => recentCategoryAverages(spendTxs.value, today))
+const budgetProgress = computed(() => {
+  const rows = categoryBudgetRows(spendTxs.value, effective.value.categories ?? {}, today.getFullYear(), today.getMonth() + 1, today)
+  return new Map(rows.map((r) => [r.category, r]))
+})
+const showAllCats = ref(false)
+/** 편집 목록 — 예산이 있거나 최근 3개월에 쓴 카테고리 (전체 보기면 지출 카테고리 전부). 평균이 큰 순 */
+const catRows = computed(() => {
+  const budgets = effective.value.categories ?? {}
+  const names = new Set<string>(tax.visibleExpenseCategoryNames.value)
+  for (const k of Object.keys(budgets)) names.add(k) // 숨겼거나 지운 카테고리에 남은 예산도 보이게
+  return [...names]
+    .map((name) => ({ name, avg: avgByCat.value.get(name) ?? 0, budget: budgets[name] ?? 0, prog: budgetProgress.value.get(name) ?? null }))
+    .filter((r) => showAllCats.value || r.budget > 0 || r.avg > 0)
+    .sort((a, b) => (b.budget > 0 ? 1 : 0) - (a.budget > 0 ? 1 : 0) || b.avg - a.avg || a.name.localeCompare(b.name))
+})
+const budgetSum = computed(() => Object.values(effective.value.categories ?? {}).reduce((s, v) => s + v, 0))
+function fillFromAverage(name: string) {
+  const a = avgByCat.value.get(name) ?? 0
+  if (a > 0) draft.categories[name] = Math.ceil(a / 10000) * 10000
+}
+function clearBudget(name: string) { draft.categories[name] = '' }
+
 const stClass = { over: 'text-rose-700', warn: 'text-amber-700', prog: 'text-emerald-700', ok: 'text-emerald-700', none: 'text-slate-400' } as const
 const barClass = { over: 'bg-rose-600', warn: 'bg-amber-400', prog: 'bg-brand-600', ok: 'bg-brand-600', none: 'bg-brand-600' } as const
 </script>
@@ -245,8 +282,75 @@ const barClass = { over: 'bg-rose-600', warn: 'bg-amber-400', prog: 'bg-brand-60
       </div>
     </section>
 
-    <!-- ③ 지출 추이 -->
-    <ChartsSpendingTrendChart :goals="effective" :day-map="dayMap" :first-year="firstYear" :today="today" />
+    <!-- ③ 카테고리별 월 예산 -->
+    <section class="card" aria-labelledby="cat-budget">
+      <div class="flex items-start justify-between flex-wrap gap-2">
+        <div>
+          <h3 id="cat-budget" class="font-semibold text-slate-900">카테고리별 월 예산 <span class="text-xs font-medium text-slate-400">· {{ today.getMonth() + 1 }}월 진행</span></h3>
+          <p class="text-xs text-slate-500 mt-0.5">전체 월 목표와 별개로 카테고리마다 한도를 정합니다. 평균은 최근 3개월(이번 달 제외), 일회성 지출을 뺀 값입니다.</p>
+        </div>
+        <div class="flex items-center gap-3 text-xs">
+          <span v-if="budgetSum" class="text-slate-500 tabular-nums">예산 합계 {{ won(budgetSum) }}<template v-if="effective.monthly"> · 월 목표의 {{ Math.round((budgetSum / effective.monthly) * 100) }}%</template></span>
+          <label class="inline-flex items-center gap-1.5 text-slate-600"><input v-model="showAllCats" type="checkbox" /> 모든 지출 카테고리</label>
+        </div>
+      </div>
+      <div v-if="catRows.length === 0" class="mt-4 text-sm text-slate-400">최근 3개월 지출이 있는 카테고리가 없습니다. '모든 지출 카테고리'를 켜면 직접 정할 수 있습니다.</div>
+      <div v-else class="mt-3 overflow-x-auto">
+        <table class="w-full text-sm tabular-nums min-w-[36rem]">
+          <thead>
+            <tr class="text-xs text-slate-500">
+              <th class="py-2 text-left font-semibold">카테고리</th>
+              <th class="py-2 text-right font-semibold">3개월 평균</th>
+              <th class="py-2 text-right font-semibold">월 예산</th>
+              <th class="py-2 pl-4 text-left font-semibold w-[40%]">이번 달</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="r in catRows" :key="r.name" class="border-t border-slate-100">
+              <td class="py-2 font-semibold text-slate-800">{{ r.name }}</td>
+              <td class="py-2 text-right text-slate-500">
+                <button v-if="r.avg > 0" type="button" class="hover:text-brand-700 hover:underline" :title="`평균값으로 예산 채우기`" @click="fillFromAverage(r.name)">{{ won(r.avg) }}</button>
+                <span v-else>–</span>
+              </td>
+              <td class="py-2 text-right whitespace-nowrap">
+                <input
+                  v-model.number="draft.categories[r.name]"
+                  type="number" min="0" step="10000" inputmode="numeric"
+                  :aria-label="`${r.name} 월 예산`"
+                  class="w-28 rounded-md border border-slate-200 px-2 py-1 text-right"
+                  placeholder="미설정"
+                />
+                <button v-if="r.budget" type="button" class="ml-1 text-slate-300 hover:text-rose-600" :aria-label="`${r.name} 예산 지우기`" @click="clearBudget(r.name)">✕</button>
+              </td>
+              <td class="py-2 pl-4">
+                <template v-if="r.prog">
+                  <div class="relative h-2 rounded-full bg-slate-100">
+                    <div :class="['absolute inset-y-0 left-0 rounded-full', barClass[r.prog.status]]" :style="{ width: Math.min(100, r.prog.pct * 100) + '%' }" />
+                    <div class="absolute -top-1 -bottom-1 w-0.5 rounded bg-slate-900" :style="{ left: `calc(${(r.prog.pace / r.prog.target) * 100}% - 1px)` }" :title="`페이스 ${won(r.prog.pace)}`" />
+                  </div>
+                  <div class="mt-1 flex justify-between text-[11px]">
+                    <span :class="['font-semibold', stClass[r.prog.status]]">{{ Math.round(r.prog.pct * 100) }}% · {{ won(r.prog.used) }}</span>
+                    <span :class="r.prog.remaining < 0 ? 'text-rose-600 font-semibold' : 'text-slate-400'">{{ r.prog.remaining < 0 ? `${won(-r.prog.remaining)} 초과` : `${won(r.prog.remaining)} 남음` }}</span>
+                  </div>
+                </template>
+                <span v-else class="text-xs text-slate-300">예산을 입력하면 진행률이 보입니다</span>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="mt-3 flex justify-end">
+        <button type="button" class="btn-primary" :disabled="!dirty" @click="onSave">저장</button>
+      </div>
+    </section>
+
+    <!-- ④ 지출 추이 -->
+    <label v-if="hasOneOff" class="inline-flex items-center gap-2 text-sm font-semibold text-slate-700 -mb-2">
+      <input v-model="trendBaseline" type="checkbox" />
+      추이를 일회성 지출을 뺀 정상 기준선으로 보기
+      <span class="text-xs font-normal text-slate-400">목표 진행 카드는 항상 실제 지출 기준입니다</span>
+    </label>
+    <ChartsSpendingTrendChart :goals="effective" :day-map="trendBaseline ? baselineDayMap : dayMap" :first-year="firstYear" :today="today" />
 
     <p v-if="!hasData" class="text-xs text-slate-400">대시보드에서 엑셀을 업로드하면 실제 지출이 카드와 차트에 반영됩니다.</p>
   </div>

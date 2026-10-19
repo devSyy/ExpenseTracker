@@ -3,6 +3,7 @@
 // 태그는 거래 id로 따로 저장되고(useTxMeta), 메모는 거래의 note 필드이므로 부모가 저장을 맡는다.
 import { computed, ref, watch } from 'vue'
 import { useTxMeta, normalizeTag } from '~/composables/useTxMeta'
+import { useExpenses } from '~/composables/useExpenses'
 
 const props = defineProps<{
   modelValue: boolean
@@ -40,6 +41,15 @@ function onKey(e: KeyboardEvent) {
   else if (e.key === 'Backspace' && !input.value && tags.value.length) removeTag(tags.value[tags.value.length - 1])
 }
 
+// 일회성 표시 — 대시보드 거래 id일 때만 (수입/지출 관리 항목 id면 찾지 못해 숨긴다; 미러 행은 거래내역에서 표시)
+const { transactions, oneOffIds, setOneOff } = useExpenses()
+const isDashboardTx = computed(() => !!props.txId && transactions.value.some((t) => t.id === props.txId))
+const oneOff = computed(() => oneOffIds.value.has(props.txId))
+function toggleOneOff(on: boolean) {
+  if (setOneOff(props.txId, on)) message.value = { kind: 'ok', text: on ? '일회성 지출로 표시했습니다 (거래내역에서 저장 필요)' : '일회성 표시를 해제했습니다 (거래내역에서 저장 필요)' }
+  else message.value = { kind: 'err', text: '거래를 찾지 못했습니다' }
+}
+
 const close = () => emit('update:modelValue', false)
 function saveNote() { emit('save-note', noteText.value.trim()) ; message.value = { kind: 'ok', text: '메모를 저장했습니다' } }
 </script>
@@ -70,6 +80,17 @@ function saveNote() { emit('save-note', noteText.value.trim()) ; message.value =
               <div v-if="suggestions.length" class="flex flex-wrap gap-1.5 mt-2">
                 <button v-for="s in suggestions" :key="s.name" type="button" class="x-chip hover:bg-brand-50 hover:text-brand-700" @mousedown.prevent="addTag(s.name)">#{{ s.name }} <span class="text-slate-400 font-medium">{{ s.count }}</span></button>
               </div>
+            </section>
+
+            <!-- 일회성 -->
+            <section v-if="isDashboardTx">
+              <label class="flex items-start gap-2.5 rounded-lg border border-slate-200 px-3 py-2.5 cursor-pointer hover:bg-slate-50">
+                <input type="checkbox" class="mt-0.5" :checked="oneOff" @change="toggleOneOff(($event.target as HTMLInputElement).checked)" />
+                <span>
+                  <span class="block text-sm font-bold text-slate-800">일회성 지출</span>
+                  <span class="block text-xs text-slate-500">여행·가전처럼 매달 반복되지 않는 지출. 합계에는 그대로 남고, 월 리포트·지출 추이에서 '정상 기준선'을 볼 때만 뺍니다. (지출제외와 다릅니다)</span>
+                </span>
+              </label>
             </section>
 
             <!-- 메모 -->

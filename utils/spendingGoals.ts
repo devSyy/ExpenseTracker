@@ -12,6 +12,8 @@ export interface SpendingGoals {
   monthly: number
   /** 분기·반기·연 직접 입력값 — null이면 월 목표 × 개월수로 자동 계산 */
   overrides: { quarter: number | null; half: number | null; year: number | null }
+  /** 카테고리별 월 예산 (카테고리 이름 → 원). 없거나 빈 객체면 미설정 — 구버전 저장값에는 이 필드가 없다 */
+  categories?: Record<string, number>
 }
 
 export const EMPTY_GOALS = (): SpendingGoals => ({
@@ -46,7 +48,92 @@ export function isValidGoals(x: unknown): x is SpendingGoals {
   const g = x as any
   const okNum = (v: unknown) => typeof v === 'number' && Number.isFinite(v) && v >= 0
   const okOv = (v: unknown) => v === null || okNum(v)
-  return okNum(g.monthly) && !!g.overrides && okOv(g.overrides.quarter) && okOv(g.overrides.half) && okOv(g.overrides.year)
+  const okCats = (v: unknown) => v === undefined || (!!v && typeof v === 'object' && !Array.isArray(v) && Object.values(v).every(okNum))
+  return okNum(g.monthly) && !!g.overrides && okOv(g.overrides.quarter) && okOv(g.overrides.half) && okOv(g.overrides.year) && okCats(g.categories)
+}
+
+/** 카테고리 예산 정리 — 이름 공백 제거, 0·음수·숫자 아님은 버린다 (저장값을 작게 유지) */
+export function normalizeCategoryBudgets(raw: Readonly<Record<string, unknown>> | undefined): Record<string, number> {
+  const out: Record<string, number> = {}
+  if (!raw) return out
+  for (const [k, v] of Object.entries(raw)) {
+    const name = k.trim()
+    const n = Math.round(Number(v))
+    if (name && Number.isFinite(n) && n > 0) out[name] = n
+  }
+  return out
+}
+
+export interface CategoryBudgetRow {
+  category: string
+  target: number
+  used: number
+  count: number
+  /** used / target */
+  pct: number
+  /** 오늘까지 경과 비율만큼의 허용액 */
+  pace: number
+  remaining: number
+  status: PeriodStatus
+}
+
+/**
+ * 카테고리별 최근 완료된 n개월 월평균 — 예산을 정할 때 참고값. 이번 달(진행 중)은 넣지 않는다.
+ * 일회성 지출(oneOff)은 뺀다: 예산은 '정상 기준선'에 맞춰 잡는 게 맞다.
+ */
+export function recentCategoryAverages(
+  txs: readonly { date: Date; amount: number; category: string; oneOff?: boolean }[],
+  today: Date,
+  months = 3
+): Map<string, number> {
+  const end = new Date(today.getFullYear(), today.getMonth(), 1) // 이번 달 1일 (미포함)
+  const start = new Date(today.getFullYear(), today.getMonth() - months, 1)
+  const sums = new Map<string, number>()
+  for (const t of txs) {
+    if (t.oneOff === true || t.date < start || t.date >= end) continue
+    sums.set(t.category, (sums.get(t.category) ?? 0) + (Number(t.amount) || 0))
+  }
+  const out = new Map<string, number>()
+  for (const [k, v] of sums) out.set(k, v / months)
+  return out
+}
+
+/**
+ * 한 달의 카테고리별 예산 진행률. 거래는 이미 지출만 걸러진 상태여야 한다.
+ * 판정은 전체 목표와 같은 periodStatus 규칙 (초과 / 페이스 초과 / 진행 / 달성).
+ * 사용률이 높은 순 — 넘었거나 넘을 것 같은 카테고리가 먼저 보인다.
+ */
+export function categoryBudgetRows(
+  txs: readonly { date: Date; amount: number; category: string }[],
+  budgets: Readonly<Record<string, number>>,
+  year: number,
+  month1: number,
+  today: Date
+): CategoryBudgetRow[] {
+  const names = Object.keys(budgets).filter((k) => budgets[k]! > 0)
+  if (names.length === 0) return []
+  const start = new Date(year, month1 - 1, 1)
+  const end = new Date(year, month1, 0)
+  const sums = new Map<string, { total: number; count: number }>()
+  for (const t of txs) {
+    if (t.date.getFullYear() !== year || t.date.getMonth() + 1 !== month1) continue
+    const s = sums.get(t.category) ?? { total: 0, count: 0 }
+    s.total += Number(t.amount) || 0
+    s.count += 1
+    sums.set(t.category, s)
+  }
+  const days = end.getDate()
+  const elapsed = Math.min(days, Math.max(0, daysBetween(start, today) + 1))
+  const ratio = elapsed / days
+  const inProgress = end > startOfDay(today)
+  return names
+    .map((category) => {
+      const target = budgets[category]!
+      const s = sums.get(category) ?? { total: 0, count: 0 }
+      const p: Period = { label: category, start, end, total: s.total, count: s.count, days, elapsed, ratio, inProgress }
+      return { category, target, used: s.total, count: s.count, pct: s.total / target, pace: target * ratio, remaining: target - s.total, status: periodStatus(p, target) }
+    })
+    .sort((a, b) => b.pct - a.pct || b.target - a.target)
 }
 
 /** 일별 합계 맵 — 거래 목록은 이미 지출만 걸러진 상태여야 한다 */

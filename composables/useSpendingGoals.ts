@@ -8,23 +8,28 @@ import { useExpenses, isExcluded, flowKind } from '~/composables/useExpenses'
 import { useFamily } from '~/composables/useFamily'
 import { useTaxonomies } from '~/composables/useTaxonomies'
 import { spendingGoalsRepo } from '~/repositories/spendingGoalsRepository'
-import { buildDayMap, firstYearOf, type DayMap, type SpendingGoals } from '~/utils/spendingGoals'
+import { buildDayMap, firstYearOf, normalizeCategoryBudgets, type DayMap, type SpendingGoals } from '~/utils/spendingGoals'
 
-const clone = (g: SpendingGoals): SpendingGoals => ({ monthly: g.monthly, overrides: { ...g.overrides } })
+const clone = (g: SpendingGoals): SpendingGoals => ({ monthly: g.monthly, overrides: { ...g.overrides }, categories: normalizeCategoryBudgets(g.categories) })
 
 export function useSpendingGoals() {
   const { transactions } = useExpenses()
   const fam = useFamily()
   const tax = useTaxonomies()
 
-  /** 지출 거래만 일별로 합친 맵 */
-  const dayMap = computed<DayMap>(() => {
+  /** 지출로 확정된 거래 (카테고리 예산 진행률에 쓴다) */
+  const spendTxs = computed(() => {
     const hidden = new Set(tax.categories.value.filter((c) => c.hidden).map((c) => c.name))
-    const spend = transactions.value.filter(
+    return transactions.value.filter(
       (t) => fam.isMemberActive(t.memberId) && !hidden.has(t.category) && !isExcluded(t) && flowKind(t) === '지출'
     )
-    return buildDayMap(spend)
   })
+
+  /** 지출 거래만 일별로 합친 맵 */
+  const dayMap = computed<DayMap>(() => buildDayMap(spendTxs.value))
+  /** 일회성 지출을 뺀 '정상 기준선' 일별 맵 — 추이 비교용 (목표 진행은 실제 지출 기준) */
+  const baselineDayMap = computed<DayMap>(() => buildDayMap(spendTxs.value.filter((t) => t.oneOff !== true)))
+  const hasOneOff = computed(() => spendTxs.value.some((t) => t.oneOff === true))
 
   const firstYear = computed(() => firstYearOf(dayMap.value, new Date()))
   const hasData = computed(() => dayMap.value.size > 0)
@@ -37,5 +42,5 @@ export function useSpendingGoals() {
     return spendingGoalsRepo.save()
   }
 
-  return { dayMap, firstYear, hasData, goals, savedGoals, saveGoals }
+  return { spendTxs, dayMap, baselineDayMap, hasOneOff, firstYear, hasData, goals, savedGoals, saveGoals }
 }

@@ -16,7 +16,16 @@ const { eventsOf } = useCalendarSources()
 const sel = ref(months.value[0]?.key ?? '')
 const idx = computed(() => months.value.findIndex((m) => m.key === sel.value))
 const cur = computed(() => months.value[idx.value] ?? months.value[0])
-const report = computed(() => reportFor(cur.value.y, cur.value.m))
+// 일회성 지출을 뺀 '정상 기준선'으로 비교할지 — 합계는 그대로, 전월 비교·하루 평균만 바뀐다
+const excludeOneOff = ref(false)
+const report = computed(() => reportFor(cur.value.y, cur.value.m, excludeOneOff.value))
+const hasOneOff = computed(() => report.value.current.oneOff > 0 || report.value.prev.oneOff > 0)
+const COMPLETE_META = {
+  ok: { label: '정상', cls: 'bg-emerald-50 text-emerald-700 border-emerald-200' },
+  partial: { label: '진행 중', cls: 'bg-slate-50 text-slate-600 border-slate-200' },
+  empty: { label: '거래 없음', cls: 'bg-slate-50 text-slate-600 border-slate-200' },
+  gap: { label: '공백 의심', cls: 'bg-amber-50 text-amber-800 border-amber-300' }
+} as const
 const ym = computed(() => cur.value.key)
 
 const fmt = (n: number) => formatGrouped(n, true)
@@ -33,15 +42,24 @@ function go(d: number) {
 // KPI 카드
 const kpis = computed(() => {
   const r = report.value
+  const gap = r.completeness.status === 'gap'
   return [
     { label: '수입', value: r.current.income, base: r.prev.income, good: 'up' as const, tone: 'text-blue-700' },
-    { label: '지출', value: r.current.expense, base: r.prev.expense, good: 'down' as const, tone: 'text-rose-700' },
+    // 정상 기준선 모드면 지출 비교는 일회성을 뺀 값끼리 / 공백 의심 달의 감소는 '좋음' 색으로 칠하지 않는다
+    {
+      label: '지출', value: r.current.expense, base: r.prev.expense, good: 'down' as const, tone: 'text-rose-700',
+      cmp: r.excludeOneOff ? { value: r.current.baseline, base: r.prev.baseline, note: '정상 기준선' } : null,
+      neutralDown: gap
+    },
     { label: '저축', value: r.current.savings, base: r.prev.savings, good: 'up' as const, tone: 'text-teal-700' },
     { label: '순수입 (수입−지출)', value: r.current.net, base: r.prev.net, good: 'up' as const, tone: r.current.net < 0 ? 'text-rose-700' : 'text-slate-900' }
-  ].map((k) => ({ ...k, diff: k.value - k.base, pct: rate(k.value, k.base) }))
+  ].map((k: { label: string; value: number; base: number; good: 'up' | 'down'; tone: string; cmp?: { value: number; base: number; note: string } | null; neutralDown?: boolean }) => {
+    const v = k.cmp?.value ?? k.value, b = k.cmp?.base ?? k.base
+    return { ...k, diff: v - b, pct: rate(v, b), note: k.cmp?.note ?? '' }
+  })
 })
-const deltaClass = (diff: number, good: 'up' | 'down') =>
-  diff === 0 ? 'text-slate-400' : (diff > 0) === (good === 'up') ? 'text-emerald-600' : 'text-rose-600'
+const deltaClass = (diff: number, good: 'up' | 'down', neutralDown = false) =>
+  diff === 0 || (neutralDown && diff < 0) ? 'text-slate-400' : (diff > 0) === (good === 'up') ? 'text-emerald-600' : 'text-rose-600'
 
 // 차트
 const dailyData = computed(() => ({
@@ -98,6 +116,7 @@ async function copySummary() {
   } catch { notify('err', '복사하지 못했습니다') }
 }
 function printPage() { window.print() }
+const hasBudgets = computed(() => report.value.categories.some((c) => c.budget !== null))
 const maxCat = computed(() => Math.max(1, ...report.value.categories.map((c) => c.amount)))
 </script>
 
@@ -133,10 +152,26 @@ const maxCat = computed(() => Math.max(1, ...report.value.categories.map((c) => 
       <div v-for="k in kpis" :key="k.label" class="x-kpi">
         <div class="x-kpi-label">{{ k.label }}</div>
         <div :class="['x-kpi-num', k.tone]">{{ fmt(k.value) }}<span class="text-xs font-bold ml-0.5">원</span></div>
-        <div class="text-xs mt-1 tabular-nums" :class="deltaClass(k.diff, k.good)">
-          전월 대비 {{ signed(k.diff) }} <span v-if="k.pct !== null">({{ pctText(k.pct) }})</span>
+        <div class="text-xs mt-1 tabular-nums" :class="deltaClass(k.diff, k.good, k.neutralDown)">
+          {{ k.note ? `${k.note} ` : '' }}전월 대비 {{ signed(k.diff) }} <span v-if="k.pct !== null">({{ pctText(k.pct) }})</span>
         </div>
       </div>
+    </div>
+
+    <!-- 데이터 완결성 -->
+    <div :class="['flex items-start gap-3 flex-wrap rounded-xl border px-4 py-3 text-sm', COMPLETE_META[report.completeness.status].cls]" role="status">
+      <span class="font-bold whitespace-nowrap">데이터 완결성 · {{ COMPLETE_META[report.completeness.status].label }}</span>
+      <span class="flex-1 min-w-[12rem]">{{ report.completeness.message }}</span>
+      <NuxtLink v-if="report.completeness.status === 'gap'" to="/data-check" class="font-bold underline no-print whitespace-nowrap">데이터 점검</NuxtLink>
+    </div>
+
+    <!-- 일회성 기준선 -->
+    <div v-if="hasOneOff || excludeOneOff" class="flex items-center gap-3 flex-wrap text-sm no-print">
+      <label class="inline-flex items-center gap-2 font-bold text-slate-700">
+        <input v-model="excludeOneOff" type="checkbox" />
+        일회성 지출을 뺀 정상 기준선으로 비교
+      </label>
+      <span class="text-xs text-slate-500 tabular-nums">이번 달 일회성 {{ won(report.current.oneOff) }} · 전월 {{ won(report.prev.oneOff) }} — 합계에는 그대로 포함됩니다</span>
     </div>
 
     <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
@@ -148,7 +183,7 @@ const maxCat = computed(() => Math.max(1, ...report.value.categories.map((c) => 
         </ul>
         <div v-if="report.current.savingsRate !== null" class="mt-4 pt-4 border-t border-slate-100 grid grid-cols-3 gap-3 text-center text-sm">
           <div><div class="x-kpi-label">저축률</div><div class="font-extrabold text-teal-700 tabular-nums">{{ (report.current.savingsRate * 100).toFixed(1) }}%</div></div>
-          <div><div class="x-kpi-label">하루 평균 지출</div><div class="font-extrabold tabular-nums">{{ won(report.avgPerDay) }}</div></div>
+          <div><div class="x-kpi-label">하루 평균 지출{{ report.excludeOneOff ? ' (기준선)' : '' }}</div><div class="font-extrabold tabular-nums">{{ won(report.avgPerDay) }}</div></div>
           <div><div class="x-kpi-label">전년 동월 지출</div><div class="font-extrabold tabular-nums">{{ report.lastYear.expense > 0 ? won(report.lastYear.expense) : '–' }}</div></div>
         </div>
       </section>
@@ -182,7 +217,7 @@ const maxCat = computed(() => Math.max(1, ...report.value.categories.map((c) => 
       <div v-else class="overflow-x-auto">
         <table class="w-full text-sm tabular-nums min-w-[34rem]">
           <thead><tr class="text-left">
-            <th class="x-th">카테고리</th><th class="x-th w-[34%]">비중</th><th class="x-th text-right">금액</th><th class="x-th text-right">전월</th><th class="x-th text-right">증감</th>
+            <th class="x-th">카테고리</th><th class="x-th w-[34%]">비중</th><th class="x-th text-right">금액</th><th v-if="hasBudgets" class="x-th text-right">예산</th><th class="x-th text-right">전월</th><th class="x-th text-right">증감</th>
           </tr></thead>
           <tbody>
             <tr v-for="c in report.categories" :key="c.name" class="border-t border-slate-100">
@@ -194,6 +229,13 @@ const maxCat = computed(() => Math.max(1, ...report.value.categories.map((c) => 
                 </div>
               </td>
               <td class="x-td text-right font-bold">{{ fmt(c.amount) }}</td>
+              <td v-if="hasBudgets" class="x-td text-right">
+                <template v-if="c.budget !== null && c.budgetPct !== null">
+                  <span :class="c.budgetPct > 100 ? 'text-rose-600 font-bold' : c.budgetPct >= 80 ? 'text-amber-600 font-bold' : 'text-slate-600'">{{ c.budgetPct.toFixed(0) }}%</span>
+                  <span class="text-xs text-slate-400"> / {{ fmt(c.budget) }}</span>
+                </template>
+                <span v-else class="text-slate-300">–</span>
+              </td>
               <td class="x-td text-right text-slate-500">{{ c.prev > 0 ? fmt(c.prev) : '–' }}</td>
               <td class="x-td text-right" :class="c.diff > 0 ? 'text-rose-600' : c.diff < 0 ? 'text-blue-600' : 'text-slate-400'">
                 {{ c.diff === 0 ? '–' : signed(c.diff) }}<span v-if="c.diffPct !== null" class="text-xs"> ({{ pctText(c.diffPct) }})</span><span v-else-if="c.prev === 0 && c.amount > 0" class="text-xs"> 신규</span>
