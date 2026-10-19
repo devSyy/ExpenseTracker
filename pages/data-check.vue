@@ -1,0 +1,369 @@
+<script setup lang="ts">
+// 데이터 점검 — 집계를 흔드는 거래를 찾아 바로잡는다.
+//  ① 이체 미분류 : '입금 내역/출금 내역'·개인 송금을 급여/내 계좌/타인 송금/기타로 일괄 분류 (+ 규칙 저장)
+//  ② 급여 탐지   : 매달 비슷한 날짜·금액의 입금을 급여 후보로 제안 → 급여 분류, 정기 거래 등록
+//  ③ 수집 공백   : 결제수단별 월 건수 급감 = 연동 누락 의심 (소비 감소로 오독하지 않게)
+// 판정은 utils/dataCheck.ts(순수 함수)에 있고, 여기서는 화면과 적용만 맡는다.
+import { computed, reactive, ref, watch } from 'vue'
+import { useExpenses } from '~/composables/useExpenses'
+import { useTaxonomies } from '~/composables/useTaxonomies'
+import { useAutoRules } from '~/composables/useAutoRules'
+import { useRecurring } from '~/composables/useRecurring'
+import { useFamily } from '~/composables/useFamily'
+import { TRIAGE_TARGETS, DEFAULT_UNCLASSIFIED, groupTriage, detectSalary, detectCollectionGaps, monthlyCounts, type TriageChoice, type TriageGroup, type SalaryCandidate } from '~/utils/dataCheck'
+import { formatKRW, formatDate } from '~/utils/format'
+import { todayYmd } from '~/utils/recurring'
+import { withBackupHint } from '~/utils/backupHint'
+
+useHead({ title: '데이터 점검 · 가계부' })
+
+const { transactions, updateCategoryMany, saveToStorage } = useExpenses()
+const tax = useTaxonomies()
+const autoRules = useAutoRules()
+const recurring = useRecurring()
+const family = useFamily()
+
+const toast = ref<{ kind: 'ok' | 'err'; text: string } | null>(null)
+let tt: ReturnType<typeof setTimeout> | undefined
+function notify(kind: 'ok' | 'err', text: string) {
+  toast.value = { kind, text }
+  if (tt) clearTimeout(tt)
+  tt = setTimeout(() => (toast.value = null), 4200)
+}
+
+type Tab = 'triage' | 'salary' | 'gaps'
+const tab = ref<Tab>('triage')
+
+// 수입/지출 관리에서 미러링된 수기 거래는 점검 대상이 아니다 (사용자가 직접 분류한 것)
+const source = computed(() => transactions.value.filter((t) => !t.ieSourceId))
+
+// ── 본인 이름 (송금 상대가 본인이면 '내 계좌'로 추천) ──
+// 가족 구성원 이름 + 직접 입력한 이름. 직접 입력은 이 브라우저에만 남는 편의 설정이다.
+const NAMES_KEY = 'expense:dataCheck:ownNames'
+function readNames(): string {
+  try { return localStorage.getItem(NAMES_KEY) ?? '' } catch { return '' }
+}
+const extraNames = ref(readNames())
+watch(extraNames, (v) => { try { localStorage.setItem(NAMES_KEY, v) } catch { /* 저장 불가 환경 — 이번 세션만 쓴다 */ } })
+const ownNames = computed(() => [...new Set([
+  ...family.members.value.map((m) => m.name),
+  ...extraNames.value.split(/[,\s]+/)
+].map((s) => s.trim()).filter((s) => s.length >= 2))])
+
+// ── ② 급여 탐지 (①의 추천에도 쓰인다) ──
+const minAmount = ref(300000)
+const unclassifiedSet = new Set<string>(DEFAULT_UNCLASSIFIED)
+const salary = computed(() => detectSalary(source.value, {
+  minAmount: Math.max(0, Number(minAmount.value) || 0),
+  isCandidate: (t) => !t.negativeAmount && !t.refund && !t.refundPair && (unclassifiedSet.has(t.category) || tax.isIncomeCategory(t.category))
+}))
+const salaryIds = computed(() => new Set(salary.value.flatMap((c) => c.ids)))
+const salaryCategory = TRIAGE_TARGETS.salary.category
+const pendingSalaryIds = (c: SalaryCandidate) => {
+  const byId = new Map(source.value.map((t) => [t.id, t]))
+  return c.ids.filter((id) => byId.get(id)?.category !== salaryCategory)
+}
+const recurringOrigin = (c: SalaryCandidate) => `salary:${c.paymentMethod}|${c.description}`
+const hasRecurring = (c: SalaryCandidate) => recurring.rules.value.some((r) => r.origin === recurringOrigin(c))
+
+function registerRecurring(c: SalaryCandidate) {
+  ensureCategory(salaryCategory, '수입')
+  const r = recurring.addRule({
+    title: `급여 (${c.paymentMethod})`,
+    kind: '수입',
+    category: salaryCategory,
+    amount: c.medianAmount,
+    paymentMethod: c.paymentMethod,
+    cycle: 'month',
+    day: c.typicalDay,
+    startDate: todayYmd(),
+    endDate: '',
+    enabled: true,
+    // 은행 업로드에 실제 입금이 들어오므로 자동 생성은 끈다 (켜면 같은 급여가 두 번 잡힌다). 예상 월 수입·캘린더용
+    auto: false,
+    note: '데이터 점검 > 급여 탐지에서 등록',
+    origin: recurringOrigin(c)
+  })
+  if (!r.ok) { notify('err', r.error ?? '등록하지 못했습니다'); return }
+  notify('ok', withBackupHint(`정기 거래에 '${r.rule?.title}'를 등록했습니다 (자동 생성 꺼짐)`))
+}
+
+// ── ① 이체 미분류 ──
+const groups = computed(() => groupTriage(source.value, { ownNames: ownNames.value, salaryIds: salaryIds.value }))
+const queueCount = computed(() => groups.value.reduce((n, g) => n + g.ids.length, 0))
+const suggested = computed(() => groups.value.filter((g) => g.suggestion))
+const showAll = ref(false)
+const shownGroups = computed(() => (showAll.value ? groups.value : groups.value.slice(0, 20)))
+
+const open = reactive<Record<string, boolean>>({})
+const picked = reactive<Record<string, string[]>>({})       // 그룹 key → 선택한 거래 id (비어 있으면 그룹 전체)
+const otherCat = reactive<Record<string, string>>({})
+const saveRule = reactive<Record<string, boolean>>({})
+const txById = computed(() => new Map(source.value.map((t) => [t.id, t])))
+const rowsOf = (g: TriageGroup) => g.ids.map((id) => txById.value.get(id)!).filter(Boolean).sort((a, b) => b.date.getTime() - a.date.getTime())
+const targetIds = (g: TriageGroup) => (picked[g.key]?.length ? picked[g.key]! : g.ids)
+
+const otherOptions = computed(() => tax.categories.value.filter((c) => !c.hidden && !unclassifiedSet.has(c.name)).map((c) => c.name))
+
+function ensureCategory(name: string, type: '수입' | '이체') {
+  tax.addCategory(name, false, type)   // 이미 있으면 그대로 (사용자가 정한 유형을 덮어쓰지 않는다)
+}
+
+/** 카테고리 적용 + 즉시 저장. 저장까지 해야 새로고침해도 남는다 */
+function commit(ids: readonly string[], category: string): number {
+  const n = updateCategoryMany(ids, category)
+  if (n > 0) {
+    const r = saveToStorage()
+    if (!r.ok) notify('err', r.reason ?? '저장에 실패했습니다 — 거래내역에서 저장을 눌러 주세요')
+  }
+  return n
+}
+
+function applyGroup(g: TriageGroup, choice: TriageChoice | 'other') {
+  let category: string
+  if (choice === 'other') {
+    category = otherCat[g.key] ?? ''
+    if (!category) { notify('err', '바꿀 카테고리를 고르세요'); return }
+  } else {
+    const t = TRIAGE_TARGETS[choice]
+    ensureCategory(t.category, t.type)
+    category = t.category
+    if (tax.categoryType(category) !== t.type) notify('err', `'${category}' 카테고리의 유형이 '${tax.categoryType(category)}'입니다 — 설정에서 '${t.type}'로 바꿔야 집계가 맞습니다`)
+  }
+  const ids = targetIds(g)
+  const n = commit(ids, category)
+  let ruleMsg = ''
+  if (saveRule[g.key] && g.ruleable) {
+    const exists = autoRules.rules.value.some((r) => r.keyword === g.description && r.mode === 'equals')
+    if (!exists) {
+      const r = autoRules.addRule({ keyword: g.description, mode: 'equals', category, paymentMethod: '', tags: [], enabled: true })
+      ruleMsg = r.ok ? ` · 규칙 '${g.description}' → ${category} 추가` : ` · 규칙 추가 실패: ${r.error}`
+    }
+  }
+  delete picked[g.key]
+  notify('ok', withBackupHint(`${n}건을 '${category}'(으)로 분류했습니다${ruleMsg}`))
+}
+
+function applyAllSuggestions() {
+  const list = suggested.value
+  if (list.length === 0) return
+  const total = list.reduce((n, g) => n + g.ids.length, 0)
+  if (!window.confirm(`추천이 있는 ${list.length}개 묶음, ${total}건을 추천대로 분류할까요?\n(급여 ${list.filter((g) => g.suggestion === 'salary').length} · 내 계좌 ${list.filter((g) => g.suggestion === 'own').length} · 타인 송금 ${list.filter((g) => g.suggestion === 'personal').length}묶음)`)) return
+  const byCat = new Map<string, string[]>()
+  for (const g of list) {
+    const t = TRIAGE_TARGETS[g.suggestion!]
+    ensureCategory(t.category, t.type)
+    byCat.set(t.category, [...(byCat.get(t.category) ?? []), ...g.ids])
+  }
+  let n = 0
+  for (const [cat, ids] of byCat) n += updateCategoryMany(ids, cat)
+  if (n > 0) {
+    const r = saveToStorage()
+    if (!r.ok) { notify('err', r.reason ?? '저장에 실패했습니다'); return }
+  }
+  notify('ok', withBackupHint(`${n}건을 추천대로 분류했습니다`))
+}
+
+function togglePick(g: TriageGroup, id: string, on: boolean) {
+  const cur = new Set(picked[g.key] ?? [])
+  if (on) cur.add(id); else cur.delete(id)
+  picked[g.key] = [...cur]
+}
+
+const SUGGEST_CLS: Record<TriageChoice, string> = {
+  salary: 'bg-emerald-100 text-emerald-800',
+  own: 'bg-sky-100 text-sky-800',
+  personal: 'bg-violet-100 text-violet-800'
+}
+
+// ── ③ 수집 공백 ──
+const gaps = computed(() => detectCollectionGaps(source.value))
+const gapMonths = computed(() => new Set(gaps.value.filter((g) => g.paymentMethod === '').map((g) => g.month)))
+const counts = computed(() => monthlyCounts(source.value))
+const recentMonths = computed(() => {
+  const { months, total } = counts.value
+  return months.map((m, i) => ({ month: m, count: total[i]! })).slice(-13)
+})
+const maxCount = computed(() => Math.max(1, ...recentMonths.value.map((r) => r.count)))
+const paymentGaps = computed(() => gaps.value.filter((g) => g.paymentMethod !== ''))
+</script>
+
+<template>
+  <div class="page-shell section-gap">
+    <transition name="toast-drop">
+      <div v-if="toast" :class="['x-toast', toast.kind === 'ok' ? 'x-toast-ok' : 'x-toast-err']" role="status">{{ toast.text }}</div>
+    </transition>
+
+    <div>
+      <div class="text-xs text-slate-500">수입/지출 › 데이터 점검</div>
+      <h2 class="text-2xl font-extrabold text-slate-900 tracking-tight">데이터 점검</h2>
+      <p class="text-sm text-slate-500 mt-0.5">성격을 알 수 없는 입출금, 이체에 묻힌 급여, 연동이 빠진 달을 찾아 집계를 바로잡습니다.</p>
+    </div>
+
+    <div v-if="source.length === 0" class="x-panel text-sm text-slate-500">점검할 거래가 없습니다. 대시보드에서 거래 파일을 먼저 올려 주세요.</div>
+
+    <template v-else>
+      <!-- 요약 -->
+      <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <button type="button" class="x-kpi text-left hover:border-brand-300 transition-colors" :class="tab === 'triage' ? '!border-brand-500 ring-1 ring-brand-500/30' : ''" @click="tab = 'triage'">
+          <div class="x-kpi-label">이체 미분류</div>
+          <div class="x-kpi-num" :class="queueCount ? '!text-amber-600' : '!text-emerald-600'">{{ queueCount }}<span class="text-sm font-bold text-slate-400 ml-1">건</span></div>
+          <div class="text-[11px] text-slate-500 mt-0.5">{{ groups.length }}개 묶음 · 추천 {{ suggested.length }}</div>
+        </button>
+        <button type="button" class="x-kpi text-left hover:border-brand-300 transition-colors" :class="tab === 'salary' ? '!border-brand-500 ring-1 ring-brand-500/30' : ''" @click="tab = 'salary'">
+          <div class="x-kpi-label">급여 후보</div>
+          <div class="x-kpi-num">{{ salary.length }}<span class="text-sm font-bold text-slate-400 ml-1">개</span></div>
+          <div class="text-[11px] text-slate-500 mt-0.5">매달 비슷한 날짜·금액의 입금</div>
+        </button>
+        <button type="button" class="x-kpi text-left hover:border-brand-300 transition-colors" :class="tab === 'gaps' ? '!border-brand-500 ring-1 ring-brand-500/30' : ''" @click="tab = 'gaps'">
+          <div class="x-kpi-label">수집 공백 의심</div>
+          <div class="x-kpi-num" :class="gaps.length ? '!text-rose-600' : '!text-emerald-600'">{{ gapMonths.size }}<span class="text-sm font-bold text-slate-400 ml-1">개월</span></div>
+          <div class="text-[11px] text-slate-500 mt-0.5">결제수단별 {{ paymentGaps.length }}건</div>
+        </button>
+      </div>
+
+      <div class="x-seg self-start overflow-x-auto max-w-full" role="tablist">
+        <button type="button" role="tab" :class="{ on: tab === 'triage' }" :aria-selected="tab === 'triage'" @click="tab = 'triage'">이체 미분류</button>
+        <button type="button" role="tab" :class="{ on: tab === 'salary' }" :aria-selected="tab === 'salary'" @click="tab = 'salary'">급여 탐지</button>
+        <button type="button" role="tab" :class="{ on: tab === 'gaps' }" :aria-selected="tab === 'gaps'" @click="tab = 'gaps'">수집 공백</button>
+      </div>
+
+      <!-- ① 이체 미분류 -->
+      <section v-show="tab === 'triage'" class="card">
+        <div class="flex flex-wrap items-end justify-between gap-3 mb-3">
+          <label class="x-field flex-1 min-w-[14rem]">
+            <span class="x-label">본인 이름 (송금 상대가 본인이면 '내 계좌'로 추천 · 쉼표로 여러 명)</span>
+            <input v-model="extraNames" type="text" class="x-input" placeholder="예: 홍길동" />
+          </label>
+          <button type="button" class="x-btn-primary" :disabled="suggested.length === 0" @click="applyAllSuggestions">추천대로 일괄 분류 ({{ suggested.length }}묶음)</button>
+        </div>
+        <p class="text-[11px] text-slate-500 mb-3">
+          '입금 내역/출금 내역'·개인 송금은 이체로 잡혀 수입·지출 어디에도 들어가지 않습니다. 급여가 섞여 있으면 수입과 저축률이 틀어집니다.
+          묶음을 펼쳐 일부만 고르면 고른 거래에만 적용됩니다. 분류하면 바로 저장됩니다.
+        </p>
+
+        <div v-if="groups.length === 0" class="text-sm text-emerald-700 bg-emerald-50 rounded-lg px-3 py-2">분류할 입출금이 없습니다.</div>
+
+        <ul class="divide-y divide-slate-100">
+          <li v-for="g in shownGroups" :key="g.key" class="py-3">
+            <div class="flex flex-wrap items-center gap-x-3 gap-y-2">
+              <button type="button" class="text-left flex-1 min-w-[14rem]" :aria-expanded="!!open[g.key]" @click="open[g.key] = !open[g.key]">
+                <div class="flex items-center gap-2 flex-wrap">
+                  <span class="x-chip" :class="g.direction === '입금' ? '!bg-emerald-50 !text-emerald-700' : '!bg-rose-50 !text-rose-700'">{{ g.direction }}</span>
+                  <b class="text-sm text-slate-900">{{ g.description || '(내용 없음)' }}</b>
+                  <span class="text-xs text-slate-500">{{ g.paymentMethod }} · {{ g.category }}</span>
+                  <span v-if="g.suggestion" class="text-[11px] font-semibold rounded px-1.5 py-0.5" :class="SUGGEST_CLS[g.suggestion]">추천: {{ TRIAGE_TARGETS[g.suggestion].label }}</span>
+                </div>
+                <div class="text-xs text-slate-500 mt-0.5 tabular-nums">
+                  {{ g.ids.length }}건 · {{ formatKRW(g.total) }} · {{ formatDate(g.first) }} ~ {{ formatDate(g.last) }}
+                  <span v-if="picked[g.key]?.length" class="text-brand-700 font-semibold"> · {{ picked[g.key]!.length }}건 선택</span>
+                  <span class="ml-1 text-slate-400">{{ open[g.key] ? '접기 ▲' : '펼치기 ▼' }}</span>
+                </div>
+              </button>
+              <div class="flex flex-wrap items-center gap-1.5">
+                <button v-for="(t, k) in TRIAGE_TARGETS" :key="k" type="button" class="x-btn-sm" :class="g.suggestion === k ? '!border-brand-400 !text-brand-700' : ''" @click="applyGroup(g, k)">{{ t.label }}</button>
+                <select v-model="otherCat[g.key]" class="x-input !h-8 !py-0 text-xs !w-28" aria-label="다른 카테고리">
+                  <option :value="undefined" disabled>기타…</option>
+                  <option v-for="c in otherOptions" :key="c" :value="c">{{ c }}</option>
+                </select>
+                <button type="button" class="x-btn-sm" :disabled="!otherCat[g.key]" @click="applyGroup(g, 'other')">적용</button>
+                <label v-if="g.ruleable" class="inline-flex items-center gap-1 text-[11px] text-slate-600" title="같은 내용의 거래는 앞으로 업로드할 때 자동 분류합니다">
+                  <input v-model="saveRule[g.key]" type="checkbox" class="rounded border-slate-300 text-brand-600" /> 규칙 저장
+                </label>
+              </div>
+            </div>
+            <div v-if="open[g.key]" class="mt-2 max-h-64 overflow-y-auto rounded-lg border border-slate-200">
+              <table class="w-full text-xs">
+                <tbody>
+                  <tr v-for="t in rowsOf(g)" :key="t.id" class="border-b border-slate-100 last:border-0">
+                    <td class="px-2 py-1.5 w-8"><input type="checkbox" class="rounded border-slate-300 text-brand-600" :checked="picked[g.key]?.includes(t.id)" :aria-label="`${formatDate(t.date)} ${formatKRW(t.amount)} 선택`" @change="togglePick(g, t.id, ($event.target as HTMLInputElement).checked)" /></td>
+                    <td class="px-2 py-1.5 tabular-nums text-slate-600">{{ formatDate(t.date) }}</td>
+                    <td class="px-2 py-1.5 text-right tabular-nums font-semibold" :class="t.negativeAmount ? 'text-rose-600' : 'text-emerald-700'">{{ t.negativeAmount ? '-' : '+' }}{{ formatKRW(t.amount) }}</td>
+                    <td class="px-2 py-1.5 text-slate-500">
+                      {{ t.note }}
+                      <span v-if="salaryIds.has(t.id)" class="text-emerald-700 font-semibold">급여 후보</span>
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </li>
+        </ul>
+        <button v-if="groups.length > 20" type="button" class="mt-2 text-xs text-brand-700 hover:underline" @click="showAll = !showAll">{{ showAll ? '접기' : `나머지 ${groups.length - 20}개 묶음 더 보기` }}</button>
+      </section>
+
+      <!-- ② 급여 탐지 -->
+      <section v-show="tab === 'salary'" class="card">
+        <div class="flex flex-wrap items-end gap-3 mb-3">
+          <label class="x-field w-44">
+            <span class="x-label">최소 금액 (원)</span>
+            <input v-model.number="minAmount" type="number" min="0" step="10000" class="x-input" />
+          </label>
+          <p class="text-[11px] text-slate-500 flex-1 min-w-[14rem]">같은 계좌에 ±20% 이내 금액이 서로 다른 3개월 이상, ±4일 이내 날짜에 들어오면 후보로 봅니다. 미분류 입출금과 수입 카테고리 입금만 봅니다.</p>
+        </div>
+
+        <div v-if="salary.length === 0" class="text-sm text-slate-500 bg-slate-50 rounded-lg px-3 py-2">
+          조건에 맞는 반복 입금이 없습니다. 급여가 다른 계좌로 들어온다면 그 계좌 내역도 올려 주세요. 최소 금액을 낮춰 볼 수도 있습니다.
+        </div>
+
+        <ul class="space-y-3">
+          <li v-for="c in salary" :key="c.key" class="rounded-xl border border-slate-200 p-3">
+            <div class="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <div class="flex items-center gap-2 flex-wrap">
+                  <b class="text-sm text-slate-900">{{ c.paymentMethod }}</b>
+                  <span class="text-xs text-slate-500">'{{ c.description }}'</span>
+                  <span class="text-[11px] font-semibold rounded px-1.5 py-0.5" :class="c.ongoing ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-100 text-slate-500'">{{ c.ongoing ? '최근까지 이어짐' : '중단됨' }}</span>
+                </div>
+                <div class="text-sm text-slate-700 mt-1 tabular-nums">매월 <b>{{ c.typicalDay }}일</b> 전후 · 중앙값 <b>{{ formatKRW(c.medianAmount) }}</b> · {{ c.months.length }}개월</div>
+                <div class="flex flex-wrap gap-1 mt-1.5">
+                  <span v-for="m in c.months" :key="m" class="x-chip !text-[10px]">{{ m }}</span>
+                </div>
+              </div>
+              <div class="flex flex-wrap gap-1.5">
+                <button type="button" class="x-btn-primary !py-1.5 text-xs" :disabled="pendingSalaryIds(c).length === 0" @click="ensureCategory(salaryCategory, '수입'); notify('ok', withBackupHint(`${commit(pendingSalaryIds(c), salaryCategory)}건을 '급여'로 분류했습니다`))">
+                  {{ pendingSalaryIds(c).length ? `급여로 분류 (${pendingSalaryIds(c).length}건)` : '급여로 분류됨' }}
+                </button>
+                <button type="button" class="x-btn-sm" :disabled="hasRecurring(c)" @click="registerRecurring(c)">{{ hasRecurring(c) ? '정기 거래 등록됨' : '정기 수입으로 등록' }}</button>
+              </div>
+            </div>
+          </li>
+        </ul>
+        <p class="text-[11px] text-slate-400 mt-3">정기 수입 등록은 예상 월 수입·캘린더용입니다. 실제 입금은 은행 업로드로 들어오므로 자동 생성은 꺼진 채로 등록합니다.</p>
+      </section>
+
+      <!-- ③ 수집 공백 -->
+      <section v-show="tab === 'gaps'" class="card">
+        <p class="text-[11px] text-slate-500 mb-3">월 거래 건수가 직전 3개월 중앙값의 절반 미만이면 표시합니다. 소비가 줄었을 수도 있지만 카드·간편결제 연동이 빠진 경우가 많으니 먼저 연동 설정을 확인하세요. 첫 달과 마지막 달은 기간이 잘려 있을 수 있어 판정하지 않습니다.</p>
+
+        <div class="x-label mb-1.5">월별 거래 건수 (전체)</div>
+        <div class="space-y-1 mb-4" role="table" aria-label="월별 거래 건수">
+          <div v-for="r in recentMonths" :key="r.month" class="flex items-center gap-2 text-xs" role="row">
+            <span class="w-16 tabular-nums text-slate-600" role="cell">{{ r.month }}</span>
+            <div class="flex-1 h-3 rounded bg-slate-100 overflow-hidden" role="presentation">
+              <div class="h-full rounded" :class="gapMonths.has(r.month) ? 'bg-rose-400' : 'bg-brand-400'" :style="{ width: `${(r.count / maxCount) * 100}%` }" />
+            </div>
+            <span class="w-14 text-right tabular-nums" :class="gapMonths.has(r.month) ? 'text-rose-600 font-semibold' : 'text-slate-700'" role="cell">{{ r.count }}건</span>
+          </div>
+        </div>
+
+        <div class="x-label mb-1.5">결제수단별 공백 의심</div>
+        <div v-if="paymentGaps.length === 0" class="text-sm text-emerald-700 bg-emerald-50 rounded-lg px-3 py-2">결제수단별로 급감한 달이 없습니다.</div>
+        <div v-else class="overflow-x-auto">
+          <table class="w-full text-sm">
+            <thead><tr class="text-left text-xs text-slate-500 border-b border-slate-200"><th class="py-1.5 pr-3">달</th><th class="py-1.5 pr-3">결제수단</th><th class="py-1.5 pr-3 text-right">건수</th><th class="py-1.5 pr-3 text-right">직전 3개월 중앙값</th><th class="py-1.5 text-right">비율</th></tr></thead>
+            <tbody>
+              <tr v-for="g in paymentGaps" :key="`${g.paymentMethod}|${g.month}`" class="border-b border-slate-100">
+                <td class="py-1.5 pr-3 tabular-nums">{{ g.month }}</td>
+                <td class="py-1.5 pr-3">{{ g.paymentMethod }}</td>
+                <td class="py-1.5 pr-3 text-right tabular-nums font-semibold text-rose-600">{{ g.count }}</td>
+                <td class="py-1.5 pr-3 text-right tabular-nums">{{ g.baseline }}</td>
+                <td class="py-1.5 text-right tabular-nums">{{ Math.round(g.ratio * 100) }}%</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </template>
+  </div>
+</template>

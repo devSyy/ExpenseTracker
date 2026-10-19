@@ -1175,6 +1175,24 @@ function updateCategoryScoped(id: string, category: Category, scope: UpdateScope
   }
 }
 
+/**
+ * 여러 거래의 카테고리를 한 번에 바꾼다 (데이터 점검의 일괄 분류용). 대상은 넘겨받은 id 목록으로만 정해진다.
+ * 구분(고정비/변동비)도 새 카테고리 설정을 따른다. 바뀐 건수를 돌려준다.
+ */
+function updateCategoryMany(ids: readonly string[], category: Category): number {
+  const name = (category ?? '').trim()
+  if (!name || ids.length === 0) return 0
+  const targets = new Set(ids)
+  let count = 0
+  const next = transactions.value.map((t) => {
+    if (!targets.has(t.id) || t.category === name) return t
+    count++
+    return { ...t, category: name, costType: costTypeForCategory(name) }
+  })
+  if (count > 0) { propagateToIncomeExpense(transactions.value, next); transactions.value = next }
+  return count
+}
+
 function remapCategory(from: Category, to: Category): number {
   if (from === to) return 0
   let count = 0
@@ -1503,6 +1521,7 @@ export function useExpenses() {
     relatedTransactions,
     countRelated,
     updateCategoryScoped,
+    updateCategoryMany,
     remapCategory,
     remapPayment,
     reapplyDescriptionRules,

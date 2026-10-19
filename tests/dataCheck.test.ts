@@ -1,0 +1,108 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { nameMatches, isMaskedName, isTriageCandidate, suggestTriage, groupTriage, detectSalary, detectCollectionGaps, type CheckTx } from '../utils/dataCheck.ts'
+
+let seq = 0
+const T = (date: string, description: string, amount: number, extra: Partial<CheckTx> = {}): CheckTx => ({
+  id: `c${++seq}`,
+  date: new Date(`${date}T00:00:00`),
+  description,
+  amount: Math.abs(amount),
+  negativeAmount: amount < 0,
+  category: '입출금',
+  paymentMethod: '급여통장',
+  ...extra
+})
+
+test('nameMatches / isMaskedName', () => {
+  assert.equal(nameMatches('유*열', '유승열'), true)
+  assert.equal(nameMatches('유승열', '유승열'), true)
+  assert.equal(nameMatches('유*훈', '유승열'), false)
+  assert.equal(nameMatches('유*', '유승열'), false)
+  assert.equal(isMaskedName('김*혜'), true)
+  assert.equal(isMaskedName('남궁*민'), true)
+  assert.equal(isMaskedName('입금 내역'), false)
+  assert.equal(isMaskedName('스타벅스'), false)
+})
+
+test('isTriageCandidate: 미분류 카테고리 + 지출로 잡힌 송금 내역, 환불 짝 제외', () => {
+  assert.equal(isTriageCandidate(T('2026-01-01', '입금 내역', 1000)), true)
+  assert.equal(isTriageCandidate(T('2026-01-01', '입금 내역', 1000, { category: '미분류' })), true)
+  assert.equal(isTriageCandidate(T('2026-01-01', '송금 내역', -100000, { category: '금융' })), true)
+  assert.equal(isTriageCandidate(T('2026-01-01', '송금 내역', -100000, { category: '개인송금' })), false)
+  assert.equal(isTriageCandidate(T('2026-01-01', '스타벅스', -4500, { category: '식비' })), false)
+  assert.equal(isTriageCandidate(T('2026-01-01', '입금 내역', 1000, { refundPair: 'deposit' })), false)
+  assert.equal(isTriageCandidate(T('2026-01-01', '입금 내역', 1000, { category: '기타' }), { unclassified: ['기타'] }), true)
+})
+
+test('suggestTriage: 급여 탐지 > 본인 이름 > 송금/마스킹 이름 순', () => {
+  const salary = T('2026-01-25', '입금 내역', 3000000)
+  assert.equal(suggestTriage(salary, { salaryIds: new Set([salary.id]) }), 'salary')
+  assert.equal(suggestTriage(T('2026-01-01', '유*열', -50000), { ownNames: ['유승열'] }), 'own')
+  assert.equal(suggestTriage(T('2026-01-01', '김*혜', -50000), { ownNames: ['유승열'] }), 'personal')
+  assert.equal(suggestTriage(T('2026-01-01', '송금 내역', -50000)), 'personal')
+  assert.equal(suggestTriage(T('2026-01-01', '출금 내역', -50000)), null)
+})
+
+test('groupTriage: 방향·결제수단·내용으로 묶고 건수 많은 순, 일반 표기는 규칙 불가', () => {
+  const txs = [
+    T('2026-01-01', '입금 내역', 820, { paymentMethod: '플러스박스' }),
+    T('2026-01-03', '입금 내역', 2441, { paymentMethod: '플러스박스' }),
+    T('2026-01-02', '출금 내역', -20000, { paymentMethod: '생활통장' }),
+    T('2026-01-04', '유*열', -30000, { category: '이체' }),
+    T('2026-01-05', '스타벅스', -4500, { category: '식비' })
+  ]
+  const g = groupTriage(txs, { ownNames: ['유승열'] })
+  assert.equal(g.length, 3)
+  assert.equal(g[0]!.key, '입금|플러스박스|입금 내역')
+  assert.equal(g[0]!.ids.length, 2)
+  assert.equal(g[0]!.total, 3261)
+  assert.equal(g[0]!.ruleable, false)
+  assert.equal(g[0]!.suggestion, null)
+  const own = g.find((x) => x.description === '유*열')!
+  assert.equal(own.direction, '출금')
+  assert.equal(own.suggestion, 'own')
+  assert.equal(own.ruleable, true)
+})
+
+test('detectSalary: 같은 계좌·비슷한 금액·비슷한 날짜가 3개월 이상이면 후보', () => {
+  const txs = [
+    T('2026-01-25', '입금 내역', 3000000),
+    T('2026-02-24', '입금 내역', 3050000),       // 주말이라 하루 당겨짐
+    T('2026-03-25', '입금 내역', 2980000),
+    T('2026-04-24', '입금 내역', 3100000),
+    T('2026-02-10', '입금 내역', 3000000),       // 같은 금액이지만 날짜가 동떨어짐 → 제외
+    T('2026-01-03', '입금 내역', 820),           // 소액 이자
+    T('2026-03-31', '입금 내역', 500000),        // 다른 금액대, 1회
+    T('2026-04-30', '출금 내역', -3000000)       // 출금
+  ]
+  const c = detectSalary(txs)
+  assert.equal(c.length, 1)
+  assert.deepEqual(c[0]!.months, ['2026-01', '2026-02', '2026-03', '2026-04'])
+  assert.equal(c[0]!.ids.length, 4)
+  assert.equal(c[0]!.typicalDay, 25)
+  assert.equal(c[0]!.medianAmount, 3025000)
+  assert.equal(c[0]!.ongoing, true)
+})
+
+test('detectSalary: 말일 급여(31일 ↔ 1일)도 같은 무리로 본다, 2개월뿐이면 후보 아님', () => {
+  const monthEnd = [T('2026-01-31', '월급', 2000000), T('2026-03-02', '월급', 2000000), T('2026-04-01', '월급', 2000000)]
+  assert.equal(detectSalary(monthEnd).length, 1)
+  assert.equal(detectSalary(monthEnd.slice(0, 2)).length, 0)
+})
+
+test('detectCollectionGaps: 직전 3개월 중앙값의 절반 미만인 달을 결제수단별로 짚는다', () => {
+  const txs: CheckTx[] = []
+  const counts: Record<string, number> = { '2025-05': 20, '2025-06': 22, '2025-07': 18, '2025-08': 21, '2025-09': 6, '2025-10': 5, '2025-11': 20 }
+  for (const [ym, n] of Object.entries(counts)) {
+    for (let i = 0; i < n; i++) txs.push(T(`${ym}-${String((i % 27) + 1).padStart(2, '0')}`, 'x', -1000, { paymentMethod: '네이버페이' }))
+  }
+  // 드문 결제수단은 판정하지 않는다
+  txs.push(T('2025-06-01', 'y', -1000, { paymentMethod: '현금' }))
+  const gaps = detectCollectionGaps(txs)
+  const naver = gaps.filter((g) => g.paymentMethod === '네이버페이').map((g) => g.month).sort()
+  assert.deepEqual(naver, ['2025-09', '2025-10'])
+  assert.ok(gaps.some((g) => g.paymentMethod === '' && g.month === '2025-09'))
+  assert.ok(!gaps.some((g) => g.paymentMethod === '현금'))
+  assert.ok(!gaps.some((g) => g.month === '2025-11'))       // 마지막 달은 잘렸을 수 있어 판정 안 함
+})

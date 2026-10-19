@@ -426,6 +426,10 @@ const navSub = 'block px-3 py-1.5 rounded-md text-xs text-slate-500 hover:text-s
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="flex-shrink-0"><path d="M3 5h18l-7 8v6l-4-2v-4z"/></svg>
           <span class="collapsible-text">분류 규칙</span>
         </NuxtLink>
+        <NuxtLink v-if="isVisible('/data-check')" to="/data-check" :class="navItem" active-class="bg-brand-50 text-brand-700 font-semibold" title="데이터 점검">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="flex-shrink-0"><path d="M9 11l3 3 8-8"/><path d="M20 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
+          <span class="collapsible-text">데이터 점검</span>
+        </NuxtLink>
 
         <NuxtLink v-if="isVisible('/spending-goals')" to="/spending-goals" :class="navItem" active-class="bg-brand-50 text-brand-700 font-semibold" title="지출 목표/추이">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="flex-shrink-0"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.5"/></svg>
