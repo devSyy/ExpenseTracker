@@ -101,7 +101,10 @@ const otherCat = reactive<Record<string, string>>({})
 const saveRule = reactive<Record<string, boolean>>({})
 const txById = computed(() => new Map(source.value.map((t) => [t.id, t])))
 const rowsOf = (g: TriageGroup) => g.ids.map((id) => txById.value.get(id)!).filter(Boolean).sort((a, b) => b.date.getTime() - a.date.getTime())
-const targetIds = (g: TriageGroup) => (picked[g.key]?.length ? picked[g.key]! : g.ids)
+// 직접 고른 거래가 없으면 그룹 전체 — 단 추천 버튼은 추천이 해당하는 거래만 (급여+이자가 섞인 묶음에서 이자까지 급여가 되지 않게)
+const targetIds = (g: TriageGroup, choice?: TriageChoice | 'other') =>
+  picked[g.key]?.length ? picked[g.key]! : choice && choice === g.suggestion ? g.suggestedIds : g.ids
+const partialSuggestion = (g: TriageGroup) => g.suggestion && g.suggestedIds.length < g.ids.length
 
 const otherOptions = computed(() => tax.categories.value.filter((c) => !c.hidden && !unclassifiedSet.has(c.name)).map((c) => c.name))
 
@@ -130,7 +133,7 @@ function applyGroup(g: TriageGroup, choice: TriageChoice | 'other') {
     category = t.category
     if (tax.categoryType(category) !== t.type) notify('err', `'${category}' 카테고리의 유형이 '${tax.categoryType(category)}'입니다 — 설정에서 '${t.type}'로 바꿔야 집계가 맞습니다`)
   }
-  const ids = targetIds(g)
+  const ids = targetIds(g, choice)
   const n = commit(ids, category)
   let ruleMsg = ''
   if (saveRule[g.key] && g.ruleable) {
@@ -147,13 +150,13 @@ function applyGroup(g: TriageGroup, choice: TriageChoice | 'other') {
 function applyAllSuggestions() {
   const list = suggested.value
   if (list.length === 0) return
-  const total = list.reduce((n, g) => n + g.ids.length, 0)
+  const total = list.reduce((n, g) => n + g.suggestedIds.length, 0)
   if (!window.confirm(`추천이 있는 ${list.length}개 묶음, ${total}건을 추천대로 분류할까요?\n(급여 ${list.filter((g) => g.suggestion === 'salary').length} · 내 계좌 ${list.filter((g) => g.suggestion === 'own').length} · 타인 송금 ${list.filter((g) => g.suggestion === 'personal').length}묶음)`)) return
   const byCat = new Map<string, string[]>()
   for (const g of list) {
     const t = TRIAGE_TARGETS[g.suggestion!]
     ensureCategory(t.category, t.type)
-    byCat.set(t.category, [...(byCat.get(t.category) ?? []), ...g.ids])
+    byCat.set(t.category, [...(byCat.get(t.category) ?? []), ...g.suggestedIds])
   }
   let n = 0
   for (const [cat, ids] of byCat) n += updateCategoryMany(ids, cat)
@@ -252,7 +255,7 @@ const paymentGaps = computed(() => gaps.value.filter((g) => g.paymentMethod !== 
                   <span class="x-chip" :class="g.direction === '입금' ? '!bg-emerald-50 !text-emerald-700' : '!bg-rose-50 !text-rose-700'">{{ g.direction }}</span>
                   <b class="text-sm text-slate-900">{{ g.description || '(내용 없음)' }}</b>
                   <span class="text-xs text-slate-500">{{ g.paymentMethod }} · {{ g.category }}</span>
-                  <span v-if="g.suggestion" class="text-[11px] font-semibold rounded px-1.5 py-0.5" :class="SUGGEST_CLS[g.suggestion]">추천: {{ TRIAGE_TARGETS[g.suggestion].label }}</span>
+                  <span v-if="g.suggestion" class="text-[11px] font-semibold rounded px-1.5 py-0.5" :class="SUGGEST_CLS[g.suggestion]">추천: {{ TRIAGE_TARGETS[g.suggestion].label }}<template v-if="partialSuggestion(g)"> {{ g.suggestedIds.length }}/{{ g.ids.length }}건</template></span>
                 </div>
                 <div class="text-xs text-slate-500 mt-0.5 tabular-nums">
                   {{ g.ids.length }}건 · {{ formatKRW(g.total) }} · {{ formatDate(g.first) }} ~ {{ formatDate(g.last) }}

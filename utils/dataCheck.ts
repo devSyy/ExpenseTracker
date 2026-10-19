@@ -97,8 +97,16 @@ export interface TriageGroup {
   total: number
   first: Date
   last: Date
-  /** 그룹 안에서 가장 많이 나온 추천 (추천이 없는 거래가 더 많으면 null) */
+  /**
+   * 그룹 추천. 급여 탐지에 걸린 거래가 있으면 '급여', 아니면 가장 많이 나온 추천
+   * (추천이 없는 거래가 더 많으면 null)
+   */
   suggestion: TriageChoice | null
+  /**
+   * 추천이 실제로 해당하는 거래 id — 추천대로 분류할 때는 이것만 바꾼다.
+   * '입금 내역' 묶음에 급여와 이자가 섞여 있어도 이자까지 급여가 되지 않게 한다.
+   */
+  suggestedIds: string[]
   /** 내용이 일반 표기('입금 내역' 등)가 아니어서 규칙으로 저장할 만한지 */
   ruleable: boolean
 }
@@ -109,7 +117,7 @@ export interface TriageGroup {
  * 대개 성격이 같다(예: 플러스박스 입금 = 이자/내 계좌). 건수가 많은 그룹부터 보여준다.
  */
 export function groupTriage(txs: readonly CheckTx[], opts: TriageOptions = {}): TriageGroup[] {
-  const map = new Map<string, { g: TriageGroup; votes: Map<TriageChoice | null, number> }>()
+  const map = new Map<string, { g: TriageGroup; votes: Map<TriageChoice | null, string[]> }>()
   for (const t of txs) {
     if (!isTriageCandidate(t, opts)) continue
     const direction = t.negativeAmount ? '출금' : '입금'
@@ -118,7 +126,7 @@ export function groupTriage(txs: readonly CheckTx[], opts: TriageOptions = {}): 
     let e = map.get(key)
     if (!e) {
       e = {
-        g: { key, direction, paymentMethod: t.paymentMethod, description, category: t.category, ids: [], total: 0, first: t.date, last: t.date, suggestion: null, ruleable: !GENERIC_DESC.test(description) && description !== '' },
+        g: { key, direction, paymentMethod: t.paymentMethod, description, category: t.category, ids: [], total: 0, first: t.date, last: t.date, suggestion: null, suggestedIds: [], ruleable: !GENERIC_DESC.test(description) && description !== '' },
         votes: new Map()
       }
       map.set(key, e)
@@ -129,14 +137,21 @@ export function groupTriage(txs: readonly CheckTx[], opts: TriageOptions = {}): 
     if (t.date < g.first) g.first = t.date
     if (t.date > g.last) g.last = t.date
     const s = suggestTriage(t, opts)
-    e.votes.set(s, (e.votes.get(s) ?? 0) + 1)
+    const voters = e.votes.get(s) ?? []
+    voters.push(t.id)
+    e.votes.set(s, voters)
   }
   const out: TriageGroup[] = []
   for (const { g, votes } of map.values()) {
     let best: TriageChoice | null = null
-    let n = 0
-    for (const [k, v] of votes) if (v > n || (v === n && k === null)) { best = k; n = v }
+    // 급여는 거래 단위로 확정된 탐지 결과라 묶음 안에서 소수여도 믿고 추천한다 (해당 거래만)
+    if (votes.has('salary')) best = 'salary'
+    else {
+      let n = 0
+      for (const [k, v] of votes) if (v.length > n || (v.length === n && k === null)) { best = k; n = v.length }
+    }
     g.suggestion = best
+    g.suggestedIds = best ? votes.get(best)! : []
     out.push(g)
   }
   return out.sort((a, b) => b.ids.length - a.ids.length || b.total - a.total)
@@ -186,6 +201,16 @@ export function median(xs: readonly number[]): number {
 function dayDistance(a: number, b: number): number {
   const d = Math.abs(a - b)
   return Math.min(d, 31 - d)
+}
+
+/**
+ * 대표 입금일 — anchor 기준 부호 있는 거리(-15~+15)의 중앙값으로 구한다.
+ * 그냥 중앙값을 내면 [30, 31, 1, 2]가 16일이 된다 (월 경계를 넘는 무리).
+ */
+export function circularTypicalDay(days: readonly number[], anchor: number): number {
+  const offsets = days.map((d) => ((d - anchor + 31 + 15) % 31) - 15)
+  const day = anchor + Math.round(median(offsets))
+  return ((day - 1 + 31) % 31) + 1
 }
 
 /**
@@ -246,7 +271,7 @@ export function detectSalary(txs: readonly CheckTx[], opts: SalaryOptions = {}):
         ids: picked.map((t) => t.id),
         months,
         medianAmount: Math.round(median(picked.map((t) => t.amount))),
-        typicalDay: Math.round(median(picked.map((t) => t.date.getDate()))),
+        typicalDay: circularTypicalDay(picked.map((t) => t.date.getDate()), anchor),
         ongoing: lastMonth - monthIndex(months[months.length - 1]!) <= 1
       })
     }

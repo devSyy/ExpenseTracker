@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { nameMatches, isMaskedName, isTriageCandidate, suggestTriage, groupTriage, detectSalary, detectCollectionGaps, type CheckTx } from '../utils/dataCheck.ts'
+import { nameMatches, isMaskedName, isTriageCandidate, suggestTriage, groupTriage, detectSalary, circularTypicalDay, detectCollectionGaps, type CheckTx } from '../utils/dataCheck.ts'
 
 let seq = 0
 const T = (date: string, description: string, amount: number, extra: Partial<CheckTx> = {}): CheckTx => ({
@@ -105,4 +105,28 @@ test('detectCollectionGaps: 직전 3개월 중앙값의 절반 미만인 달을 
   assert.ok(gaps.some((g) => g.paymentMethod === '' && g.month === '2025-09'))
   assert.ok(!gaps.some((g) => g.paymentMethod === '현금'))
   assert.ok(!gaps.some((g) => g.month === '2025-11'))       // 마지막 달은 잘렸을 수 있어 판정 안 함
+})
+
+test('groupTriage: 급여+이자가 섞인 묶음은 급여 거래만 추천 대상, 급여가 소수여도 추천', () => {
+  const salary = [T('2026-01-25', '입금 내역', 3000000), T('2026-02-25', '입금 내역', 3000000)]
+  const interest = [1, 2, 3].map((m) => T(`2026-0${m}-01`, '입금 내역', 820))
+  const g = groupTriage([...salary, ...interest], { salaryIds: new Set(salary.map((t) => t.id)) })
+  assert.equal(g.length, 1)
+  assert.equal(g[0]!.suggestion, 'salary')
+  assert.deepEqual(g[0]!.suggestedIds, salary.map((t) => t.id))
+  assert.equal(g[0]!.ids.length, 5)
+  // 급여가 없으면 기존 다수결 — 내용 기반 추천은 묶음 전체에 해당
+  const own = groupTriage([T('2026-01-04', '유*열', -30000), T('2026-02-04', '유*열', -30000)], { ownNames: ['유승열'] })
+  assert.equal(own[0]!.suggestion, 'own')
+  assert.equal(own[0]!.suggestedIds.length, 2)
+  assert.deepEqual(groupTriage([T('2026-01-02', '출금 내역', -20000)])[0]!.suggestedIds, [])
+})
+
+test('circularTypicalDay: 월 경계를 넘는 입금일 무리의 대표일', () => {
+  assert.equal(circularTypicalDay([30, 31, 1, 2], 31), 1)
+  assert.equal(circularTypicalDay([29, 30, 31, 30], 30), 30)
+  assert.equal(circularTypicalDay([25, 24, 25, 24], 25), 25)
+  const c = detectSalary([T('2026-01-30', '월급', 2000000), T('2026-02-28', '월급', 2000000), T('2026-03-31', '월급', 2000000), T('2026-05-01', '월급', 2000000)])
+  assert.equal(c.length, 1)
+  assert.ok(c[0]!.typicalDay >= 28 || c[0]!.typicalDay <= 2, `typicalDay=${c[0]!.typicalDay}`)
 })
