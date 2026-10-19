@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { compileRegex, firstMatch, planChanges } from '../utils/autoRules.ts'
-import { buildDefaultRules, mergeDefaultRules, isDefaultRuleId } from '../utils/defaultAutoRules.ts'
+import { buildDefaultRules, mergeDefaultRules, isDefaultRuleId, upgradeDefaultRules, KEYWORD_HISTORY } from '../utils/defaultAutoRules.ts'
 
 const rules = buildDefaultRules()
 const cat = (desc: string) => firstMatch(rules, desc)?.category ?? null
@@ -69,4 +69,51 @@ test('기본 규칙 병합: 중복 없이 맨 아래에 추가, 사용자 수정
   assert.equal(r2.added, 0)
   assert.equal(r2.rules, r1.rules)
   assert.equal(firstMatch(r1.rules, '스타벅스')?.id, 'ar_user1')   // 사용자 규칙이 기본 규칙을 이긴다
+})
+
+test('기본 규칙: 짧은 키워드 오분류 방지', () => {
+  assert.equal(cat('서울마라톤 참가비'), null)                      // '마라'는 마라탕·마라샹궈만
+  assert.equal(cat('라화쿵부 마라탕 홍대점'), '식비')
+  assert.equal(cat('(주)카페24'), null)                            // 호스팅·PG는 카페가 아님
+  assert.equal(cat('CAFE24 결제'), null)
+  assert.equal(cat('카페 오늘'), '카페/간식')
+  assert.equal(cat('CAFE ONION 성수'), '카페/간식')
+  assert.equal(cat('SSG페이 이마트 성수점'), '생활')               // 결제수단 이름(SSG페이)으로 온라인쇼핑이 되지 않음
+  assert.equal(cat('SSG.COM'), '온라인쇼핑')
+  assert.equal(cat('신세계 SSG닷컴'), '온라인쇼핑')
+})
+
+// 기존 사용자의 저장소에 들어 있던 예전 기본 규칙 (KEYWORD_HISTORY의 예전 키워드, cafe-word 없음)
+const legacy = () => buildDefaultRules()
+  .filter((r) => r.id !== 'ar_def_cafe-word')
+  .map((r) => {
+    const old = KEYWORD_HISTORY[r.id.slice('ar_def_'.length)]
+    return old ? { ...r, keyword: old[0], hits: 7 } : r
+  })
+
+test('기본 규칙 업그레이드: 고치지 않은 규칙만 새 키워드로, 새 규칙은 제자리에', () => {
+  const before = legacy()
+  const cafeIdx = before.findIndex((r) => r.id === 'ar_def_cafe')
+  before[cafeIdx] = { ...before[cafeIdx], enabled: false }
+  const { rules: up, upgraded } = upgradeDefaultRules(before)
+  assert.equal(upgraded, Object.keys(KEYWORD_HISTORY).length)
+  const cafeAt = up.findIndex((r) => r.id === 'ar_def_cafe')
+  assert.equal(up[cafeAt + 1].id, 'ar_def_cafe-word')              // cafe 바로 뒤에 끼워 넣음
+  assert.equal(up[cafeAt + 1].enabled, false)                     // 앞 규칙의 켜짐/꺼짐을 따름
+  assert.equal(up[cafeAt].enabled, false)
+  assert.equal(up[cafeAt].hits, 7)                                // 적용 횟수 보존
+  assert.deepEqual(up.map((r) => r.keyword), buildDefaultRules().map((r) => r.keyword))
+  // 다시 불러도 그대로
+  assert.equal(upgradeDefaultRules(up).upgraded, 0)
+  assert.equal(upgradeDefaultRules(up).rules, up)
+})
+
+test('기본 규칙 업그레이드: 사용자가 고친 규칙·지운 새 규칙은 건드리지 않음', () => {
+  const before = legacy().map((r) => (r.id === 'ar_def_cafe' ? { ...r, keyword: r.keyword + ', 나만의카페' } : r))
+  const { rules: up } = upgradeDefaultRules(before)
+  assert.ok(up.find((r) => r.id === 'ar_def_cafe')!.keyword.endsWith('나만의카페'))
+  assert.ok(!up.some((r) => r.id === 'ar_def_cafe-word'))         // 앞 규칙을 올리지 않았으면 끼워 넣지 않음
+  // 이미 올린 뒤 사용자가 cafe-word를 지웠다면 되살리지 않음
+  const deleted = upgradeDefaultRules(legacy()).rules.filter((r) => r.id !== 'ar_def_cafe-word')
+  assert.equal(upgradeDefaultRules(deleted).rules, deleted)
 })

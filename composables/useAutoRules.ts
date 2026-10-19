@@ -1,12 +1,18 @@
 // 자동 분류 규칙 컴포저블 — 규칙 CRUD + 새 거래/업로드 거래에 적용.
 // useExpenses는 이 모듈을 가져다 쓰므로 여기서 useExpenses를 가져오지 않는다(순환 방지).
-import { computed } from 'vue'
+import { computed, watch } from 'vue'
 import { createId } from '~/utils/id'
 import { autoRulesRepo } from '~/repositories/featureRepositories'
 import { firstMatch, compileRegex, type AutoRule, type RuleMode } from '~/utils/autoRules'
-import { mergeDefaultRules } from '~/utils/defaultAutoRules'
+import { mergeDefaultRules, upgradeDefaultRules } from '~/utils/defaultAutoRules'
 
 const rules = autoRulesRepo.state
+
+// 고치지 않은 기본 규칙을 최신 정의로 올린다. 동기화로 다른 기기의 옛 규칙이 들어와도 다시 맞춘다(결과가 같으면 쓰지 않는다).
+watch(rules, (list) => {
+  const r = upgradeDefaultRules(list)
+  if (r.upgraded > 0) rules.value = r.rules
+}, { immediate: true })
 
 export interface RuleInput {
   keyword: string

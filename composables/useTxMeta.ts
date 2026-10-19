@@ -82,6 +82,23 @@ function pruneOrphans(validKeys: Set<string>): number {
   return n
 }
 
+/** 업로드 파싱 단계의 임시 거래 id 모양 (parseExcel: `s<시트>r<행>-<시각>`) — 저장할 때 새 id로 바뀐다 */
+const PARSE_ID_RE = /^s\d+r\d+-\d+$/
+
+/**
+ * 파싱 단계 임시 id를 키로 남은 태그·영수증 중 실제 거래가 없는 것을 지운다.
+ * 예전 업로드가 저장 전 id에 규칙 태그를 붙여 두던 잔재다. 다른 모양의 키는 건드리지 않는다.
+ */
+function pruneParseIdOrphans(validIds: Set<string>): number {
+  const stale = (k: string) => PARSE_ID_RE.test(k) && !validIds.has(k)
+  const t = { ...tags.value }, r = { ...receipts.value }
+  let n = 0
+  for (const k of Object.keys(t)) if (stale(k)) { delete t[k]; n++ }
+  for (const k of Object.keys(r)) if (stale(k)) { delete r[k]; n++ }
+  if (n > 0) { tags.value = t; receipts.value = r }
+  return n
+}
+
 function renameTag(from: string, to: string): number {
   const target = normalizeTag(to)
   if (!target || target === from) return 0
@@ -108,5 +125,5 @@ function deleteTag(name: string): number {
 }
 
 export function useTxMeta() {
-  return { tags, receipts, allTags, receiptKB, tagsOf, receiptsOf, setTags, addReceipt, removeReceipt, pruneOrphans, renameTag, deleteTag }
+  return { tags, receipts, allTags, receiptKB, tagsOf, receiptsOf, setTags, addReceipt, removeReceipt, pruneOrphans, pruneParseIdOrphans, renameTag, deleteTag }
 }

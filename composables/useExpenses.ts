@@ -652,31 +652,63 @@ function resetPeriodFilter() {
 /**
  * 업로드된 거래에 자동 분류 규칙(설정 > 분류 규칙)을 적용한다.
  * 규칙은 아직 분류되지 않은('기타') 거래에만 쓰고 환불 거래는 건드리지 않는다 — 파일에 적힌/사용자가 고른 카테고리를 덮어쓰지 않기 위해서다.
- * 규칙에 태그가 있으면 거래 태그로 붙인다.
+ *
+ * 계산만 하고 **부작용이 없다**. 규칙이 정한 거래에는 autoRuleId 표시만 남기고, 규칙 태그·적용 횟수는
+ * 저장이 끝난 뒤 commitAutoRuleEffects가 반영한다 — 파싱 단계의 id는 저장할 때 새로 발급되고,
+ * 사용자가 미리보기만 보고 저장하지 않을 수도 있기 때문이다.
  */
-export function applyAutoRules<T extends Transaction>(list: T[]): T[] {
+export function applyAutoRules<T extends Transaction>(list: T[]): (T & AutoRuleMarked)[] {
   const ar = useAutoRules()
   if (ar.rules.value.length === 0) return list
-  const meta = useTxMeta()
-  const hits = new Map<string, number>()
-  const out = list.map((t) => {
+  return list.map((t) => {
     if (t.category !== '기타') return t
     const hit = ar.resolve(t.description)
     if (!hit || hit.category === t.category) return t
-    hits.set(hit.ruleId, (hits.get(hit.ruleId) ?? 0) + 1)
-    if (hit.tags.length) meta.setTags(t.id, [...meta.tagsOf(t.id), ...hit.tags])
-    return { ...t, category: hit.category, paymentMethod: hit.paymentMethod || t.paymentMethod, costType: costTypeForCategory(hit.category) }
+    return { ...t, category: hit.category, paymentMethod: hit.paymentMethod || t.paymentMethod, costType: costTypeForCategory(hit.category), autoRuleId: hit.ruleId }
   })
+}
+
+/** applyAutoRules가 붙이는 임시 표시 — 저장 전에 떼어 낸다(영속 데이터에는 남지 않는다) */
+export type AutoRuleMarked = { autoRuleId?: string }
+
+/** 거래에서 autoRuleId 표시를 떼어 낸 사본과, 떼어 낸 규칙 id */
+function unmark<T extends Transaction>(t: T & AutoRuleMarked): { tx: T; ruleId?: string } {
+  if (!('autoRuleId' in t)) return { tx: t }
+  const { autoRuleId, ...rest } = t
+  return { tx: rest as unknown as T, ruleId: autoRuleId }
+}
+
+/**
+ * 실제로 저장된 거래 중 규칙이 분류한 것(거래 id → 규칙 id)에 규칙 태그를 붙이고 적용 횟수를 센다.
+ * 그 사이 지워진 규칙은 건너뛴다. 예전 업로드가 임시 id에 남긴 태그 잔재도 함께 정리한다.
+ */
+function commitAutoRuleEffects(applied: Map<string, string>) {
+  const ar = useAutoRules()
+  const meta = useTxMeta()
+  const byId = new Map(ar.rules.value.map((r) => [r.id, r]))
+  const hits = new Map<string, number>()
+  for (const [txId, ruleId] of applied) {
+    const rule = byId.get(ruleId)
+    if (!rule) continue
+    hits.set(ruleId, (hits.get(ruleId) ?? 0) + 1)
+    if (rule.tags.length) meta.setTags(txId, [...meta.tagsOf(txId), ...rule.tags])
+  }
   ar.addHits(hits)
-  return out
+  meta.pruneParseIdOrphans(new Set(transactions.value.map((t) => t.id)))
 }
 
 function setParseResult(r: ParseResult, name: string) {
   // 신규로 파싱된 거래는 모두 현재 primary 멤버로 태깅
   const fam = useFamily()
   const primaryId = fam.primaryMemberId.value ?? undefined
-  const applied = applyAutoRules(r.transactions.map((t) => ({ ...t, memberId: t.memberId ?? primaryId })))
+  const ruleOf = new Map<string, string>()
+  const applied = applyAutoRules(r.transactions.map((t) => ({ ...t, memberId: t.memberId ?? primaryId }))).map((t) => {
+    const { tx, ruleId } = unmark(t)
+    if (ruleId) ruleOf.set(tx.id, ruleId)
+    return tx
+  })
   transactions.value = applied
+  commitAutoRuleEffects(ruleOf)
   warnings.value = r.warnings
   detectedColumns.value = r.detectedColumns
   fileName.value = name
@@ -1276,11 +1308,18 @@ function addTransaction(input: NewTransactionInput): Transaction | null {
   if (!Number.isFinite(amt) || amt <= 0) return null
 
   const description = (input.description ?? '').trim() || '(내용 없음)'
-  const paymentMethod = (input.paymentMethod ?? '기타결제').trim() || '기타결제'
-  // 카테고리를 지정하지 않았다면 결제수단 매핑을 먼저 본다 (매핑이 없으면 종전처럼 '기타').
-  const ruleHit = (input.category ?? '').trim() ? null : useAutoRules().resolve(description)
-  const category = (input.category ?? '').trim() || ruleHit?.category || mappedCategoryOf(paymentMethod) || '기타'
-  const costType: CostType = input.costType === '고정비' ? '고정비' : '변동비'
+  const pickedPayment = (input.paymentMethod ?? '').trim()
+  // 카테고리 결정 순서는 업로드와 같다: 고른 카테고리 > 결제수단 매핑 > 분류 규칙 > '기타'.
+  // 폼은 카테고리 기본값이 '기타'라서 '기타'는 "고르지 않음"으로 본다.
+  const picked = (input.category ?? '').trim()
+  const chosen = picked && picked !== '기타' ? picked : ''
+  const mapped = chosen ? undefined : mappedCategoryOf(pickedPayment || '기타결제')
+  const ruleHit = chosen || mapped ? null : useAutoRules().resolve(description)
+  const category = chosen || mapped || ruleHit?.category || '기타'
+  // 규칙의 결제수단은 사용자가 결제수단을 고르지 않았을 때(기본값)만 채운다
+  const paymentMethod = (pickedPayment && pickedPayment !== '기타결제' ? pickedPayment : ruleHit?.paymentMethod) || pickedPayment || '기타결제'
+  // 규칙이 카테고리를 정했으면 고정/변동도 그 카테고리를 따른다 (사용자가 '고정비'를 고른 경우는 존중)
+  const costType: CostType = input.costType === '고정비' ? '고정비' : ruleHit ? costTypeForCategory(category) : '변동비'
 
   const id = `manual-${d.getTime()}-${Math.random().toString(36).slice(2, 8)}`
   const fam = useFamily()
@@ -1293,6 +1332,8 @@ function addTransaction(input: NewTransactionInput): Transaction | null {
     ...deriveFields(d)
   }
   transactions.value = [...transactions.value, tx]
+  // 입출금 예외(classifyCategory)가 규칙을 이기면 규칙이 쓰인 것이 아니다
+  if (ruleHit && tx.category === ruleHit.category) commitAutoRuleEffects(new Map([[id, ruleHit.ruleId]]))
   return tx
 }
 
@@ -1360,12 +1401,15 @@ function saveMemberTransactions(
 
   // 새로 들어온 행은 멤버 스코프로 재태깅 + ID 재발급.
   // (parseExcel의 ID는 행 인덱스 기반이라 멤버 간 충돌 가능 — 반드시 네임스페이스를 준다.)
+  // 분류 규칙 표시(autoRuleId)는 여기서 떼어 내 새 id 기준으로 모아 둔다 — 저장이 성공하면 태그·적용 횟수에 반영.
   const stamp = Date.now().toString(36)
-  const tagged: Transaction[] = incoming.map((t, i) => ({
-    ...t,
-    memberId,
-    id: `${memberId}::${stamp}::${i}`
-  }))
+  const ruleOf = new Map<string, string>()
+  const tagged: Transaction[] = (incoming as (Transaction & AutoRuleMarked)[]).map((t, i) => {
+    const { tx, ruleId } = unmark(t)
+    const id = `${memberId}::${stamp}::${i}`
+    if (ruleId) ruleOf.set(id, ruleId)
+    return { ...tx, memberId, id }
+  })
 
   let mine: Transaction[]
   let replaced = 0
@@ -1402,6 +1446,8 @@ function saveMemberTransactions(
   lastSavedAt.value = new Date()
   registerDiscoveredTaxonomies(mine)
   markSaved()   // 방금 저장한 배열이 곧 메모리 상태다
+  // 중복으로 건너뛴 행은 저장되지 않았으므로 빠진다
+  commitAutoRuleEffects(new Map(mine.filter((t) => ruleOf.has(t.id)).map((t) => [t.id, ruleOf.get(t.id)!])))
 
   return { ok: true, count: mine.length, total: merged.length, replaced, skipped }
 }

@@ -34,7 +34,7 @@ export const DEFAULT_RULE_DEFS: readonly DefaultRuleDef[] = [
   R('pet', '반려동물', '동물병원, 펫푸드, 펫샵, 애견, 애묘, 반려'),
   R('delivery', '식비', '우아한형제들, 배달의민족, 쿠팡이츠, 요기요, 두잇, 배달'),
   R('cvs', '생활', '(^|[^a-z])cu([^a-z]|$)|gs25|지에스25|gs리테일|세븐일레븐|이마트24|미니스톱|bgf리테일', 'regex'),
-  R('online-mall-brand', '온라인쇼핑', '홈플러스온라인, 이마트몰, ssg, 쓱닷컴, 롯데온, 스마트스토어'),
+  R('online-mall-brand', '온라인쇼핑', '홈플러스온라인, 이마트몰, ssg.com, ssg닷컴, 쓱닷컴, 롯데온, 스마트스토어'),
   R('online-mall', '온라인쇼핑', '쿠팡, 쿠페이, 11번가, g마켓, 지마켓, 옥션, 위메프, 티몬, 알리익스프레스, 테무, 아마존, 마켓컬리, 오아시스마켓, 토스쇼핑'),
   R('subscription-digital', '온라인쇼핑', '^google|apple\\.com|^apple|인터넷등기소', 'regex'),
   R('media-subscription', '문화/여가', '넷플릭스, 유튜브프리미엄, 디즈니플러스, 티빙, 웨이브, 왓챠, 스포티파이, 멜론, 지니뮤직, 밀리의서재'),
@@ -65,9 +65,10 @@ export const DEFAULT_RULE_DEFS: readonly DefaultRuleDef[] = [
 
   // ── 술 → 카페 → 여가 → 식사 (넓은 업종어) ──
   R('alcohol', '술/유흥', '호프, 포차, 포장마차, 주점, 이자카야, 술집, 와인, 소주, 맥주, 막걸리, 위스키, 펍, 유흥'),
-  R('cafe', '카페/간식', '커피, coffee, 카페, cafe, 바나타이거, 스타벅스, 이디야, 메가엠지씨, 메가mgc, 메가커피, 빽다방, 컴포즈, 투썸, 할리스, 엔제리너스, 폴바셋, 블루보틀, 더벤티, 탐앤탐스, 공차, 설빙, 크리스피크림, 던킨, 파리바게뜨, 뚜레쥬르, 성심당, 베이커리, 제과, 빵집, 식빵, 단팥빵, 도넛, 디저트, 마카롱, 아이스크림, 배스킨, 나뚜루, 쥬씨'),
+  R('cafe', '카페/간식', '커피, coffee, 바나타이거, 스타벅스, 이디야, 메가엠지씨, 메가mgc, 메가커피, 빽다방, 컴포즈, 투썸, 할리스, 엔제리너스, 폴바셋, 블루보틀, 더벤티, 탐앤탐스, 공차, 설빙, 크리스피크림, 던킨, 파리바게뜨, 뚜레쥬르, 성심당, 베이커리, 제과, 빵집, 식빵, 단팥빵, 도넛, 디저트, 마카롱, 아이스크림, 배스킨, 나뚜루, 쥬씨'),
+  R('cafe-word', '카페/간식', '(카페|cafe)(?!24)', 'regex'), // 카페24·cafe24(호스팅·PG)는 카페가 아니다
   R('leisure', '문화/여가', '영화관, 시네마, cgv, 메가박스, 오락실, 아케이드, 게임, 노래방, 볼링, 당구, 스크린골프, 헬스장, 필라테스, 교보문고, yes24, 예스24, 알라딘'),
-  R('meal', '식비', '맥도날드, 버거킹, 롯데리아, kfc, 맘스터치, 서브웨이, 써브웨이, 파파존스, 도미노, 피자, 치킨, bhc, bbq, 교촌, 굽네, 푸라닭, 김밥, 국밥, 삼겹살, 족발, 보쌈, 곱창, 막창, 횟집, 초밥, 스시, 라멘, 우동, 칼국수, 냉면, 쌀국수, 마라, 샤브, 찌개, 순대, 떡볶이, 분식, 한식, 중국집, 반점, 식당, 푸드, 정육, 축산, 축협, 수산, 청과, 과일, 식자재'),
+  R('meal', '식비', '맥도날드, 버거킹, 롯데리아, kfc, 맘스터치, 서브웨이, 써브웨이, 파파존스, 도미노, 피자, 치킨, bhc, bbq, 교촌, 굽네, 푸라닭, 김밥, 국밥, 삼겹살, 족발, 보쌈, 곱창, 막창, 횟집, 초밥, 스시, 라멘, 우동, 칼국수, 냉면, 쌀국수, 마라탕, 마라샹궈, 샤브, 찌개, 순대, 떡볶이, 분식, 한식, 중국집, 반점, 식당, 푸드, 정육, 축산, 축협, 수산, 청과, 과일, 식자재'),
 
   // ── 건물/몰 이름 (안의 매장 규칙이 먼저 걸리도록 맨 끝) ──
   R('department', '패션/쇼핑', '백화점, 아울렛, 롯데월드몰, 롯데물산')
@@ -101,4 +102,41 @@ export function mergeDefaultRules(existing: AutoRule[]): { rules: AutoRule[]; ad
   const have = new Set(existing.map((r) => r.id))
   const missing = buildDefaultRules().filter((r) => !have.has(r.id))
   return { rules: missing.length ? [...existing, ...missing] : existing, added: missing.length }
+}
+
+/**
+ * 기본 규칙 키워드를 고친 이력 — 규칙 key → 예전 기본 키워드들.
+ * 기본 규칙은 처음 쓸 때 저장소에 복사되므로 정의만 고쳐서는 기존 사용자에게 닿지 않는다.
+ * 저장된 규칙의 키워드가 예전 기본값 그대로(= 사용자가 고치지 않음)일 때만 지금 값으로 올린다.
+ */
+export const KEYWORD_HISTORY: Record<string, string[]> = {
+  'online-mall-brand': ['홈플러스온라인, 이마트몰, ssg, 쓱닷컴, 롯데온, 스마트스토어'],
+  'cafe': ['커피, coffee, 카페, cafe, 바나타이거, 스타벅스, 이디야, 메가엠지씨, 메가mgc, 메가커피, 빽다방, 컴포즈, 투썸, 할리스, 엔제리너스, 폴바셋, 블루보틀, 더벤티, 탐앤탐스, 공차, 설빙, 크리스피크림, 던킨, 파리바게뜨, 뚜레쥬르, 성심당, 베이커리, 제과, 빵집, 식빵, 단팥빵, 도넛, 디저트, 마카롱, 아이스크림, 배스킨, 나뚜루, 쥬씨'],
+  'meal': ['맥도날드, 버거킹, 롯데리아, kfc, 맘스터치, 서브웨이, 써브웨이, 파파존스, 도미노, 피자, 치킨, bhc, bbq, 교촌, 굽네, 푸라닭, 김밥, 국밥, 삼겹살, 족발, 보쌈, 곱창, 막창, 횟집, 초밥, 스시, 라멘, 우동, 칼국수, 냉면, 쌀국수, 마라, 샤브, 찌개, 순대, 떡볶이, 분식, 한식, 중국집, 반점, 식당, 푸드, 정육, 축산, 축협, 수산, 청과, 과일, 식자재']
+}
+
+/**
+ * 나중에 생긴 기본 규칙 key → 바로 앞에 와야 할 규칙 key.
+ * 앞 규칙을 이번에 올릴 때만 그 뒤에 끼워 넣는다 — 사용자가 지운 규칙을 매번 되살리지 않기 위해서다.
+ */
+const INSERTED_AFTER: Record<string, string> = { 'cafe-word': 'cafe' }
+
+/** 고치지 않은 기본 규칙을 지금 정의로 올린다. 켜짐/꺼짐·적용 횟수·태그는 그대로 둔다. 여러 번 불러도 결과가 같다. */
+export function upgradeDefaultRules(existing: AutoRule[]): { rules: AutoRule[]; upgraded: number } {
+  const defs = new Map(buildDefaultRules().map((r) => [r.id, r]))
+  const have = new Set(existing.map((r) => r.id))
+  const out: AutoRule[] = []
+  let upgraded = 0
+  for (const r of existing) {
+    const key = r.id.slice(DEFAULT_ID_PREFIX.length)
+    const def = isDefaultRuleId(r.id) ? defs.get(r.id) : undefined
+    if (!def || !KEYWORD_HISTORY[key]?.includes(r.keyword)) { out.push(r); continue }
+    out.push({ ...r, keyword: def.keyword, mode: def.mode })
+    upgraded++
+    for (const [newKey, after] of Object.entries(INSERTED_AFTER)) {
+      const add = defs.get(DEFAULT_ID_PREFIX + newKey)
+      if (after === key && add && !have.has(add.id)) { out.push({ ...add, enabled: r.enabled }); have.add(add.id) }
+    }
+  }
+  return { rules: upgraded ? out : existing, upgraded }
 }
