@@ -42,7 +42,8 @@ const EXPLICIT: Record<string, Omit<KeyConfig, 'key'>> = {
   'savings:products:v1': { mode: 'collection', idField: 'id' },
   'savings:history:v1': { mode: 'collection', idField: 'id' },
   // 기기별 보기 설정 — 동기화하지 않음
-  'expense:txTableView:v1': { mode: 'local' }
+  'expense:txTableView:v1': { mode: 'local' },
+  'expense:menuVisibility:v1': { mode: 'local' }
 }
 
 export function isSyncedKey(key: string): boolean {

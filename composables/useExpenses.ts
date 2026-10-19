@@ -660,7 +660,7 @@ export function applyAutoRules<T extends Transaction>(list: T[]): T[] {
   const meta = useTxMeta()
   const hits = new Map<string, number>()
   const out = list.map((t) => {
-    if (t.category !== '기타' || t.category === REFUND_CATEGORY) return t
+    if (t.category !== '기타') return t
     const hit = ar.resolve(t.description)
     if (!hit || hit.category === t.category) return t
     hits.set(hit.ruleId, (hits.get(hit.ruleId) ?? 0) + 1)

@@ -84,3 +84,36 @@ export function parseJoinHash(hash: string): { id: string; key: string } | null 
   if (!id) return null
   return { id, key: normalizeCode(rawKey) }
 }
+
+// ─────────────────────────────────────────── 입력 중 자동 서식 (하이픈 자동 삽입)
+
+/**
+ * 입력값을 표시 형식으로.
+ * - 접속ID: 항상 'ET-XXXX-XXXX'. ET를 치지 않아도 앞에 붙인다(added = 2). 'E' 한 글자는 ET를 치는 중으로 본다.
+ * - 접속키: 4자 × 6묶음
+ * added = 사용자가 치지 않았는데 앞에 붙인 글자 수 (커서 위치 보정용)
+ */
+export function formatCode(raw: string, kind: 'id' | 'key'): { value: string; added: number } {
+  const s = normalizeCode(raw)
+  const groups = (x: string) => (x.match(/.{1,4}/g) ?? []).join('-')
+  if (kind === 'key') return { value: groups(s.slice(0, 24)), added: 0 }
+  if (!s) return { value: '', added: 0 }
+  if (s === 'E') return { value: 'E', added: 0 }
+  const typedPrefix = s.startsWith('ET')
+  const body = (typedPrefix ? s.slice(2) : s).slice(0, 8)
+  return { value: body ? `ET-${groups(body)}` : 'ET', added: typedPrefix ? 0 : 2 }
+}
+
+export function formatCodeInput(raw: string, kind: 'id' | 'key'): string {
+  return formatCode(raw, kind).value
+}
+
+/** 서식 적용 후 커서 위치: 커서 앞의 영숫자 개수를 유지한다 */
+export function caretAfterFormat(formatted: string, alnumBefore: number): number {
+  if (alnumBefore <= 0) return 0
+  let seen = 0
+  for (let i = 0; i < formatted.length; i++) {
+    if (formatted[i] !== '-' && ++seen === alnumBefore) return i + 1
+  }
+  return formatted.length
+}

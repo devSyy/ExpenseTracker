@@ -32,6 +32,9 @@ echo preset    : %NITRO_PRESET%
 echo.
 
 echo [1/3] 정적 파일 생성... ^(nuxt generate^)
+
+set NUXT_PUBLIC_SYNC_API=https://expense-sync.devsyy7.workers.dev
+
 call npm run generate
 if errorlevel 1 (
   echo.

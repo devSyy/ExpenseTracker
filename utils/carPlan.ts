@@ -177,11 +177,3 @@ export function monthsToSave(upfront: number, ready: number, monthlySave: number
   if (need === 0) return 0
   return nz(monthlySave) > 0 ? Math.ceil(need / nz(monthlySave)) : null
 }
-
-export function isValidCarPlan(x: unknown): x is CarPlanState {
-  if (!x || typeof x !== 'object') return false
-  const s = x as Record<string, unknown>
-  return typeof s.holdYears === 'number' && typeof s.annualKm === 'number'
-    && Array.isArray(s.candidates)
-    && (s.candidates as unknown[]).every((c) => !!c && typeof c === 'object' && typeof (c as any).id === 'string' && typeof (c as any).price === 'number')
-}

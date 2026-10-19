@@ -19,7 +19,7 @@ const tick = ref(0) // 날짜가 바뀌어도 reminder가 다시 계산되게
 // 마지막 백업 이후 데이터가 바뀌면 changedAt(ms)이 찍히고, 알림창은 닫기 전까지 노출된다.
 // 닫으면 다음 변경이 생길 때까지 숨긴다. 백업(수동·자동)이 끝나면 자동으로 해제된다.
 // 보기 설정(컬럼 표시)은 백업이 필요한 데이터가 아니라서 제외한다.
-const VIEW_ONLY_KEYS = new Set(['expense:txTableView:v1'])
+const VIEW_ONLY_KEYS = new Set(['expense:txTableView:v1', 'expense:menuVisibility:v1'])
 const DATA_KEYS = new Set<string>((APP_STORAGE_KEYS as readonly string[]).filter((k) => !VIEW_ONLY_KEYS.has(k)))
 const changedAt = ref(0)
 const changeDismissed = ref(false)

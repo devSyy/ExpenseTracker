@@ -255,15 +255,15 @@ const boxCls = 'flex items-center rounded-lg border border-brand-200 bg-brand-50
               <td v-for="m in PAY_METHODS" :key="m" class="py-1.5 px-2">
                 <template v-if="row.methods.includes(m)">
                   <div v-if="row.kind === 'money' || row.kind === 'moneyNull'" :class="boxCls">
-                    <CommaInput v-model="state.input.methods[m][row.key]" :nullable="row.kind === 'moneyNull'" :class="inputCls" :placeholder="row.kind === 'moneyNull' ? '추정 사용' : '0'" />
+                    <CommaInput v-model="(state.input.methods as Record<PayMethod, any>)[m][row.key]" :nullable="row.kind === 'moneyNull'" :class="inputCls" :placeholder="row.kind === 'moneyNull' ? '추정 사용' : '0'" />
                     <span class="pr-2 text-xs text-slate-400">{{ row.unit }}</span>
                   </div>
                   <div v-else-if="row.kind === 'num'" :class="boxCls">
-                    <input v-model.number="state.input.methods[m][row.key]" type="number" min="0" :max="row.key === 'termMonths' ? MAX_TERM_MONTHS : 100" :step="row.key === 'termMonths' ? 1 : 0.1" :class="inputCls" />
+                    <input v-model.number="(state.input.methods as Record<PayMethod, any>)[m][row.key]" type="number" min="0" :max="row.key === 'termMonths' ? MAX_TERM_MONTHS : 100" :step="row.key === 'termMonths' ? 1 : 0.1" :class="inputCls" />
                     <span class="pr-2 text-xs text-slate-400">{{ row.unit }}</span>
                   </div>
                   <label v-else class="flex items-center justify-center gap-1.5 text-xs text-slate-600 cursor-pointer">
-                    <input v-model="state.input.methods[m][row.key]" type="checkbox" class="h-3.5 w-3.5 rounded border-slate-300 text-emerald-600" /> 확정
+                    <input v-model="(state.input.methods as Record<PayMethod, any>)[m][row.key]" type="checkbox" class="h-3.5 w-3.5 rounded border-slate-300 text-emerald-600" /> 확정
                   </label>
                 </template>
                 <div v-else class="text-center text-slate-300">-</div>

@@ -367,10 +367,3 @@ export function toSignedAmount(raw: unknown): number {
   return negative ? -Math.abs(n) : Math.abs(n)
 }
 
-/**
- * 금액의 크기(양수)만 필요할 때 쓰는 헬퍼. 부호는 버린다.
- * 취소 여부까지 알아야 하면 toSignedAmount()를 쓸 것.
- */
-export function toAmount(raw: unknown): number {
-  return Math.abs(toSignedAmount(raw))
-}

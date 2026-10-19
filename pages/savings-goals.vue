@@ -26,22 +26,22 @@ function notify(kind: 'ok' | 'err', text: string) {
   tt = setTimeout(() => (toast.value = null), 3400)
 }
 
-const open = ref(false)
+const isOpen = ref(false)
 const editingId = ref<string | null>(null)
 const draft = reactive<GoalInput>(emptyGoal())
-function openAdd() { editingId.value = null; Object.assign(draft, emptyGoal(), { linkedProductIds: [] }); open.value = true }
+function openAdd() { editingId.value = null; Object.assign(draft, emptyGoal(), { linkedProductIds: [] }); isOpen.value = true }
 function startEdit(id: string) {
   const g = goals.value.find((x) => x.id === id)
   if (!g) return
   editingId.value = id
   Object.assign(draft, { name: g.name, targetAmount: g.targetAmount, targetDate: g.targetDate, startAmount: g.startAmount, monthlyContribution: g.monthlyContribution, annualRate: g.annualRate, linkedProductIds: [...g.linkedProductIds], note: g.note })
-  open.value = true
+  isOpen.value = true
 }
 function submit() {
   const input: GoalInput = { ...draft, linkedProductIds: [...draft.linkedProductIds] }
   const r = editingId.value ? updateGoal(editingId.value, input) : addGoal(input)
   if (!r.ok) { notify('err', r.error ?? '저장하지 못했습니다'); return }
-  open.value = false
+  isOpen.value = false
   notify('ok', withBackupHint(editingId.value ? '목표를 수정했습니다' : '목표를 추가했습니다'))
 }
 function onRemove(id: string, name: string) {
@@ -102,7 +102,7 @@ const toggleChart = (id: string) => { const s = new Set(expanded.value); s.has(i
         <h2 class="text-2xl font-extrabold text-slate-900 tracking-tight">저축 목표 플래너</h2>
         <p class="text-sm text-slate-500 mt-0.5">목표 금액과 날짜를 정하면 매달 얼마를 모아야 하는지, 지금 계획으로 언제 도달하는지 계산합니다.</p>
       </div>
-      <button v-if="!open" type="button" class="x-btn-primary" @click="openAdd">+ 목표 추가</button>
+      <button v-if="!isOpen" type="button" class="x-btn-primary" @click="openAdd">+ 목표 추가</button>
     </div>
 
     <!-- 월 저축 목표 — 대시보드 '저축 비율' 그래프에 기준선으로 표시된다 -->
@@ -130,8 +130,8 @@ const toggleChart = (id: string) => { const s = new Set(expanded.value); s.has(i
       <div class="x-kpi"><div class="x-kpi-label">계획한 월 저축 (합)</div><div class="x-kpi-num" :class="totals.planned < totals.required ? 'text-rose-700' : 'text-emerald-700'">{{ fmt(totals.planned) }}<span class="text-xs font-bold ml-0.5">원</span></div></div>
     </div>
 
-    <form v-if="open" class="x-panel" @submit.prevent="submit">
-      <div class="flex items-center justify-between mb-3"><b class="text-sm text-slate-900">{{ editingId ? '목표 수정' : '새 목표' }}</b><button type="button" class="text-xs text-slate-500 hover:text-slate-800" @click="open = false">닫기 ✕</button></div>
+    <form v-if="isOpen" class="x-panel" @submit.prevent="submit">
+      <div class="flex items-center justify-between mb-3"><b class="text-sm text-slate-900">{{ editingId ? '목표 수정' : '새 목표' }}</b><button type="button" class="text-xs text-slate-500 hover:text-slate-800" @click="isOpen = false">닫기 ✕</button></div>
       <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-x-4 gap-y-3">
         <label class="x-field lg:col-span-2"><span class="x-label">목표 이름</span><input v-model="draft.name" type="text" class="x-input" placeholder="예: 전세 보증금, 비상금, 유럽 여행" /></label>
         <div class="x-field"><span class="x-label">목표 금액</span>
@@ -163,10 +163,10 @@ const toggleChart = (id: string) => { const s = new Set(expanded.value); s.has(i
         </div>
       </div>
       <p class="text-[11px] text-slate-400 mt-3">월복리(연 수익률÷12)·월말 납입 기준의 세전 단순 추정입니다. 실제 상품의 이자 계산과 다를 수 있습니다.</p>
-      <div class="flex justify-end gap-2 mt-3"><button type="button" class="x-btn" @click="open = false">취소</button><button type="submit" class="x-btn-primary">{{ editingId ? '저장' : '추가' }}</button></div>
+      <div class="flex justify-end gap-2 mt-3"><button type="button" class="x-btn" @click="isOpen = false">취소</button><button type="submit" class="x-btn-primary">{{ editingId ? '저장' : '추가' }}</button></div>
     </form>
 
-    <div v-if="goals.length === 0 && !open" class="card x-empty">등록된 저축 목표가 없습니다.<br /><button type="button" class="x-btn-primary mt-3" @click="openAdd">+ 첫 목표 만들기</button></div>
+    <div v-if="goals.length === 0 && !isOpen" class="card x-empty">등록된 저축 목표가 없습니다.<br /><button type="button" class="x-btn-primary mt-3" @click="openAdd">+ 첫 목표 만들기</button></div>
 
     <section v-for="p in plans" :key="p.goal.id" class="card">
       <div class="flex items-start justify-between gap-3 flex-wrap">

@@ -7,6 +7,7 @@ import { useExpenses } from '~/composables/useExpenses'
 import { useIncomeExpense } from '~/composables/useIncomeExpense'
 import { useTaxonomies } from '~/composables/useTaxonomies'
 import { useLocalCurrency } from '~/composables/useLocalCurrency'
+import { useMenuVisibility } from '~/composables/useMenuVisibility'
 import { downloadBackup, importFromJSON, type ImportStrategy } from '~/utils/backup'
 import {
   REFUND_CATEGORY, PAYMENT_KINDS, PAYMENT_KIND_COLORS, PAYMENT_EXTRA_COLORS,
@@ -532,8 +533,15 @@ function pctOf(n: number, total: number): number {
 }
 
 // ── 탭 · 요약 · 유형별 그룹 ──
-type SettingsTab = 'categories' | 'payments' | 'localCurrency'
+type SettingsTab = 'categories' | 'payments' | 'localCurrency' | 'menus'
 const activeTab = ref<SettingsTab>('categories')
+
+// ── 메뉴 관리 (좌측 사이드바 노출 여부) ──
+const { isVisible: menuVisible, setVisible: setMenuVisible, setAll: setAllMenus, hiddenCount: hiddenMenuCount, defs: menuDefs, groups: menuGroups } = useMenuVisibility()
+const menuSections = computed(() => [
+  { title: '메인', items: menuDefs.filter((m) => !m.group) },
+  ...menuGroups.map((g) => ({ title: g, items: menuDefs.filter((m) => m.group === g) }))
+])
 
 const TYPE_COLORS: Record<string, string> = {
   지출: '#e5484d', 수입: '#2f7cf6', 이체: '#7c5cf0', 저축: '#f59e0b', 충전: '#0ea5e9'
@@ -717,11 +725,48 @@ const consumptionPaymentCount = computed(() => payments.value.length - savingsPa
       <button type="button" role="tab" :aria-selected="activeTab === 'localCurrency'" :class="['set-tab', activeTab === 'localCurrency' ? 'on' : '']" @click="activeTab = 'localCurrency'">
         지역화폐 <span class="n">{{ prepaidAssets.length }}</span>
       </button>
+      <button type="button" role="tab" :aria-selected="activeTab === 'menus'" :class="['set-tab', activeTab === 'menus' ? 'on' : '']" @click="activeTab = 'menus'">
+        메뉴 관리 <span v-if="hiddenMenuCount > 0" class="n">{{ hiddenMenuCount }}개 숨김</span>
+      </button>
     </div>
 
     <div class="grid grid-cols-1 gap-6">
       <!-- 지역화폐(선불 자산) -->
       <LocalCurrencyManager v-if="activeTab === 'localCurrency'" @notify="notify" />
+
+      <!-- 메뉴 관리: 좌측 메뉴 노출 여부 -->
+      <section v-if="activeTab === 'menus'" class="card">
+        <header class="mb-3 flex items-start justify-between gap-3 flex-wrap">
+          <div>
+            <h3 class="font-semibold text-slate-900">메뉴 관리</h3>
+            <p class="text-xs text-slate-500 mt-0.5">체크한 메뉴만 좌측 메뉴에 노출됩니다. 설정은 이 브라우저에 즉시 저장되며 다른 기기와 동기화되지 않습니다.</p>
+          </div>
+          <div class="flex gap-2">
+            <button type="button" class="x-btn-sm" @click="setAllMenus(true)">전체 선택</button>
+            <button type="button" class="x-btn-sm" @click="setAllMenus(false)">전체 해제</button>
+          </div>
+        </header>
+        <div class="space-y-4">
+          <div v-for="sec in menuSections" :key="sec.title">
+            <div class="text-[11px] font-semibold text-slate-400 uppercase tracking-wide mb-1.5">{{ sec.title }}</div>
+            <ul class="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+              <li v-for="m in sec.items" :key="m.key">
+                <label :class="['flex items-center gap-2 px-3 py-2 rounded-lg border text-sm', m.locked ? 'border-slate-100 bg-slate-50 text-slate-400 cursor-not-allowed' : 'border-slate-200 text-slate-700 hover:bg-slate-50 cursor-pointer']">
+                  <input
+                    type="checkbox"
+                    class="accent-brand-600"
+                    :checked="menuVisible(m.key)"
+                    :disabled="m.locked"
+                    @change="setMenuVisible(m.key, ($event.target as HTMLInputElement).checked)"
+                  />
+                  <span class="flex-1">{{ m.label }}</span>
+                  <span v-if="m.locked" class="text-[10px] text-slate-400">항상 노출</span>
+                </label>
+              </li>
+            </ul>
+          </div>
+        </div>
+      </section>
 
       <!-- 카테고리 카드 -->
       <section v-if="activeTab === 'categories'" class="card">

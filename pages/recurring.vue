@@ -46,14 +46,14 @@ const blank = (): Draft => ({
 })
 const draft = reactive<Draft>(blank())
 const editingId = ref<string | null>(null)
-const open = ref(false)
+const isOpen = ref(false)
 const categoryOptions = computed(() => (draft.kind === '수입' ? incomeCategoryOptions.value : expenseCategoryOptions.value))
 
 function openAdd(prefill?: Partial<Draft>) {
   editingId.value = null
   Object.assign(draft, blank(), prefill)
   if (!draft.category) draft.category = categoryOptions.value[0] ?? ''
-  open.value = true
+  isOpen.value = true
 }
 function startEdit(r: RecurringRule) {
   editingId.value = r.id
@@ -61,7 +61,7 @@ function startEdit(r: RecurringRule) {
     title: r.title, kind: r.kind, category: r.category, amount: r.amount, paymentMethod: r.paymentMethod,
     cycle: r.cycle, day: r.day, startDate: r.startDate, endDate: r.endDate, enabled: r.enabled, auto: r.auto, note: r.note, backfill: false, origin: r.origin
   })
-  open.value = true
+  isOpen.value = true
 }
 function onKind() { if (!categoryOptions.value.includes(draft.category)) draft.category = categoryOptions.value[0] ?? '' }
 function onStart() {
@@ -83,7 +83,7 @@ function submit() {
   }
   const r = editingId.value ? updateRule(editingId.value, base) : addRule({ ...base, backfill: draft.backfill })
   if (!r.ok) { notify('err', r.error ?? '저장하지 못했습니다'); return }
-  open.value = false
+  isOpen.value = false
   notify('ok', withBackupHint(editingId.value ? '정기 거래를 수정했습니다' : '정기 거래를 추가했습니다'))
   // 과거분 포함으로 만들었다면 바로 입력해 준다
   if (!editingId.value && draft.backfill) onRunAll()
@@ -156,10 +156,10 @@ const dayHint = computed(() => (draft.cycle === 'week' ? '' : draft.day >= 29 ? 
     </div>
 
     <!-- 폼 -->
-    <form v-if="open" class="x-panel" @submit.prevent="submit">
+    <form v-if="isOpen" class="x-panel" @submit.prevent="submit">
       <div class="flex items-center justify-between mb-3">
         <b class="text-sm text-slate-900">{{ editingId ? '정기 거래 수정' : '새 정기 거래' }}</b>
-        <button type="button" class="text-xs text-slate-500 hover:text-slate-800" @click="open = false">닫기 ✕</button>
+        <button type="button" class="text-xs text-slate-500 hover:text-slate-800" @click="isOpen = false">닫기 ✕</button>
       </div>
       <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-x-4 gap-y-3">
         <label class="x-field lg:col-span-2"><span class="x-label">이름</span><input v-model="draft.title" type="text" class="x-input" placeholder="예: 월세, 넷플릭스, 통신비" /></label>
@@ -199,7 +199,7 @@ const dayHint = computed(() => (draft.cycle === 'week' ? '' : draft.day >= 29 ? 
         <label v-if="!editingId" class="inline-flex items-center gap-2" title="시작일이 과거일 때 지금까지 도래한 날짜(최근 36건까지)도 한꺼번에 입력합니다"><input v-model="draft.backfill" type="checkbox" class="rounded border-slate-300 text-brand-600" /> 시작일부터 지금까지 지난 분도 입력</label>
       </div>
       <div class="flex justify-end gap-2 mt-4">
-        <button type="button" class="x-btn" @click="open = false">취소</button>
+        <button type="button" class="x-btn" @click="isOpen = false">취소</button>
         <button type="submit" class="x-btn-primary">{{ editingId ? '저장' : '추가' }}</button>
       </div>
     </form>

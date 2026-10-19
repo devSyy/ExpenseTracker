@@ -121,6 +121,8 @@ export const APP_STORAGE_KEYS = [
   'expense:txMeta:v1',
   // 거래내역 테이블 보기 설정 (컬럼 표시 여부)
   'expense:txTableView:v1',
+  // 좌측 메뉴 노출 설정 (숨길 메뉴 목록)
+  'expense:menuVisibility:v1',
   // 지출 목표 (월/분기/반기/연)
   'expense:spendingGoals:v1',
   // income/expense ledger

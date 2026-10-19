@@ -46,6 +46,26 @@ export function reloadRepository(key: string): boolean {
   return true
 }
 
+/** 저장 키 → 리포지토리 옵션. 동기화 엔진의 변경 감지가 리포지토리와 같은 정규화를 쓰도록 둔다. */
+const optionsByKey = new Map<string, RepositoryOptions<unknown>>()
+
+/**
+ * 저장 형식의 값을 리포지토리가 불러올 때와 같은 방식(validator → migrate)으로 정규화해,
+ * JSON 직렬화 형태로 돌려준다. 구버전 데이터에 기본값을 채우는 것처럼 표현만 다른 값을 같게 만든다.
+ * 등록된 리포지토리가 없거나 정규화에 실패하면 undefined.
+ */
+export function normalizeForSync(key: string, raw: unknown): unknown | undefined {
+  const opts = optionsByKey.get(key)
+  if (!opts || raw == null) return undefined
+  try {
+    const copy = JSON.parse(JSON.stringify(raw))
+    const v = normalizeRaw(opts, copy)
+    return v == null ? undefined : JSON.parse(JSON.stringify(v))
+  } catch {
+    return undefined
+  }
+}
+
 export function createRepository<T>(opts: RepositoryOptions<T>): Repository<T> {
   const initial = loadInitial(opts)
   const state = ref(initial) as Ref<T>
@@ -75,6 +95,7 @@ export function createRepository<T>(opts: RepositoryOptions<T>): Repository<T> {
 
   const repo: Repository<T> = { state, load, save, reset, key: opts.key }
   registry.set(opts.key, repo as Repository<unknown>)
+  optionsByKey.set(opts.key, opts as RepositoryOptions<unknown>)
   return repo
 }
 
@@ -85,7 +106,10 @@ function loadInitial<T>(opts: RepositoryOptions<T>): T {
   // raw 파싱값을 한 번만 읽어두고 단계적으로 평가
   const raw = storage.getRaw(opts.key)
   if (raw == null) return opts.default()
+  return normalizeRaw(opts, raw)
+}
 
+function normalizeRaw<T>(opts: RepositoryOptions<T>, raw: unknown): T {
   // 1) validator가 있고 통과하면 그대로 사용
   if (opts.validator && opts.validator(raw)) {
     return raw as T

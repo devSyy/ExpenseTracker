@@ -288,6 +288,9 @@ const hideableColumns = TX_COLUMNS.filter((c) => c.hideable)
 
 /** 표 최소 폭 — 컬럼을 끄면 함께 줄어든다 (table-layout:fixed라 직접 계산해야 한다) */
 const tableMinWidthPx = computed(() => tableMinWidth(visibleColumns.value, deleteMode.value ? 40 : 0))
+// '내용'을 뺀 나머지 컬럼의 최소 폭. 모바일 CSS가 '내용' 폭(--tx-desc-w)을 줄일 때
+// min-width = 이 값 + --tx-desc-w 로 계산한다 (인라인 min-width는 데스크톱 기준 360px 포함).
+const tableMinRestPx = computed(() => tableMinWidth(visibleColumns.value, deleteMode.value ? 40 : 0, 0))
 
 // ── 엑셀 내보내기 ──
 //
@@ -850,7 +853,7 @@ const draftPaymentOptions = computed<string[]>(() => {
 
 const txCount = computed(() => transactions.value.length)
 
-// ── 태그 · 메모 · 영수증 서랍 ──
+// ── 태그 · 메모 서랍 ──
 const metaTarget = ref<Transaction | null>(null)
 const metaOpen = ref(false)
 function openMeta(t: Transaction) { metaTarget.value = t; metaOpen.value = true }
@@ -1214,7 +1217,7 @@ function saveMetaNote(v: string) {
       max-height는 viewport 비례로 두어 큰 모니터에선 더 많은 행이 보인다.
      -->
     <div class="tx-card-body -mx-1 px-1">
-      <table class="tx-table w-full text-sm" :style="{ minWidth: tableMinWidthPx + 'px' }">
+      <table class="tx-table w-full text-sm" :style="{ minWidth: tableMinWidthPx + 'px', '--tx-min-rest': tableMinRestPx + 'px' }">
         <!--
           컬럼 폭 고정 (table-layout: fixed).
           이 colgroup이 각 컬럼의 폭을 결정하므로, 셀 내용(내역 길이·카테고리 이름·금액 자릿수·
@@ -2426,15 +2429,105 @@ function saveMetaNote(v: string) {
   scrollbar-gutter: stable;
 }
 
-/* 모바일: 화면이 낮으므로 상한을 낮춰 카드가 화면을 다 먹지 않게 */
-@media (max-width: 640px) {
+/* ─────────────────────────────────────────
+ * 모바일 — 표 영역에 "최소 10행" 보장
+ *
+ * 카드 높이를 고정하면 상단 헤더·검색·칩·페이지네이션이 먼저 공간을 차지해
+ * 표 영역에 남는 높이가 몇 행 분량밖에 안 된다. 그래서 모바일에서는
+ * 카드를 내용 높이(auto)로 두고, 표 영역 높이를 아래 식으로 직접 정한다.
+ *
+ *   표 영역 높이 = 헤더(--tx-head-h) + 행(--tx-row-h) × 10 + 여유(--tx-pad)
+ *
+ * 행 높이 = 셀 세로 패딩 ×2 + 본문 line-height 20px + 하단 border 1px.
+ * 폭 구간별로 셀 세로 패딩을 달리해서(좁을수록 촘촘) 같은 10행이라도
+ * 작은 폰에서 카드가 화면을 과하게 먹지 않게 한다.
+ *
+ *   구간(px)      셀 패딩  행    헤더  여유  → 표 영역
+ *   ≤ 360         6       33    29    16     375
+ *   361 ~ 414     7       35    31    16     397
+ *   415 ~ 480     8       37    33    16     419
+ *   481 ~ 640     8       37    33    16     419
+ *   가로 모드 폰   6       33    29    16     375
+ *
+ * 여유 16px = 가로 스크롤바(안드로이드 크롬 등) + 마지막 행 잘림 방지.
+ * 행이 10개를 넘으면 표 안에서만 세로 스크롤된다.
+ * ───────────────────────────────────────── */
+@media (max-width: 640px), (max-height: 500px) and (orientation: landscape) and (max-width: 940px) {
   .tx-card {
-    height: clamp(26rem, 70vh, 38rem);
+    --tx-cell-py: 8px;
+    --tx-row-h: 37px;
+    --tx-head-h: 33px;
+    --tx-pad: 16px;
+    height: auto;
+  }
+  .tx-card-body {
+    flex: 0 0 auto;
+    height: calc(var(--tx-head-h) + var(--tx-row-h) * 10 + var(--tx-pad));
+    min-height: calc(var(--tx-head-h) + var(--tx-row-h) * 10 + var(--tx-pad));
+  }
+  /* 행 높이를 변수로 고정 — 배지·select가 있어도 10행 계산이 어긋나지 않게 */
+  .tx-table tbody > tr:not(.scope-row) {
+    height: var(--tx-row-h);
+  }
+  .tx-table tbody > tr:not(.scope-row) > td {
+    padding-top: var(--tx-cell-py);
+    padding-bottom: var(--tx-cell-py);
+  }
+  .tx-table thead th {
+    padding-top: calc(var(--tx-cell-py) - 1px);
+    padding-bottom: calc(var(--tx-cell-py) - 1px);
   }
 }
 
-/* 세로로 아주 짧은 창(가로 모드 노트북 등)에서는 최소 높이를 완화 */
-@media (max-height: 640px) {
+/*
+ * 모바일 '내용' 컬럼 폭 축소 (데스크톱 360px)
+ * 내용은 배지 + 말줄임 텍스트라 좁아도 깨지지 않는다. 줄인 만큼 표 최소 폭도 같이 줄여야
+ * (인라인 min-width 는 360px 기준이므로 !important 로 재계산) 가로 스크롤 낭비가 없다.
+ *   ≤ 360: 140 · 361~414: 156 · 415~640: 176
+ */
+@media (max-width: 640px) {
+  .tx-card { --tx-desc-w: 176px; }
+  .col-desc { width: var(--tx-desc-w); }
+  .tx-table { min-width: calc(var(--tx-min-rest) + var(--tx-desc-w)) !important; }
+}
+@media (max-width: 414px) {
+  .tx-card { --tx-desc-w: 156px; }
+}
+@media (max-width: 360px) {
+  .tx-card { --tx-desc-w: 140px; }
+}
+
+/* 소형 폰 (iPhone SE · 갤럭시 A 소형 등) */
+@media (max-width: 360px) {
+  .tx-card {
+    --tx-cell-py: 6px;
+    --tx-row-h: 33px;
+    --tx-head-h: 29px;
+  }
+}
+
+/* 일반 폰 (iPhone 12~15 · 갤럭시 S 일반 폭 360~414) */
+@media (min-width: 361px) and (max-width: 414px) {
+  .tx-card {
+    --tx-cell-py: 7px;
+    --tx-row-h: 35px;
+    --tx-head-h: 31px;
+  }
+}
+
+/* 큰 폰 (Pro Max · Plus · 울트라 415~480) 과 481~640 은 기본값(8px / 37px / 33px) 사용 */
+
+/* 가로 모드 폰 — 세로가 짧아 가장 촘촘하게 */
+@media (max-height: 500px) and (orientation: landscape) and (max-width: 940px) {
+  .tx-card {
+    --tx-cell-py: 6px;
+    --tx-row-h: 33px;
+    --tx-head-h: 29px;
+  }
+}
+
+/* 세로로 아주 짧은 데스크톱 창(가로 모드 노트북 등)에서는 최소 높이를 완화 */
+@media (max-height: 640px) and (min-width: 941px) {
   .tx-card {
     height: clamp(20rem, 80vh, 34rem);
   }

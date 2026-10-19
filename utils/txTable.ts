@@ -112,13 +112,14 @@ export const ALL_COLUMN_KEYS: readonly ColumnKey[] = TX_COLUMNS.map((c) => c.key
  * 컬럼을 껐을 때 표가 불필요하게 넓게 남지 않는다.
  * selectWidth: 삭제 모드에서만 생기는 체크박스 컬럼(40px).
  */
-export function tableMinWidth(visible: ReadonlySet<ColumnKey>, selectWidth = 0): number {
+export function tableMinWidth(visible: ReadonlySet<ColumnKey>, selectWidth = 0, descWidth?: number): number {
   let fixed = selectWidth
   let autos = 0
   for (const c of TX_COLUMNS) {
     if (!visible.has(c.key)) continue
     if (c.width == null) autos++
-    else fixed += c.width
+    // descWidth: '내용' 컬럼 폭을 다른 값으로 계산할 때 (모바일에서 CSS가 폭을 줄이는 경우)
+    else fixed += c.key === 'description' && descWidth != null ? descWidth : c.width
   }
   // auto 컬럼 1개당 최소 120px은 줘야 카테고리/결제수단 이름이 뭉개지지 않는다
   return Math.max(480, fixed + autos * 120)

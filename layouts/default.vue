@@ -11,10 +11,14 @@ import { downloadBackup } from '~/utils/backup'
 import { withBackupHint } from '~/utils/backupHint'
 import { useRecurring } from '~/composables/useRecurring'
 import { useBackupAutomation } from '~/composables/useBackupAutomation'
+import { useMenuVisibility } from '~/composables/useMenuVisibility'
 
 // 수입/지출 관리 ↔ 대시보드 미러링 감시자는 useIncomeExpense 모듈을 불러오는 시점에 등록된다.
 // 어느 페이지로 진입하든 미러링이 살아 있도록 레이아웃에서 한 번 호출해 둔다.
 useIncomeExpense()
+
+// 설정 > 메뉴 관리에서 끈 메뉴는 사이드바에서 뺀다 (대시보드·설정은 항상 노출)
+const { isVisible, isGroupVisible } = useMenuVisibility()
 
 const { monthSummary, exportSnapshot, saveToStorage, unsavedChanges } = useExpenses()
 
@@ -409,25 +413,21 @@ const navSub = 'block px-3 py-1.5 rounded-md text-xs text-slate-500 hover:text-s
           <span class="collapsible-text">대시보드</span>
         </NuxtLink>
 
-        <NuxtLink to="/income-expense" :class="navItem" active-class="bg-brand-50 text-brand-700 font-semibold" title="수입/지출">
+        <NuxtLink v-if="isVisible('/income-expense')" to="/income-expense" :class="navItem" active-class="bg-brand-50 text-brand-700 font-semibold" title="수입/지출">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="flex-shrink-0"><circle cx="12" cy="12" r="10"/><path d="M16 8h-6a2 2 0 0 0 0 4h4a2 2 0 0 1 0 4H8"/><path d="M12 6v2M12 16v2"/></svg>
           <span class="collapsible-text">수입/지출</span>
         </NuxtLink>
 
-        <NuxtLink to="/recurring" :class="navItem" active-class="bg-brand-50 text-brand-700 font-semibold" title="정기 거래">
+        <NuxtLink v-if="isVisible('/recurring')" to="/recurring" :class="navItem" active-class="bg-brand-50 text-brand-700 font-semibold" title="정기 거래">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="flex-shrink-0"><path d="M21 12a9 9 0 1 1-3-6.7"/><polyline points="21 3 21 9 15 9"/></svg>
           <span class="collapsible-text">정기 거래</span>
         </NuxtLink>
-        <NuxtLink to="/rules" :class="navItem" active-class="bg-brand-50 text-brand-700 font-semibold" title="분류 규칙">
+        <NuxtLink v-if="isVisible('/rules')" to="/rules" :class="navItem" active-class="bg-brand-50 text-brand-700 font-semibold" title="분류 규칙">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="flex-shrink-0"><path d="M3 5h18l-7 8v6l-4-2v-4z"/></svg>
           <span class="collapsible-text">분류 규칙</span>
         </NuxtLink>
-        <NuxtLink to="/tags" :class="navItem" active-class="bg-brand-50 text-brand-700 font-semibold" title="태그·영수증">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="flex-shrink-0"><path d="M20 12l-8 8-9-9V3h8z"/><circle cx="7.5" cy="7.5" r="1.5"/></svg>
-          <span class="collapsible-text">태그·영수증</span>
-        </NuxtLink>
 
-        <NuxtLink to="/spending-goals" :class="navItem" active-class="bg-brand-50 text-brand-700 font-semibold" title="지출 목표/추이">
+        <NuxtLink v-if="isVisible('/spending-goals')" to="/spending-goals" :class="navItem" active-class="bg-brand-50 text-brand-700 font-semibold" title="지출 목표/추이">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="flex-shrink-0"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.5"/></svg>
           <span class="collapsible-text">지출 목표/추이</span>
         </NuxtLink>
@@ -438,40 +438,40 @@ const navSub = 'block px-3 py-1.5 rounded-md text-xs text-slate-500 hover:text-s
         </span>
 
         <!-- 자산 (그룹) -->
-        <div class="mt-2">
+        <div v-if="isGroupVisible('자산')" class="mt-2">
           <div class="flex items-center gap-3 px-3 py-2 text-sm text-brand-700 font-semibold" title="자산">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="flex-shrink-0"><path d="M3 9.5L12 3l9 6.5V21H3z"/><path d="M9 21V12h6v9"/></svg>
             <span class="collapsible-text">자산</span>
           </div>
           <div class="ml-7 mt-1 space-y-0.5 collapsible-section">
-            <NuxtLink to="/assets" :class="navSub" active-class="bg-brand-50 text-brand-700 font-semibold">자산 현황</NuxtLink>
-            <NuxtLink to="/savings" :class="navSub" active-class="bg-brand-50 text-brand-700 font-semibold">예금/적금</NuxtLink>
-            <NuxtLink to="/loans" :class="navSub" active-class="bg-brand-50 text-brand-700 font-semibold">대출</NuxtLink>
-            <NuxtLink to="/savings-goals" :class="navSub" active-class="bg-brand-50 text-brand-700 font-semibold">저축 목표</NuxtLink>
-            <NuxtLink to="/car-plan" :class="navSub" active-class="bg-brand-50 text-brand-700 font-semibold">차량 구매</NuxtLink>
-            <NuxtLink to="/cards" :class="navSub" active-class="bg-brand-50 text-brand-700 font-semibold">카드</NuxtLink>
+            <NuxtLink v-if="isVisible('/assets')" to="/assets" :class="navSub" active-class="bg-brand-50 text-brand-700 font-semibold">자산 현황</NuxtLink>
+            <NuxtLink v-if="isVisible('/savings')" to="/savings" :class="navSub" active-class="bg-brand-50 text-brand-700 font-semibold">예금/적금</NuxtLink>
+            <NuxtLink v-if="isVisible('/loans')" to="/loans" :class="navSub" active-class="bg-brand-50 text-brand-700 font-semibold">대출</NuxtLink>
+            <NuxtLink v-if="isVisible('/savings-goals')" to="/savings-goals" :class="navSub" active-class="bg-brand-50 text-brand-700 font-semibold">저축 목표</NuxtLink>
+            <NuxtLink v-if="isVisible('/car-plan')" to="/car-plan" :class="navSub" active-class="bg-brand-50 text-brand-700 font-semibold">차량 구매</NuxtLink>
+            <NuxtLink v-if="isVisible('/cards')" to="/cards" :class="navSub" active-class="bg-brand-50 text-brand-700 font-semibold">카드</NuxtLink>
           </div>
         </div>
 
         <!-- 일정 (그룹) — 자산 그룹과 같은 구조/스타일 -->
-        <div class="mt-2">
+        <div v-if="isGroupVisible('일정')" class="mt-2">
           <div class="flex items-center gap-3 px-3 py-2 text-sm text-brand-700 font-semibold" title="일정">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="flex-shrink-0"><rect x="3" y="4" width="18" height="17" rx="2"/><line x1="3" y1="9" x2="21" y2="9"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="16" y1="2" x2="16" y2="6"/></svg>
             <span class="collapsible-text">일정</span>
           </div>
           <div class="ml-7 mt-1 space-y-0.5 collapsible-section">
-            <NuxtLink to="/contracts" :class="navSub" active-class="bg-brand-50 text-brand-700 font-semibold">계약 관리</NuxtLink>
-            <NuxtLink to="/anniversaries" :class="navSub" active-class="bg-brand-50 text-brand-700 font-semibold">기념일 관리</NuxtLink>
-            <NuxtLink to="/calendar" :class="navSub" active-class="bg-brand-50 text-brand-700 font-semibold">만기·납부 캘린더</NuxtLink>
+            <NuxtLink v-if="isVisible('/contracts')" to="/contracts" :class="navSub" active-class="bg-brand-50 text-brand-700 font-semibold">계약 관리</NuxtLink>
+            <NuxtLink v-if="isVisible('/anniversaries')" to="/anniversaries" :class="navSub" active-class="bg-brand-50 text-brand-700 font-semibold">기념일 관리</NuxtLink>
+            <NuxtLink v-if="isVisible('/calendar')" to="/calendar" :class="navSub" active-class="bg-brand-50 text-brand-700 font-semibold">만기·납부 캘린더</NuxtLink>
           </div>
         </div>
 
-        <NuxtLink to="/guide" :class="[navItem, 'mt-2']" active-class="bg-brand-50 text-brand-700 font-semibold" title="사용법">
+        <NuxtLink v-if="isVisible('/guide')" to="/guide" :class="[navItem, 'mt-2']" active-class="bg-brand-50 text-brand-700 font-semibold" title="사용법">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="flex-shrink-0"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
           <span class="collapsible-text">사용법</span>
         </NuxtLink>
 
-        <NuxtLink to="/report" :class="navItem" active-class="bg-brand-50 text-brand-700 font-semibold" title="보고서">
+        <NuxtLink v-if="isVisible('/report')" to="/report" :class="navItem" active-class="bg-brand-50 text-brand-700 font-semibold" title="보고서">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="flex-shrink-0"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="9" y1="13" x2="15" y2="13"/><line x1="9" y1="17" x2="15" y2="17"/></svg>
           <span class="collapsible-text">보고서</span>
         </NuxtLink>

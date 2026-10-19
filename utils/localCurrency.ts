@@ -30,16 +30,6 @@ export function normalizeKind(raw: unknown): PrepaidKind {
 /** 거래 유형 — 카테고리 유형에서 **파생**한다 (저장하지 않는다: 카테고리 유형이 단일 소스) */
 export type TransactionType = 'INCOME' | 'EXPENSE' | 'TRANSFER' | 'RECHARGE'
 
-export function transactionTypeOf(categoryType: TxType): TransactionType {
-  switch (categoryType) {
-    case '수입': return 'INCOME'
-    case '충전': return 'RECHARGE'
-    case '이체':
-    case '저축': return 'TRANSFER'
-    default: return 'EXPENSE'
-  }
-}
-
 /** 원장 항목 — 충전(RECHARGE) 또는 수기 조정(ADJUST). 사용 내역은 거래에서 파생하므로 여기 없다. */
 export type LedgerType = 'RECHARGE' | 'ADJUST'
 

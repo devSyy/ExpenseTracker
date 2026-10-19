@@ -9,7 +9,10 @@ import {
   revealAccess, syncNow, syncStatus, SyncHttpError
 } from '~/utils/syncEngine'
 import { keyLabel } from '~/utils/syncSchema'
-import { formatAccessId, formatAccessKey, normalizeAccessId, validateAccessKey } from '~/utils/syncCodec'
+import {
+  caretAfterFormat, formatAccessId, formatAccessKey, formatCode, formatCodeInput, normalizeAccessId, normalizeCode,
+  parseJoinHash, validateAccessKey
+} from '~/utils/syncCodec'
 import { downloadBackup } from '~/utils/backup'
 import { useExpenses } from '~/composables/useExpenses'
 
@@ -87,6 +90,58 @@ watch(pendingJoin, (v) => {
   pendingJoin.value = null
 }, { immediate: true })
 
+// 입력 중 하이픈 자동 삽입. 커서 위치를 지키고, 하이픈 바로 뒤 백스페이스는 앞 글자를 지운다.
+// 모바일 키보드(Gboard·iOS)는 영문도 자동완성용으로 '조합 중' 상태로 입력한다. 조합 중에 값을 바꾸면
+// 조합이 끝날 때 키보드가 덮어쓰므로, 그동안은 원문만 반영하고 compositionend·blur에서 서식을 입힌다.
+function setCode(kind: 'id' | 'key', v: string) {
+  if (kind === 'id') joinId.value = v
+  else joinKey.value = v
+}
+
+function applyFormat(el: HTMLInputElement, kind: 'id' | 'key', dashDeleted = false) {
+  let raw = el.value
+  let caret = el.selectionStart ?? raw.length
+
+  // 참여 링크(#join=…)를 붙여 넣으면 두 칸을 한 번에 채운다
+  if (raw.includes('join=')) {
+    const j = parseJoinHash('#' + raw.slice(raw.indexOf('join=')))
+    if (j) {
+      joinId.value = formatAccessId(j.id)
+      joinKey.value = formatCodeInput(j.key, 'key')
+      el.value = kind === 'id' ? joinId.value : joinKey.value
+      joinError.value = ''
+      return
+    }
+  }
+  // 하이픈만 지워진 경우 → 그 앞 영숫자 한 글자를 지운다
+  if (dashDeleted && caret > 0) {
+    raw = raw.slice(0, caret - 1) + raw.slice(caret)
+    caret -= 1
+  }
+  const { value: formatted, added } = formatCode(raw, kind)
+  const alnumBefore = normalizeCode(raw.slice(0, caret)).length + added
+  setCode(kind, formatted)
+  if (el.value !== formatted) el.value = formatted
+  if (document.activeElement === el) {
+    const pos = caretAfterFormat(formatted, alnumBefore)
+    el.setSelectionRange(pos, pos)
+  }
+}
+
+function onCodeInput(e: Event, kind: 'id' | 'key') {
+  const el = e.target as HTMLInputElement
+  const ie = e as InputEvent
+  if (ie.isComposing) { setCode(kind, el.value); return }
+  const prev = kind === 'id' ? joinId.value : joinKey.value
+  const dashDeleted = ie.inputType === 'deleteContentBackward' && normalizeCode(el.value) === normalizeCode(prev)
+  applyFormat(el, kind, dashDeleted)
+  joinError.value = ''
+}
+
+function onCodeSettle(e: Event, kind: 'id' | 'key') {
+  applyFormat(e.target as HTMLInputElement, kind)
+}
+
 async function onJoin() {
   joinError.value = ''
   const id = normalizeAccessId(joinId.value)
@@ -120,8 +175,9 @@ function hasLocalData(): boolean {
 }
 
 // ── 연결된 상태 ──
-async function onSyncNow() {
-  await syncNow({ pullFirst: true })
+// 동기화 버튼 하나로 받기(pull) → 반영 → 보내기(outbox flush)를 모두 한다
+async function onSync() {
+  await syncNow()
   if (!syncStatus.error) emit('notify', 'ok', '동기화했습니다')
 }
 
@@ -326,11 +382,11 @@ function errorText(e: unknown): string {
       <form v-if="joinOpen" class="join" @submit.prevent="onJoin">
         <label>
           <span>접속ID</span>
-          <input v-model="joinId" class="field code" placeholder="ET-0000-0000" autocomplete="off" autocapitalize="characters" spellcheck="false" />
+          <input :value="joinId" class="field code" placeholder="ET-0000-0000" autocomplete="off" autocapitalize="characters" spellcheck="false" autocorrect="off" @input="onCodeInput($event, 'id')" @compositionend="onCodeSettle($event, 'id')" @blur="onCodeSettle($event, 'id')" />
         </label>
         <label>
           <span>접속키</span>
-          <input v-model="joinKey" class="field code" placeholder="24자, 4자씩 끊어 입력" autocomplete="off" autocapitalize="characters" spellcheck="false" />
+          <input :value="joinKey" class="field code" placeholder="하이픈은 자동으로 들어갑니다" autocomplete="off" autocapitalize="characters" spellcheck="false" autocorrect="off" @input="onCodeInput($event, 'key')" @compositionend="onCodeSettle($event, 'key')" @blur="onCodeSettle($event, 'key')" />
         </label>
         <fieldset class="modes">
           <legend class="sr-only">이 기기 데이터 처리</legend>
@@ -361,8 +417,8 @@ function errorText(e: unknown): string {
           <button
             type="button" class="btn-primary"
             :disabled="syncStatus.phase === 'syncing' || !!syncStatus.resync || needsRejoin"
-            @click="onSyncNow"
-          >지금 동기화</button>
+            @click="onSync"
+          >동기화</button>
           <button v-if="!access && !needsRejoin" type="button" class="btn-secondary" @click="onReveal">접속 정보 보기</button>
           <button type="button" class="btn-secondary" @click="onLeave">{{ needsRejoin ? '해제하고 다시 참여' : '이 기기 해제' }}</button>
           <button v-if="!needsRejoin" type="button" class="btn-danger" :disabled="busy" @click="onDestroy">공간 삭제</button>

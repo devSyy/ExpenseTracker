@@ -2,16 +2,18 @@
 //
 // 동작 방식
 // - 로컬 변경 감지: Storage 계층의 쓰기를 감시해 키 값을 레코드로 쪼개고, 마지막으로 동기화한 상태(shadow)와
-//   해시를 비교한다. 바뀐 항목은 updatedAt을 새로 찍어 outbox에 넣고, 사라진 항목은 tombstone으로 남긴다.
+//   해시를 비교한다. 실제로 바뀐 항목만 updatedAt을 새로 찍어 outbox에 넣고, 사라진 항목은 tombstone으로 남긴다.
+//   리포지토리 정규화(구버전 데이터의 기본값 채움 등)로 표현만 달라진 항목은 바뀐 것으로 보지 않는다.
 //   그래서 도메인 코드(삭제 로직, 지출 계산 소스 등)는 바꾸지 않는다.
+// - 동기화 한 번 = pull → 저장소 반영 → outbox flush(push). 수동·자동 트리거 모두 같은 순서다.
 // - push: outbox 레코드를 암호화해 50건씩 업로드. 서버가 LWW로 판정한다.
 // - pull: seq 커서로 변경분을 받아 복호화 → shadow보다 새로운 것만 저장소에 반영 → 해당 리포지토리 다시 읽기.
 // - 410 RESYNC_REQUIRED(epoch 변경·GC 경과·커서 역전)면 전체 재동기화.
 import { nextTick, reactive, ref } from 'vue'
 import { storage, onStorageWrite } from './storage'
-import { reloadRepository } from '~/repositories/createRepository'
+import { normalizeForSync, reloadRepository } from '~/repositories/createRepository'
 import {
-  applyChanges, clearSynced, configFor, extract, hashOf, isSyncedKey, syncedKeys, type Change
+  applyChanges, clearSynced, configFor, extract, hashOf, isSyncedKey, syncedKeys, type Change, type KeyConfig
 } from './syncSchema'
 import { deriveAll, keyStore, open, recordId, seal, sha256Hex } from './syncCrypto'
 import { buildJoinLink, generateAccessId, generateAccessKey } from './syncCodec'
@@ -28,8 +30,11 @@ const K_HELD = 'sync:held:v1'
 
 interface SyncConfig { syncId: string; authToken: string; deviceId: string; api: string }
 interface Cursor { seq: number; epoch: number; lastSyncAt: number | null }
-/** 마지막으로 동기화된 레코드 상태. k=저장키, id=항목ID(doc은 null), h=내용 해시, u=updatedAt, dv=기록 기기, d=삭제 */
-interface ShadowEntry { k: string; id: string | null; h: string; u: number; dv: string; d?: 1 }
+/**
+ * 마지막으로 동기화된 레코드 상태. k=저장키, id=항목ID(doc은 null), h=내용 해시,
+ * n=정규화 내용 해시(없으면 h와 같다고 본다), u=updatedAt, dv=기록 기기, d=삭제
+ */
+interface ShadowEntry { k: string; id: string | null; h: string; n?: string; u: number; dv: string; d?: 1 }
 type Shadow = Record<string, ShadowEntry>
 
 /** 암호화되는 평문 레코드 */
@@ -109,7 +114,7 @@ export async function initSync(api: string): Promise<void> {
       return
     }
     if (heldKeys().has(key)) return   // 보류 중인 키의 이후 편집도 '동기화 저장' 때 함께 보낸다
-    enqueueDiff([key]).then(() => schedulePush())
+    enqueueDiff([key]).then((queued) => { if (queued) schedulePush() })
   })
   // 다른 탭이 원격 변경을 적용하면 이 탭도 화면 상태를 다시 읽는다
   window.addEventListener('storage', (e) => {
@@ -120,9 +125,9 @@ export async function initSync(api: string): Promise<void> {
     if (e.key === K_HELD) syncStatus.held = e.newValue ? JSON.parse(e.newValue) : []
   })
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible') void syncNow({ pullFirst: true })
+    if (document.visibilityState === 'visible') void syncNow()
   })
-  window.addEventListener('online', () => void syncNow({ pullFirst: false }))
+  window.addEventListener('online', () => void syncNow())
   if ('storage' in navigator && typeof navigator.storage.persist === 'function') {
     navigator.storage.persist().catch(() => undefined)
   }
@@ -131,7 +136,7 @@ export async function initSync(api: string): Promise<void> {
   syncStatus.ready = true
   if (cfg && keys) {
     await enqueueDiff(syncedKeys())   // 엔진이 꺼져 있던 동안의 쓰기를 반영
-    await syncNow({ pullFirst: true })
+    await syncNow()
   }
 }
 
@@ -178,7 +183,7 @@ export async function commitHeld(): Promise<void> {
   if (!list.length) return
   saveHeld(new Set())
   await enqueueDiff(list)
-  await syncNow({ pullFirst: false })
+  await syncNow()
 }
 
 /** 서버 데이터로 되돌리기 — 이 기기의 초기화를 취소하고 공간의 데이터로 다시 채운다 */
@@ -211,7 +216,7 @@ export async function createSpace(): Promise<{ id: string; key: string }> {
     }
     await activate(id, key, d.authToken, d.encKey, d.ridKey, 1)
     await enqueueDiff(syncedKeys())   // 이 기기의 데이터 전체를 올린다
-    await syncNow({ pullFirst: false })
+    await syncNow()
     return { id, key }
   }
   throw new Error('접속ID 생성에 연속으로 실패했습니다. 잠시 후 다시 시도하세요.')
@@ -234,7 +239,7 @@ export async function joinSpace(id: string, key: string, mode: 'replace' | 'merg
   await pullAll()
   if (mode === 'replace') reloadKeys(syncedKeys())   // 서버에 없는 키도 비워진 상태로 다시 읽는다
   if (mode === 'merge') await enqueueDiff(syncedKeys())
-  await syncNow({ pullFirst: false })
+  await syncNow()
 }
 
 export async function revealAccess(baseUrl: string): Promise<{ id: string; key: string; link: string } | null> {
@@ -280,8 +285,12 @@ async function activate(
 
 // ─────────────────────────────────────────── 동기화 실행
 
-/** 수동 동기화 및 트리거 진입점. pullFirst: 앱 시작·포커스 복귀·수동 = true, 로컬 변경 직후 = false */
-export async function syncNow(opts: { pullFirst?: boolean } = {}): Promise<void> {
+/**
+ * 동기화 — 수동 버튼과 모든 자동 트리거(앱 시작·포커스 복귀·온라인 복귀·로컬 변경 직후)의 단일 진입점.
+ * 순서: 대기 중인 변경 감지 마무리 → pull(원격 변경 수신) → 저장소 반영 → outbox flush(push).
+ * 받은 원격 변경이 더 새로우면 같은 레코드의 미전송 로컬 변경은 LWW로 outbox에서 빠진다.
+ */
+export async function syncNow(): Promise<void> {
   if (!cfg || !keys || syncStatus.resync) return
   if (syncStatus.phase === 'blocked' && syncStatus.error?.code !== 'TOO_MANY_ATTEMPTS') return
   await withLock(async () => {
@@ -290,9 +299,8 @@ export async function syncNow(opts: { pullFirst?: boolean } = {}): Promise<void>
     syncStatus.phase = 'syncing'
     try {
       await diffQueue
-      if (opts.pullFirst !== false) await pullAll()
+      await pullAll()
       await pushAll()
-      if (opts.pullFirst === false) await pullAll()
       backoff = 2000
       syncStatus.error = null
       syncStatus.phase = 'idle'
@@ -308,7 +316,7 @@ export async function syncNow(opts: { pullFirst?: boolean } = {}): Promise<void>
 function schedulePush(): void {
   syncStatus.pending = outbox().size
   if (debounceTimer) clearTimeout(debounceTimer)
-  debounceTimer = setTimeout(() => void syncNow({ pullFirst: false }), DEBOUNCE_MS)
+  debounceTimer = setTimeout(() => void syncNow(), DEBOUNCE_MS)
 }
 
 async function withLock(fn: () => Promise<void>): Promise<void> {
@@ -327,7 +335,7 @@ async function handleError(e: unknown): Promise<void> {
       return setError('UNAUTHORIZED', '공간이 폐기되었거나 접속키가 바뀌었습니다. 이 기기를 해제한 뒤 다시 참여하세요.', 'blocked')
     }
     if (e.code === 'CLOCK_SKEW') {
-      return setError('CLOCK_SKEW', '기기 시계가 실제 시각보다 크게 앞서 있습니다. 시계를 맞춘 뒤 지금 동기화를 누르세요.', 'blocked')
+      return setError('CLOCK_SKEW', '기기 시계가 실제 시각보다 크게 앞서 있습니다. 시계를 맞춘 뒤 동기화를 누르세요.', 'blocked')
     }
     if (e.code === 'TOO_MANY_ATTEMPTS') {
       setError(e.code, e.message, 'blocked', e.retryAfter)
@@ -359,23 +367,31 @@ function scheduleRetry(ms: number): void {
   if (retryTimer) clearTimeout(retryTimer)
   retryTimer = setTimeout(() => {
     if (syncStatus.phase === 'blocked') syncStatus.phase = 'idle'
-    void syncNow({ pullFirst: true })
+    void syncNow()
   }, ms)
 }
 
 // ─────────────────────────────────────────── 로컬 변경 감지
 
-function enqueueDiff(keysToScan: string[]): Promise<void> {
-  diffQueue = diffQueue.then(() => diffKeys(keysToScan)).catch((e) => console.error('[sync] diff', e))
-  return diffQueue
+/** 변경 감지를 순서대로 실행한다. 결과: outbox에 새로 넣은 레코드가 있는지 */
+function enqueueDiff(keysToScan: string[]): Promise<boolean> {
+  const run = diffQueue.then(() => diffKeys(keysToScan)).catch((e) => { console.error('[sync] diff', e); return false })
+  diffQueue = run.then(() => undefined)
+  return run
 }
 
-async function diffKeys(keysToScan: string[]): Promise<void> {
-  if (!cfg || !keys) return
+/**
+ * 저장 키의 현재 값을 shadow(마지막으로 동기화된 상태)와 항목별로 비교한다.
+ * 실제로 내용이 바뀐 항목만 updatedAt을 새로 찍어 outbox에 넣는다. 저장 버튼이 키 전체를 다시 써도
+ * 손대지 않은 항목은 그대로라서, 다른 기기의 동시 편집을 LWW로 덮어쓰지 않는다.
+ */
+async function diffKeys(keysToScan: string[]): Promise<boolean> {
+  if (!cfg || !keys) return false
   const shadow = loadShadow()
   const box = outbox()
   const held = heldKeys()
-  let changed = false
+  let queued = false
+  let shadowChanged = false
 
   for (const key of keysToScan) {
     if (held.has(key)) continue
@@ -383,29 +399,68 @@ async function diffKeys(keysToScan: string[]): Promise<void> {
     const conf = configFor(key, value)
     const items = extract(conf, value)
     const seen = new Set<string>()
+    // 정규화는 비용이 있어 필요할 때 키당 한 번만 계산한다
+    let norm: Map<string | null, string> | null = null
+    const normOf = (id: string | null, h: string) => (norm ??= normalizedHashes(key, value)).get(id) ?? h
 
     for (const [id, data] of items) {
       const rid = await ridFor(key, id)
       seen.add(rid)
       const h = hashOf(data)
       const s = shadow[rid]
-      if (s && !s.d && s.h === h) continue
-      shadow[rid] = { k: key, id, h, u: tick(), dv: cfg.deviceId }
+      if (s && !s.d) {
+        if (s.h === h) {
+          // 이전 버전 shadow에는 정규화 해시가 없다 — 내용이 같을 때 채워 둔다
+          if (s.n === undefined) {
+            const n = normOf(id, h)
+            if (n !== h) { shadow[rid] = { ...s, n }; shadowChanged = true }
+          }
+          continue
+        }
+        const n = normOf(id, h)
+        if (n === (s.n ?? s.h)) {
+          // 표현만 달라졌다(기본값 채움 등). 내용은 같으므로 updatedAt·outbox는 그대로 두고 해시만 맞춘다
+          shadow[rid] = { ...s, h, n }
+          shadowChanged = true
+          continue
+        }
+        shadow[rid] = { k: key, id, h, n, u: tick(), dv: cfg.deviceId }
+      } else {
+        shadow[rid] = { k: key, id, h, n: normOf(id, h), u: tick(), dv: cfg.deviceId }
+      }
       box.add(rid)
-      changed = true
+      queued = true
     }
     // shadow에는 있는데 지금 값에 없는 항목 → 삭제
     for (const [rid, s] of Object.entries(shadow)) {
       if (s.k !== key || s.d || seen.has(rid)) continue
       shadow[rid] = { k: key, id: s.id, h: '', u: tick(), dv: cfg.deviceId, d: 1 }
       box.add(rid)
-      changed = true
+      queued = true
     }
   }
-  if (changed) {
-    saveShadow(shadow)
-    saveOutbox(box)
-  }
+  if (queued || shadowChanged) saveShadow(shadow)
+  if (queued) saveOutbox(box)
+  return queued
+}
+
+/** 저장 키 값의 항목별 정규화 해시 — 리포지토리가 불러올 때와 같은 정규화를 거친 내용의 해시 */
+function normalizedHashes(key: string, value: unknown): Map<string | null, string> {
+  const out = new Map<string | null, string>()
+  const norm = normalizeForSync(key, value)
+  if (norm === undefined) return out
+  for (const [id, data] of extract(configFor(key, norm), norm)) out.set(id, hashOf(data))
+  return out
+}
+
+/** 원격 레코드 한 건의 정규화 해시 */
+function normalizedHashOf(key: string, id: string | null, data: unknown, confs: Map<string, KeyConfig>): string {
+  let base = confs.get(key)
+  if (!base) { base = configFor(key, storage.getRaw(key) ?? undefined); confs.set(key, base) }
+  // 저장소가 비어 있으면 자동 판정 키는 doc으로 보이므로, id가 있으면 collection으로 본다
+  const conf: KeyConfig = id != null && base.mode === 'doc' ? { key, mode: 'collection', idField: 'id' } : base
+  const value = applyChanges(conf, undefined, [{ id, data }])
+  return normalizedHashes(key, value).get(id) ?? hashOf(data)
 }
 
 async function ridFor(key: string, id: string | null): Promise<string> {
@@ -498,6 +553,7 @@ async function pullAll(): Promise<void> {
     const box = outbox()
     const held = heldKeys()
     const groups = new Map<string, Change[]>()
+    const confs = new Map<string, KeyConfig>()
 
     for (const c of page.changes) {
       let rec: PlainRecord
@@ -521,7 +577,7 @@ async function pullAll(): Promise<void> {
       }
       shadow[c.rid] = rec.del
         ? { k: rec.k, id: rec.id, h: '', u: rec.u, dv: rec.dv, d: 1 }
-        : { k: rec.k, id: rec.id, h: hashOf(rec.d), u: rec.u, dv: rec.dv }
+        : { k: rec.k, id: rec.id, h: hashOf(rec.d), n: normalizedHashOf(rec.k, rec.id, rec.d, confs), u: rec.u, dv: rec.dv }
       box.delete(c.rid)   // 원격이 더 새롭다 → 보류 중인 로컬 변경은 LWW에서 진다
     }
 

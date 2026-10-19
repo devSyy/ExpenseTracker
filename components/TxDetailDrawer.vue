@@ -1,8 +1,8 @@
 <script setup lang="ts">
-// 거래 상세 서랍 — 태그, 메모, 영수증 사진을 한 곳에서 편집한다.
-// 태그·영수증은 거래 id로 따로 저장되고(useTxMeta), 메모는 거래의 note 필드이므로 부모가 저장을 맡는다.
+// 거래 상세 서랍 — 태그, 메모를 한 곳에서 편집한다.
+// 태그는 거래 id로 따로 저장되고(useTxMeta), 메모는 거래의 note 필드이므로 부모가 저장을 맡는다.
 import { computed, ref, watch } from 'vue'
-import { useTxMeta, compressImage, normalizeTag, MAX_RECEIPTS_PER_TX } from '~/composables/useTxMeta'
+import { useTxMeta, normalizeTag } from '~/composables/useTxMeta'
 
 const props = defineProps<{
   modelValue: boolean
@@ -17,14 +17,11 @@ const emit = defineEmits<{ (e: 'update:modelValue', v: boolean): void; (e: 'save
 
 const meta = useTxMeta()
 const tags = computed(() => (props.txId ? meta.tagsOf(props.txId) : []))
-const receipts = computed(() => (props.txId ? meta.receiptsOf(props.txId) : []))
 const input = ref('')
 const noteText = ref('')
-const busy = ref(false)
 const message = ref<{ kind: 'ok' | 'err'; text: string } | null>(null)
-const zoom = ref<string | null>(null)
 
-watch(() => [props.modelValue, props.txId], () => { noteText.value = props.note ?? ''; input.value = ''; message.value = null; zoom.value = null }, { immediate: true })
+watch(() => [props.modelValue, props.txId], () => { noteText.value = props.note ?? ''; input.value = ''; message.value = null }, { immediate: true })
 
 const suggestions = computed(() => {
   const q = normalizeTag(input.value).toLowerCase()
@@ -43,24 +40,6 @@ function onKey(e: KeyboardEvent) {
   else if (e.key === 'Backspace' && !input.value && tags.value.length) removeTag(tags.value[tags.value.length - 1])
 }
 
-async function onFiles(e: Event) {
-  const el = e.target as HTMLInputElement
-  const files = Array.from(el.files ?? [])
-  el.value = ''
-  if (files.length === 0) return
-  busy.value = true; message.value = null
-  let added = 0
-  for (const f of files) {
-    if (receipts.value.length >= MAX_RECEIPTS_PER_TX) { message.value = { kind: 'err', text: `거래 하나에 영수증은 ${MAX_RECEIPTS_PER_TX}장까지 붙일 수 있습니다` }; break }
-    try {
-      const url = await compressImage(f)
-      if (!url) { message.value = { kind: 'err', text: '이미지를 줄여도 용량이 커서 첨부하지 못했습니다 (이미지 파일만 가능)' }; continue }
-      if (meta.addReceipt(props.txId, url)) added++
-    } catch { message.value = { kind: 'err', text: '이미지를 읽지 못했습니다' } }
-  }
-  busy.value = false
-  if (added > 0) message.value = { kind: 'ok', text: `${added}장 첨부했습니다 · 저장소 사용량 약 ${meta.receiptKB.value.toLocaleString('ko-KR')}KB` }
-}
 const close = () => emit('update:modelValue', false)
 function saveNote() { emit('save-note', noteText.value.trim()) ; message.value = { kind: 'ok', text: '메모를 저장했습니다' } }
 </script>
@@ -103,29 +82,9 @@ function saveNote() { emit('save-note', noteText.value.trim()) ; message.value =
               <p v-else class="text-sm text-slate-600 whitespace-pre-line rounded-lg bg-slate-50 px-3 py-2">{{ note || '메모 없음' }}</p>
             </section>
 
-            <!-- 영수증 -->
-            <section>
-              <div class="flex items-center justify-between mb-1.5">
-                <div class="x-label">영수증 <span class="font-medium text-slate-400">· 최대 {{ MAX_RECEIPTS_PER_TX }}장</span></div>
-                <label class="x-btn-sm cursor-pointer" :class="busy || receipts.length >= MAX_RECEIPTS_PER_TX ? 'opacity-40 pointer-events-none' : ''">
-                  {{ busy ? '처리 중…' : '+ 사진 추가' }}
-                  <input type="file" accept="image/*" multiple class="sr-only" :disabled="busy" @change="onFiles" />
-                </label>
-              </div>
-              <div v-if="receipts.length === 0" class="text-sm text-slate-400 rounded-lg border border-dashed border-slate-300 px-3 py-6 text-center">첨부된 영수증이 없습니다</div>
-              <div v-else class="grid grid-cols-3 gap-2">
-                <div v-for="(r, i) in receipts" :key="i" class="relative group aspect-[3/4] rounded-lg overflow-hidden border border-slate-200 bg-slate-50">
-                  <img :src="r" alt="영수증" class="w-full h-full object-cover cursor-zoom-in" @click="zoom = r" />
-                  <button type="button" class="absolute top-1 right-1 w-6 h-6 rounded-full bg-white/90 text-slate-600 text-xs shadow hover:text-rose-600" aria-label="영수증 삭제" @click="meta.removeReceipt(txId, i)">✕</button>
-                </div>
-              </div>
-              <p class="text-[11px] text-slate-400 mt-2 leading-relaxed">사진은 긴 변 1000px로 줄여 이 브라우저에 저장되고 백업 파일에 함께 들어갑니다. 브라우저 저장 용량(보통 5MB)을 쓰므로 많이 붙이면 백업 파일도 커집니다.</p>
-            </section>
-
             <p v-if="message" class="text-sm rounded-lg px-3 py-2" :class="message.kind === 'ok' ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-700'">{{ message.text }}</p>
           </div>
         </aside>
-        <div v-if="zoom" class="absolute inset-0 z-10 bg-black/80 grid place-items-center p-4" @click="zoom = null"><img :src="zoom" alt="영수증 확대" class="max-h-full max-w-full rounded-lg" /></div>
       </div>
     </transition>
   </Teleport>

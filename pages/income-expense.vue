@@ -212,7 +212,7 @@ function onClearDashboardImports() {
   notify('ok', withBackupHint(`${n}건이 제거되었습니다`))
 }
 
-// ── 태그 · 메모 · 영수증 서랍 ──
+// ── 태그 · 메모 서랍 ──
 const metaTarget = ref<IncomeExpenseTx | null>(null)
 const metaOpen = ref(false)
 function openMeta(e: IncomeExpenseTx) { metaTarget.value = e; metaOpen.value = true }
