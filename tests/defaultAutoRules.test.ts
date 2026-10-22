@@ -83,13 +83,45 @@ test('기본 규칙: 짧은 키워드 오분류 방지', () => {
   assert.equal(cat('신세계 SSG닷컴'), '온라인쇼핑')
 })
 
-// 기존 사용자의 저장소에 들어 있던 예전 기본 규칙 (KEYWORD_HISTORY의 예전 키워드, cafe-word 없음)
-const legacy = () => buildDefaultRules()
-  .filter((r) => r.id !== 'ar_def_cafe-word')
-  .map((r) => {
-    const old = KEYWORD_HISTORY[r.id.slice('ar_def_'.length)]
-    return old ? { ...r, keyword: old[0], hits: 7 } : r
-  })
+test('기본 규칙: 구독·역 안 매장·관리실·누락 키워드 충돌 보정', () => {
+  assert.equal(cat('Google YouTube Premium'), '문화/여가')          // 앱 결제(^google)보다 구독이 먼저
+  assert.equal(cat('Apple Music'), '문화/여가')
+  assert.equal(cat('쿠팡플레이'), '문화/여가')                      // 쿠팡(온라인쇼핑)보다 먼저
+  assert.equal(cat('쿠팡 로켓배송'), '온라인쇼핑')
+  assert.equal(cat('GOOGLE*Play 게임'), '온라인쇼핑')
+  assert.equal(cat('스타벅스 수서SRT점'), '카페/간식')               // 역 안 매장은 열차가 아님
+  assert.equal(cat('KTX 역사 파리바게뜨'), '카페/간식')
+  assert.equal(cat('SRT 승차권'), '교통')
+  assert.equal(cat('KTX 서울-부산'), '교통')
+  assert.equal(cat('롯데역사 롯데시네마'), '문화/여가')              // 건물 운영사보다 안의 매장이 먼저
+  assert.equal(cat('롯데역사(주)'), '패션/쇼핑')
+  assert.equal(cat('관리실 주차비'), '주거/통신')                    // 아파트 청구는 주거비
+  assert.equal(cat('공영주차장'), '자동차')
+  assert.equal(cat('펫보험 월납'), '반려동물')
+  assert.equal(cat('광장시장'), '생활')
+  assert.equal(cat('광장시장 순대'), '식비')                         // 시장 안 음식점은 식사 규칙이 먼저
+  assert.equal(cat('가족 여행 숙박'), '여행/숙박')
+  assert.equal(cat('학기 등록금 분할'), '교육')
+  assert.equal(cat('자격증 수강료'), '교육')
+  assert.equal(cat('LG U+ 휴대폰'), '주거/통신')                     // 공백이 든 표기
+  assert.equal(cat('GS 25 역삼점'), '생활')
+})
+
+// 기존 사용자의 저장소에 들어 있던 예전 기본 규칙
+// (KEYWORD_HISTORY의 예전 키워드, 나중에 생긴 규칙 없음, 옮긴 규칙은 예전 자리)
+const INSERTED = ['ar_def_cafe-word', 'ar_def_transit-train', 'ar_def_housing-office', 'ar_def_market']
+const legacy = () => {
+  const list = buildDefaultRules()
+    .filter((r) => !INSERTED.includes(r.id))
+    .map((r) => {
+      const old = KEYWORD_HISTORY[r.id.slice('ar_def_'.length)]
+      return old ? { ...r, keyword: old[0], hits: 7 } : r
+    })
+  // media-subscription은 예전에 subscription-digital 바로 뒤에 있었다
+  const media = list.splice(list.findIndex((r) => r.id === 'ar_def_media-subscription'), 1)[0]
+  list.splice(list.findIndex((r) => r.id === 'ar_def_subscription-digital') + 1, 0, media)
+  return list
+}
 
 test('기본 규칙 업그레이드: 고치지 않은 규칙만 새 키워드로, 새 규칙은 제자리에', () => {
   const before = legacy()
@@ -103,6 +135,7 @@ test('기본 규칙 업그레이드: 고치지 않은 규칙만 새 키워드로
   assert.equal(up[cafeAt].enabled, false)
   assert.equal(up[cafeAt].hits, 7)                                // 적용 횟수 보존
   assert.deepEqual(up.map((r) => r.keyword), buildDefaultRules().map((r) => r.keyword))
+  assert.deepEqual(up.map((r) => r.id), buildDefaultRules().map((r) => r.id))   // 새 규칙·옮긴 규칙이 정의와 같은 자리
   // 다시 불러도 그대로
   assert.equal(upgradeDefaultRules(up).upgraded, 0)
   assert.equal(upgradeDefaultRules(up).rules, up)
@@ -116,4 +149,12 @@ test('기본 규칙 업그레이드: 사용자가 고친 규칙·지운 새 규�
   // 이미 올린 뒤 사용자가 cafe-word를 지웠다면 되살리지 않음
   const deleted = upgradeDefaultRules(legacy()).rules.filter((r) => r.id !== 'ar_def_cafe-word')
   assert.equal(upgradeDefaultRules(deleted).rules, deleted)
+})
+
+test('기본 규칙 업그레이드: 고친 규칙은 옮기지 않음', () => {
+  const before = legacy().map((r) => (r.id === 'ar_def_media-subscription' ? { ...r, keyword: r.keyword + ', 내구독' } : r))
+  const { rules: up } = upgradeDefaultRules(before)
+  const ids = up.map((r) => r.id)
+  assert.ok(ids.indexOf('ar_def_media-subscription') > ids.indexOf('ar_def_subscription-digital'))   // 사용자 순서 유지
+  assert.ok(up.find((r) => r.id === 'ar_def_media-subscription')!.keyword.endsWith('내구독'))
 })
