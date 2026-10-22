@@ -4,6 +4,7 @@
 // 표시 범위(상위 6개 + 나머지)도 기존과 동일하다.
 import { computed, ref, watch } from 'vue'
 import { Bar } from 'vue-chartjs'
+import '~/utils/chartSetup'
 import { useExpenses } from '~/composables/useExpenses'
 import { useTaxonomies } from '~/composables/useTaxonomies'
 import { monthlyCategoryStack } from '~/utils/aggregate'

@@ -7,6 +7,7 @@
 // HTML 범례를 두고, 도넛은 "구성의 모양"만 담당한다. 항목을 클릭하면 접을 수 있다.
 import { computed, ref, watch } from 'vue'
 import { Doughnut } from 'vue-chartjs'
+import '~/utils/chartSetup'
 import { useExpenses } from '~/composables/useExpenses'
 import { useTaxonomies } from '~/composables/useTaxonomies'
 import { bucketByCategory } from '~/utils/aggregate'

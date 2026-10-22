@@ -3,6 +3,7 @@ import { formatGrouped as fmtKRW } from '~/utils/format'
 // 자산 현황 페이지: 총 자산 히어로(총액·도넛·카테고리 타일), 상세 내역(비중 바 + 인라인 편집), 변동 추이, 비고.
 import { computed, ref, nextTick } from 'vue'
 import { Doughnut, Line } from 'vue-chartjs'
+import '~/utils/chartSetup'
 import { useAssets } from '~/composables/useAssets'
 import { useSavings } from '~/composables/useSavings'
 import { withBackupHint } from '~/utils/backupHint'

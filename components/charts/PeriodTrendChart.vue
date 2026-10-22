@@ -3,6 +3,7 @@
 // 집계는 utils/aggregate.bucketByPeriod()가 그대로 담당한다(계산 변경 없음).
 import { computed, ref } from 'vue'
 import { Bar } from 'vue-chartjs'
+import '~/utils/chartSetup'
 import { useExpenses } from '~/composables/useExpenses'
 import { bucketByPeriod } from '~/utils/aggregate'
 import { formatKRW, formatPercent } from '~/utils/format'

@@ -2,6 +2,7 @@
 // 목표 저축 플래너 — "언제까지 얼마"를 정하면 필요한 월 저축액과 지금 계획의 도달 시점을 계산한다.
 import { computed, reactive, ref } from 'vue'
 import { Line } from 'vue-chartjs'
+import '~/utils/chartSetup'
 import { useSavingsGoals, useMonthlySavingsGoal, emptyGoal, type GoalInput } from '~/composables/useSavingsGoals'
 import { formatGrouped } from '~/utils/format'
 import { formatMonths } from '~/utils/loanSim'

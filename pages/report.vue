@@ -2,6 +2,7 @@
 // 월 마감 리포트 — 한 달의 수입·지출·저축 요약, 전월/전년 비교, 카테고리 증감, 지출 목표, 다음 달 전망, 마감 메모.
 import { computed, ref, watch } from 'vue'
 import { Bar } from 'vue-chartjs'
+import '~/utils/chartSetup'
 import { useMonthReport } from '~/composables/useMonthReport'
 import { useCalendarSources } from '~/composables/useCalendarSources'
 import { formatGrouped } from '~/utils/format'

@@ -6,6 +6,7 @@
 // 판정 색은 색만으로 말하지 않는다 — 범례·툴팁·표에 같은 내용이 글자로 나온다.
 import { computed, ref, watch } from 'vue'
 import { Bar } from 'vue-chartjs'
+import '~/utils/chartSetup'
 import { Chart as ChartJS, BarController, LineController } from 'chart.js'
 import {
   INK_SECONDARY,

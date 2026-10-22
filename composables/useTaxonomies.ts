@@ -112,11 +112,21 @@ const mappedPaymentCount = computed<number>(() =>
   }, 0)
 )
 
+// 이름 → 정의 인덱스. categoryType·isExcludedCategory 등이 거래 한 건마다 여러 번 호출되므로
+// 선형 탐색 대신 Map으로 찾는다. 이름이 겹치면 find()와 같게 앞쪽 항목을 쓴다.
+function indexByName<T extends { name: string }>(list: T[]): Map<string, T> {
+  const m = new Map<string, T>()
+  for (const x of list) if (!m.has(x.name)) m.set(x.name, x)
+  return m
+}
+const categoryIndex = computed(() => indexByName(categories.value))
+const paymentIndex = computed(() => indexByName(payments.value))
+
 function findCategory(name: string): CategoryDef | undefined {
-  return categories.value.find((c) => c.name === name)
+  return categoryIndex.value.get(name)
 }
 function findPayment(name: string): PaymentDef | undefined {
-  return payments.value.find((p) => p.name === name)
+  return paymentIndex.value.get(name)
 }
 // ── 결제수단 태그(소비/저축) + 태그별 카테고리 매핑 ──
 //

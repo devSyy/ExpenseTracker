@@ -2,6 +2,7 @@
 // 순자산 추이 — 자산 현황(총자산) − 대출(총 잔액)을 월별로 기록해 선으로 보여 준다.
 import { computed, onMounted } from 'vue'
 import { Line } from 'vue-chartjs'
+import '~/utils/chartSetup'
 import { useNetWorth } from '~/composables/useNetWorth'
 import { netOf } from '~/utils/netWorth'
 import { formatGrouped } from '~/utils/format'

@@ -2,6 +2,7 @@
 // 대출 상환 시뮬레이터 — 중도상환(목돈/매월 추가)·금리 변동이 총 이자와 만기를 얼마나 바꾸는지 계산한다.
 import { computed, reactive, ref, watch } from 'vue'
 import { Line } from 'vue-chartjs'
+import '~/utils/chartSetup'
 import { useLoans } from '~/composables/useLoans'
 import { compare, formatMonths, simulate, type SimScenario } from '~/utils/loanSim'
 import { formatGrouped } from '~/utils/format'

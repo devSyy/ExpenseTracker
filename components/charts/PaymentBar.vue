@@ -8,6 +8,7 @@
 //  결제수단이 늘어날수록 서로 구분되지 않는 색이 생긴다)
 import { computed } from 'vue'
 import { Bar } from 'vue-chartjs'
+import '~/utils/chartSetup'
 import { useExpenses } from '~/composables/useExpenses'
 import { useLocalCurrency } from '~/composables/useLocalCurrency'
 import { bucketByPayment } from '~/utils/aggregate'

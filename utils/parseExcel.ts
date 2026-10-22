@@ -7,7 +7,9 @@
 //  3) 시트 선택: 첫 시트가 "요약"이고 실제 내역이 두 번째 시트에 있는 경우.
 // 셋 중 하나만 어긋나도 "파일이 등록되지 않는" 것처럼 보이므로, 후보를 모두 시도해
 // 가장 많은 거래를 얻은 조합을 채택한다.
-import * as XLSX from 'xlsx'
+// xlsx(SheetJS)는 수백 KB라 정적 import 하면 대시보드 첫 로딩에 실린다.
+// 타입만 정적으로 가져오고, 실제 모듈은 파일을 파싱할 때 동적으로 불러온다.
+import type * as XLSXTypes from 'xlsx'
 import type { ParseResult, Transaction } from './types'
 import { classifyRefunds, type RefundMatchOptions } from './refund'
 import {
@@ -114,7 +116,7 @@ interface SheetAttempt {
   negatives: number
 }
 
-function attemptSheet(sheet: XLSX.WorkSheet, sheetName: string, sheetIndex: number): SheetAttempt {
+function attemptSheet(XLSX: typeof XLSXTypes, sheet: XLSXTypes.WorkSheet, sheetName: string, sheetIndex: number): SheetAttempt {
   // 1) 전체를 AOA로 읽어 헤더 행을 찾는다.
   const aoa = XLSX.utils.sheet_to_json<unknown[]>(sheet, {
     header: 1,
@@ -235,7 +237,8 @@ export async function parseExpenseFile(
   }
 
   // ── 워크북 읽기 ──
-  let wb: XLSX.WorkBook
+  const XLSX = await import('xlsx')
+  let wb: XLSXTypes.WorkBook
   let encoding = ''
   try {
     if (isBinaryWorkbook(u8)) {
@@ -270,7 +273,7 @@ export async function parseExpenseFile(
     const sheet = wb.Sheets[name]
     if (!sheet) return
     try {
-      attempts.push(attemptSheet(sheet, name, i))
+      attempts.push(attemptSheet(XLSX, sheet, name, i))
     } catch {
       /* 개별 시트 실패는 무시하고 다음 시트로 */
     }

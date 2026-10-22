@@ -4,6 +4,7 @@ import { formatDate, formatGrouped } from '~/utils/format'
 // 사용금액은 대시보드 거래(useExpenses)에 연결된 paymentMethod 합계로 자동 계산된다.
 import { computed, reactive, ref, watch } from 'vue'
 import { Bar } from 'vue-chartjs'
+import '~/utils/chartSetup'
 import { useCards, type CardItem, type CardBenefitTier } from '~/composables/useCards'
 import { PAYMENT_KINDS, PAYMENT_KIND_COLORS, type PaymentKind } from '~/utils/types'
 import { withBackupHint } from '~/utils/backupHint'

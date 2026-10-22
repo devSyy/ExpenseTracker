@@ -6,6 +6,7 @@
 // 가운데에 고정비 비율을 큰 숫자로 얹어, 도넛은 비율의 모양만 담당하게 한다.
 import { computed } from 'vue'
 import { Doughnut } from 'vue-chartjs'
+import '~/utils/chartSetup'
 import { useExpenses } from '~/composables/useExpenses'
 import { summarizeFixedVariable } from '~/utils/aggregate'
 import { formatKRW, formatPercent } from '~/utils/format'

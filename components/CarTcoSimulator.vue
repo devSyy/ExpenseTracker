@@ -4,6 +4,7 @@
 // 가격 조회는 하지 않는다(정적 배포 + 공개 API 없음). 값은 전부 사용자가 입력한다.
 import { computed } from 'vue'
 import { Bar } from 'vue-chartjs'
+import '~/utils/chartSetup'
 import CommaInput from '~/components/CommaInput.vue'
 import { useCarPlan } from '~/composables/useCarPlan'
 import { CATEGORICAL } from '~/utils/chartTheme'
