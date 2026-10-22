@@ -6,14 +6,14 @@ import { useAutoRules } from '~/composables/useAutoRules'
 import { useExpenses } from '~/composables/useExpenses'
 import { useTaxonomies } from '~/composables/useTaxonomies'
 import { useTxMeta, normalizeTag } from '~/composables/useTxMeta'
-import { MODE_LABEL, matchingRules, planChanges, previewRuleImpact, auditRules, unclassifiedMerchants, compileRegex, type RuleMode, type AutoRule, type UnclassifiedMerchant } from '~/utils/autoRules'
+import { MODE_LABEL, matchingRules, planChanges, previewRuleImpact, auditRules, unclassifiedMerchants, compileRegex, planConflictResolution, type RuleMode, type AutoRule, type RuleConflict, type UnclassifiedMerchant } from '~/utils/autoRules'
 import { isDefaultRuleId } from '~/utils/defaultAutoRules'
 import { REFUND_CATEGORY } from '~/utils/types'
 import { withBackupHint } from '~/utils/backupHint'
 
 useHead({ title: '분류 규칙 · 가계부' })
 
-const { rules, addRule, updateRule, removeRule, move, addHits, missingDefaultCount, restoreDefaults } = useAutoRules()
+const { rules, addRule, updateRule, removeRule, replaceRules, move, addHits, missingDefaultCount, restoreDefaults } = useAutoRules()
 const { transactions, updateTransaction } = useExpenses()
 const tax = useTaxonomies()
 const meta = useTxMeta()
@@ -94,6 +94,22 @@ const shadowedIds = computed(() => new Set(audit.value.shadowed.map((x) => x.rul
 const unusedIds = computed(() => new Set(audit.value.unused.map((r) => r.id)))
 const dupIds = computed(() => new Set(audit.value.duplicates.flat().map((r) => r.id)))
 const conflictIds = computed(() => new Set(audit.value.conflicts.flatMap((c) => [c.winner.id, c.loser.id])))
+/** 충돌 한 쌍을 keep 규칙의 카테고리 하나로 정리한다 — 부딪힌 키워드를 상대 규칙에서 빼거나, 순서를 올리거나, 확정한다 */
+function resolveConflict(c: RuleConflict, keep: AutoRule) {
+  const plan = planConflictResolution(rules.value, c, keep.id, targets.value, baseOpts)
+  if (!plan) return
+  const other = keep.id === c.winner.id ? c.loser : c.winner
+  if (plan.sideEffects > 0 && !window.confirm(
+    `'${keep.category}' 규칙을 '${other.category}' 규칙 위로 올립니다.\n충돌한 ${c.count}건 말고도 다른 거래 ${plan.sideEffects}건의 분류가 바뀝니다. 계속할까요?`
+  )) return
+  replaceRules(plan.rules)
+  const msg = plan.method === 'strip'
+    ? `'${other.category}' 규칙에서 키워드 '${plan.removed.join(', ')}' 삭제 — 이제 '${keep.category}' 카테고리로만 분류됩니다`
+    : plan.method === 'reorder'
+      ? `'${keep.category}' 규칙을 위로 올렸습니다 — 이제 '${keep.category}' 카테고리로 분류됩니다`
+      : `지금처럼 '${keep.category}' 카테고리로 분류하도록 확정했습니다`
+  notify('ok', withBackupHint(`${msg}. 이미 있는 거래는 '기존 거래에 적용'에서 반영하세요`))
+}
 function issuesOf(r: AutoRule): { key: string; label: string; cls: string; title: string }[] {
   const out: { key: string; label: string; cls: string; title: string }[] = []
   if (shadowedIds.value.has(r.id)) out.push({ key: 's', label: '가려짐', cls: 'bg-amber-100 text-amber-800', title: '맞는 거래가 있지만 위쪽 규칙이 항상 먼저 잡습니다' })
@@ -328,12 +344,16 @@ function onApply() {
       </div>
       <div v-if="audit.conflicts.length" class="mt-3 rounded-xl border border-rose-200 bg-rose-50/40 p-3">
         <div class="font-bold text-sm text-rose-900">충돌 <span class="x-chip !bg-rose-100 !text-rose-700 ml-1">{{ audit.conflicts.length }}</span></div>
-        <p class="text-xs text-rose-800/80 mb-2">같은 거래에 둘 다 맞는데 카테고리가 다릅니다. 위쪽(진한 칩) 규칙이 적용됩니다.</p>
+        <p class="text-xs text-rose-800/80 mb-2">같은 거래에 부딪힌 키워드의 카테고리가 다릅니다. 지금은 위쪽(진한 칩) 규칙이 적용됩니다. 카테고리를 하나 고르면 그 카테고리로만 분류되게 정리합니다.</p>
         <ul class="divide-y divide-rose-100 text-sm">
-          <li v-for="c in audit.conflicts.slice(0, 10)" :key="c.winner.id + c.loser.id" class="py-2 flex items-center gap-2 flex-wrap">
-            <span class="x-chip !bg-brand-50 !text-brand-700">{{ c.winner.keyword }} → {{ c.winner.category }}</span><span class="text-slate-400 text-xs">vs</span><span class="x-chip">{{ c.loser.keyword }} → {{ c.loser.category }}</span>
+          <li v-for="c in audit.conflicts.slice(0, 10)" :key="c.winner.id + c.loser.id" class="py-2 flex items-center gap-2 flex-wrap" data-test="conflict">
+            <span class="x-chip !bg-brand-50 !text-brand-700" :title="c.winner.keyword">{{ c.winnerKeys.join(', ') }} → {{ c.winner.category }}</span><span class="text-slate-400 text-xs">vs</span><span class="x-chip" :title="c.loser.keyword">{{ c.loserKeys.join(', ') }} → {{ c.loser.category }}</span>
             <span class="text-xs text-slate-500">{{ c.count }}건 · 예: {{ c.example }}</span>
-            <span class="flex-1"></span><button type="button" class="x-btn-sm" @click="editRule(c.loser)">아래 규칙 수정</button>
+            <span class="flex-1"></span>
+            <span class="text-xs text-slate-500">하나로 정리:</span>
+            <button type="button" class="x-btn-sm" :title="`부딪힌 거래를 '${c.winner.category}' 카테고리로만 분류`" @click="resolveConflict(c, c.winner)">{{ c.winner.category }}</button>
+            <button type="button" class="x-btn-sm" :title="`부딪힌 거래를 '${c.loser.category}' 카테고리로만 분류`" @click="resolveConflict(c, c.loser)">{{ c.loser.category }}</button>
+            <button type="button" class="x-btn-sm" @click="editRule(c.loser)">수정</button>
           </li>
         </ul>
       </div>

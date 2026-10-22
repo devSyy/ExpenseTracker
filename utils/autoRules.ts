@@ -19,6 +19,8 @@ export interface AutoRule {
   /** 적용 횟수(통계용) */
   hits: number
   createdAt: string
+  /** 이 규칙이 이기는 게 맞다고 사용자가 확정한 아래쪽 규칙 id — 그 규칙과의 충돌은 점검에서 빼고 본다 */
+  resolvedWith?: string[]
 }
 
 const norm = (s: string) => (s ?? '').normalize('NFC').toLowerCase().replace(/\s+/g, '')
@@ -46,6 +48,19 @@ export function matches(rule: Pick<AutoRule, 'keyword' | 'mode' | 'enabled'>, de
   return keys.some((k) =>
     rule.mode === 'contains' ? d.includes(k) : rule.mode === 'startsWith' ? d.startsWith(k) : d === k
   )
+}
+
+/** 규칙 키워드를 적힌 그대로 나눈다 (정규식은 식 전체가 하나) */
+function rawKeywordsOf(rule: Pick<AutoRule, 'keyword' | 'mode'>): string[] {
+  if (rule.mode === 'regex') return [rule.keyword.trim()].filter(Boolean)
+  return rule.keyword.split(',').map((k) => k.trim()).filter(Boolean)
+}
+
+/** 규칙 키워드 중 이 문구에 실제로 맞는 것 (적힌 표기 그대로). 충돌 화면에서 "어느 키워드끼리 부딪혔는지" 보여 줄 때 쓴다. */
+export function matchedKeywords(rule: Pick<AutoRule, 'keyword' | 'mode' | 'enabled'>, description: string): string[] {
+  if (!matches(rule, description)) return []
+  if (rule.mode === 'regex') return rawKeywordsOf(rule)
+  return rawKeywordsOf(rule).filter((k) => matches({ keyword: k, mode: rule.mode, enabled: true }, description))
 }
 
 /** 위에서부터 처음 맞는 규칙 (사용자가 목록 순서로 우선순위를 정한다) */
@@ -164,6 +179,9 @@ export interface RuleConflict {
   loser: AutoRule
   count: number
   example: string
+  /** 충돌한 거래에서 실제로 맞은 키워드 — 이긴 규칙 쪽 / 진 규칙 쪽 */
+  winnerKeys: string[]
+  loserKeys: string[]
 }
 export interface RuleAudit {
   stats: RuleStat[]
@@ -194,10 +212,13 @@ export function auditRules(rules: AutoRule[], txs: RuleTarget[], opts: PlanOpts 
     for (const r of rest) {
       const m = byWinner.get(r.id) ?? new Map<string, number>()
       m.set(win.id, (m.get(win.id) ?? 0) + 1); byWinner.set(r.id, m)
-      if (r.category !== win.category) {
+      if (r.category !== win.category && !win.resolvedWith?.includes(r.id)) {
         const k = win.id + '>' + r.id
-        const c = pair.get(k) ?? { winner: win, loser: r, count: 0, example: t.description }
-        c.count++; pair.set(k, c)
+        const c = pair.get(k) ?? { winner: win, loser: r, count: 0, example: t.description, winnerKeys: [], loserKeys: [] }
+        c.count++
+        for (const kw of matchedKeywords(win, t.description)) if (!c.winnerKeys.includes(kw)) c.winnerKeys.push(kw)
+        for (const kw of matchedKeywords(r, t.description)) if (!c.loserKeys.includes(kw)) c.loserKeys.push(kw)
+        pair.set(k, c)
       }
     }
   }
@@ -222,6 +243,84 @@ export function auditRules(rules: AutoRule[], txs: RuleTarget[], opts: PlanOpts 
     conflicts: [...pair.values()].sort((a, b) => b.count - a.count),
     duplicates: [...dup.values()].filter((g) => g.length > 1)
   }
+}
+
+export interface ConflictResolution {
+  /** 해결 뒤의 규칙 목록 (저장하지 않는다 — 호출 쪽이 반영) */
+  rules: AutoRule[]
+  /**
+   * strip: 다른 규칙에서 부딪힌 키워드를 뺐다
+   * reorder: 고른 규칙을 상대 규칙 바로 위로 올렸다
+   * accept: 지금 이기는 규칙이 맞다고 확정만 했다 (분류 결과는 그대로)
+   */
+  method: 'strip' | 'reorder' | 'accept'
+  /** strip일 때 상대 규칙에서 뺀 키워드 */
+  removed: string[]
+  /** 충돌한 거래 밖에서 카테고리가 바뀌는 거래 수 — 0이 아니면 사용자에게 확인을 받는다 */
+  sideEffects: number
+}
+
+/**
+ * 충돌 한 쌍을 "이 거래들은 keepId 규칙의 카테고리"로 정리하는 방법을 계산한다 (순수 함수, 저장하지 않는다).
+ *
+ * 부딪힌 키워드가 하나의 카테고리에만 남게 하는 것이 목표이고, 다른 거래의 분류는 되도록 건드리지 않는다:
+ *  1) 상대 규칙에서 부딪힌 키워드를 빼도 다른 거래가 바뀌지 않으면 뺀다.
+ *     ("쿠팡 → 온라인쇼핑" vs 사용자 "쿠팡 → 생활"처럼 같은 키워드가 두 카테고리에 있는 경우)
+ *  2) 겹치는 키워드가 아니거나(예: '관리실' vs '주차') 빼면 다른 거래까지 바뀌는데, 고른 규칙이 이미 위에 있으면
+ *     분류는 그대로 두고 확정 표시만 남긴다.
+ *  3) 고른 규칙이 아래에 있으면 상대 규칙 바로 위로 올린다. 다른 거래가 바뀌는 수는 sideEffects로 알린다.
+ */
+export function planConflictResolution(
+  rules: AutoRule[],
+  conflict: { winner: Pick<AutoRule, 'id'>; loser: Pick<AutoRule, 'id'> },
+  keepId: string,
+  txs: RuleTarget[],
+  opts: PlanOpts = {}
+): ConflictResolution | null {
+  const otherId = keepId === conflict.winner.id ? conflict.loser.id : keepId === conflict.loser.id ? conflict.winner.id : null
+  const keep = rules.find((r) => r.id === keepId)
+  const other = rules.find((r) => r.id === otherId)
+  if (!keep || !other) return null
+
+  const prot = protectedOf(opts)
+  const pool = txs.filter((t) => !prot.has(t.category))
+  const clash = pool.filter((t) => matches(keep, t.description) && matches(other, t.description))
+  const clashIds = new Set(clash.map((t) => t.id))
+  const catOf = (list: AutoRule[], d: string) => firstMatch(list, d)?.category ?? null
+  const before = new Map(pool.map((t) => [t.id, catOf(rules, t.description)]))
+  const evaluate = (next: AutoRule[]) => ({
+    resolved: clash.every((t) => catOf(next, t.description) === keep.category),
+    sideEffects: pool.filter((t) => !clashIds.has(t.id) && catOf(next, t.description) !== before.get(t.id)).length
+  })
+
+  // 1) 상대 규칙에서 부딪힌 키워드 빼기 — 고른 규칙의 키워드와 겹치는 것만(같은 말이 두 카테고리에 있는 경우).
+  //    '관리실' vs '주차'처럼 서로 다른 말이면 빼지 않는다: 지금 거래에 다른 예가 없어도 '주차'는 앞으로 올 공영주차장에 필요하다
+  if (other.mode !== 'regex') {
+    const keepKeys = clash.flatMap((t) => matchedKeywords(keep, t.description)).map(norm)
+    const overlaps = (k: string) => matches({ ...keep, enabled: true }, k) || keepKeys.some((kk) => kk.includes(norm(k)))
+    const hit = new Set(clash.flatMap((t) => matchedKeywords(other, t.description)).filter(overlaps).map(norm))
+    const rest = rawKeywordsOf(other).filter((k) => !hit.has(norm(k)))
+    const removed = rawKeywordsOf(other).filter((k) => hit.has(norm(k)))
+    if (removed.length && rest.length) {
+      const next = rules.map((r) => (r.id === other.id ? { ...r, keyword: rest.join(', ') } : r))
+      const e = evaluate(next)
+      if (e.resolved && e.sideEffects === 0) return { rules: next, method: 'strip', removed, sideEffects: 0 }
+    }
+  }
+
+  // 2)·3) 고른 규칙이 상대보다 위에 있다는 확정 표시 — 두 규칙은 여전히 같은 거래에 맞으므로 점검에서 다시 띄우지 않게 한다
+  const confirmed: AutoRule = { ...keep, resolvedWith: [...new Set([...(keep.resolvedWith ?? []), other.id])] }
+
+  // 2) 이미 이기고 있으면 확정만
+  if (rules.indexOf(keep) < rules.indexOf(other)) {
+    return { rules: rules.map((r) => (r.id === keep.id ? confirmed : r)), method: 'accept', removed: [], sideEffects: 0 }
+  }
+
+  // 3) 상대 규칙 바로 위로 올리기
+  const without = rules.filter((r) => r.id !== keep.id)
+  const at = without.findIndex((r) => r.id === other.id)
+  const next = [...without.slice(0, at), confirmed, ...without.slice(at)]
+  return { rules: next, method: 'reorder', removed: [], sideEffects: evaluate(next).sideEffects }
 }
 
 /** 가맹점 묶음 키: 괄호·(주)·숫자만 있는 토큰을 걷어내고 첫 토큰을 쓴다 ("(주)그린카 서울 12" → "그린카") */

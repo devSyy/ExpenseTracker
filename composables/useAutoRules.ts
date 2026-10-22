@@ -46,6 +46,8 @@ function updateRule(id: string, patch: Partial<AutoRule>): { ok: boolean; error?
   return { ok: true }
 }
 function removeRule(id: string) { rules.value = rules.value.filter((r) => r.id !== id) }
+/** 규칙 목록을 통째로 바꾼다 — 충돌 해결처럼 여러 규칙(키워드·순서)을 한 번에 고칠 때 */
+function replaceRules(next: AutoRule[]) { rules.value = next }
 function move(id: string, dir: -1 | 1) {
   const i = rules.value.findIndex((r) => r.id === id), j = i + dir
   if (i < 0 || j < 0 || j >= rules.value.length) return
@@ -77,5 +79,5 @@ function restoreDefaults(): number {
 }
 
 export function useAutoRules() {
-  return { rules, addRule, updateRule, removeRule, move, addHits, resolve, missingDefaultCount, restoreDefaults }
+  return { rules, addRule, updateRule, removeRule, replaceRules, move, addHits, resolve, missingDefaultCount, restoreDefaults }
 }

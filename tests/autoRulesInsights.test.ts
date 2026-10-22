@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { matchingRules, previewRuleImpact, auditRules, merchantKey, unclassifiedMerchants, type AutoRule } from '../utils/autoRules.ts'
+import { matchingRules, previewRuleImpact, auditRules, merchantKey, unclassifiedMerchants, matchedKeywords, planConflictResolution, firstMatch, type AutoRule } from '../utils/autoRules.ts'
 
 const R = (id: string, keyword: string, category: string, extra: Partial<AutoRule> = {}): AutoRule =>
   ({ id, keyword, mode: 'contains', category, paymentMethod: '', tags: [], enabled: true, hits: 0, createdAt: '', ...extra })
@@ -69,4 +69,81 @@ test('unclassifiedMerchants: 규칙에 안 걸린 미분류만 가맹점별로, 
   const u = unclassifiedMerchants(rules, txs)
   assert.deepEqual(u.map((g) => g.key), ['호걸커피', '새가게'])
   assert.equal(u[0].count, 2); assert.equal(u[0].total, 8000)
+})
+
+test('matchedKeywords: 규칙 키워드 중 실제로 맞은 것만 적힌 표기로', () => {
+  assert.deepEqual(matchedKeywords(R('a', '커피, 스타벅스, 빵', '카페'), '스타벅스 커피 강남'), ['커피', '스타벅스'])
+  assert.deepEqual(matchedKeywords(R('b', '^gs\\s?25', '생활', { mode: 'regex' }), 'GS 25 역삼'), ['^gs\\s?25'])
+  assert.deepEqual(matchedKeywords(R('c', '커피', '카페'), '빵집'), [])
+})
+
+test('auditRules 충돌: 부딪힌 키워드만 모으고, 확정한 쌍은 빼고 본다', () => {
+  const rules = [R('h', '관리실, 관리비', '주거'), R('c', '주유, 주차', '자동차')]
+  const txs = [T('1', '관리실 주차비'), T('2', '관리실 주차 정산')]
+  const [c] = auditRules(rules, txs).conflicts
+  assert.deepEqual([c.winnerKeys, c.loserKeys, c.count], [['관리실'], ['주차'], 2])
+  const ok = [{ ...rules[0], resolvedWith: ['c'] }, rules[1]]
+  assert.equal(auditRules(ok, txs).conflicts.length, 0)
+})
+
+const clashRules = () => [R('mine', '스타벅스', '식비'), R('cafe', '커피, 스타벅스', '카페/간식')]
+const clashTxs = [T('1', '스타벅스 강남'), T('2', '동네커피')]
+
+test('planConflictResolution: 같은 키워드가 두 카테고리에 있으면 상대 규칙에서 뺀다', () => {
+  const rules = clashRules()
+  const c = auditRules(rules, clashTxs).conflicts[0]
+  const p = planConflictResolution(rules, c, 'mine', clashTxs)!
+  assert.equal(p.method, 'strip')
+  assert.deepEqual(p.removed, ['스타벅스'])
+  assert.equal(p.rules.find((r) => r.id === 'cafe')!.keyword, '커피')
+  assert.equal(firstMatch(p.rules, '동네커피')!.category, '카페/간식')    // 다른 거래는 그대로
+  assert.equal(auditRules(p.rules, clashTxs).conflicts.length, 0)
+})
+
+test('planConflictResolution: 아래 규칙을 고르면 위로 올리고 충돌을 다시 띄우지 않는다', () => {
+  const rules = clashRules()
+  const c = auditRules(rules, clashTxs).conflicts[0]
+  const p = planConflictResolution(rules, c, 'cafe', clashTxs)!     // mine은 키워드가 하나뿐이라 뺄 수 없음
+  assert.equal(p.method, 'reorder')
+  assert.deepEqual(p.rules.map((r) => r.id), ['cafe', 'mine'])
+  assert.equal(p.sideEffects, 0)
+  assert.equal(firstMatch(p.rules, '스타벅스 강남')!.category, '카페/간식')
+  assert.equal(auditRules(p.rules, clashTxs).conflicts.length, 0)
+})
+
+test('planConflictResolution: 키워드를 빼면 다른 거래가 바뀌면 빼지 않고 확정만', () => {
+  const rules = [R('h', '관리실', '주거'), R('c', '주유, 주차', '자동차')]
+  const txs = [T('1', '관리실 주차비'), T('2', '공영주차장')]
+  const c = auditRules(rules, txs).conflicts[0]
+  const p = planConflictResolution(rules, c, 'h', txs)!
+  assert.equal(p.method, 'accept')
+  assert.equal(p.rules.find((r) => r.id === 'c')!.keyword, '주유, 주차')   // '주차'는 공영주차장에도 필요
+  assert.equal(firstMatch(p.rules, '공영주차장')!.category, '자동차')
+  assert.equal(auditRules(p.rules, txs).conflicts.length, 0)
+})
+
+test('planConflictResolution: 서로 다른 키워드는 지금 거래에 다른 예가 없어도 빼지 않는다', () => {
+  const rules = [R('h', '관리실', '주거'), R('c', '주유, 주차', '자동차')]
+  const txs = [T('1', '관리실 주차비')]                               // '주차'만 맞는 거래가 지금은 없다
+  const c = auditRules(rules, txs).conflicts[0]
+  const p = planConflictResolution(rules, c, 'h', txs)!
+  assert.equal(p.method, 'accept')
+  assert.equal(p.rules.find((r) => r.id === 'c')!.keyword, '주유, 주차')
+})
+
+test('planConflictResolution: 겹치는 키워드(포함 관계)도 같은 말로 보고 뺀다', () => {
+  const rules = [R('mine', '스타벅스 리저브', '식비'), R('cafe', '커피, 스타벅스', '카페/간식')]
+  const txs = [T('1', '스타벅스리저브 광화문'), T('2', '동네커피')]
+  const p = planConflictResolution(rules, auditRules(rules, txs).conflicts[0], 'mine', txs)!
+  assert.equal(p.method, 'strip')
+  assert.deepEqual(p.removed, ['스타벅스'])
+})
+
+test('planConflictResolution: 순서를 올려 다른 거래가 바뀌면 그 수를 알린다', () => {
+  const rules = [R('h', '관리실', '주거'), R('m', '공영', '공공'), R('c', '주차', '자동차')]
+  const txs = [T('1', '관리실 주차비'), T('2', '공영주차장')]
+  const c = auditRules(rules, txs).conflicts.find((x) => x.winner.id === 'h' && x.loser.id === 'c')!
+  const p = planConflictResolution(rules, c, 'c', txs)!
+  assert.equal(p.method, 'reorder')
+  assert.equal(p.sideEffects, 1)                                     // 공영주차장: 공공 → 자동차
 })
