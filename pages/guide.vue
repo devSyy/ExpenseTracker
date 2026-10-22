@@ -1,8 +1,50 @@
 <script setup lang="ts">
 // 사용법 페이지 — 정적 안내. 데이터 로직 없음.
+// 보기 두 가지: '한눈에 보기'(미니 화면 일러스트 + 한 줄 설명)와 '자세히 보기'(단계별 설명).
 // 단계는 groups(시작하기 · 정리·자동화 · 분석·계획 · 자산·일정)로 묶어 선언하고, 번호는 순서대로 매긴다.
 // 일부 단계(family · taxonomy · transactions)만 화면 예시(와이어프레임)를 곁들인다.
+import { nextTick, ref, watch } from 'vue'
+
 useHead({ title: '사용법' })
+
+// ── 보기 전환 (마지막 선택을 이 브라우저에 기억) ──
+type View = 'summary' | 'detail'
+const VIEW_KEY = 'expense:guide:view'
+const view = ref<View>((() => {
+  try { return localStorage.getItem(VIEW_KEY) === 'detail' ? 'detail' : 'summary' } catch { return 'summary' }
+})())
+watch(view, (v) => { try { localStorage.setItem(VIEW_KEY, v) } catch { /* 저장 불가 환경 — 이번 세션만 쓴다 */ } })
+
+/** 요약 카드를 누르면 자세히 보기의 해당 단계로 이동 */
+async function goDetail(id: string) {
+  view.value = 'detail'
+  await nextTick()
+  document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+}
+
+// ── 한눈에 보기 ── id는 자세히 보기의 단계 id와 같다 (shot = 미니 일러스트 종류)
+interface SummaryCard { id: string; title: string; short: string }
+const startCards: SummaryCard[] = [
+  { id: 'family', title: '가족 선택', short: '체크한 가족만 합산돼요' },
+  { id: 'taxonomy', title: '분류 정하기', short: '카테고리 유형 · 고정비 설정' },
+  { id: 'upload', title: '엑셀 올리기', short: '올리면 자동으로 분류돼요' },
+  { id: 'transactions', title: '확인하고 저장', short: '틀린 분류 고치고 [저장]' }
+]
+const monthlyCards: SummaryCard[] = [
+  { id: 'data-check', title: '데이터 점검', short: '이체 · 급여 · 빠진 달 찾기' },
+  { id: 'report', title: '월 리포트', short: '지난달과 비교하고 마감' },
+  { id: 'spending-goals', title: '지출 목표', short: '예산 대비 얼마 썼나' }
+]
+const extraTiles: SummaryCard[] = [
+  { id: 'income-expense', title: '수입/지출', short: '엑셀 없이 직접 입력' },
+  { id: 'rules', title: '분류 규칙', short: '가맹점 → 카테고리 자동' },
+  { id: 'recurring', title: '정기 거래', short: '월세 · 구독 자동 입력' },
+  { id: 'tags', title: '태그', short: '여행 · 경조사 묶어 보기' },
+  { id: 'assets-overview', title: '자산', short: '예적금 · 대출 · 카드' },
+  { id: 'savings-goals', title: '저축 목표', short: '언제까지 얼마 모을지' },
+  { id: 'car-plan', title: '차량 구매', short: '구매 방식별 총비용' },
+  { id: 'schedule', title: '일정', short: '계약 · 기념일 · 캘린더' }
+]
 
 interface Step {
   id: string
@@ -256,11 +298,136 @@ const rules = [
 <template>
   <div class="page-shell section-gap">
     <!-- 헤더 -->
-    <div>
-      <h2 class="text-2xl font-bold text-slate-900">사용법</h2>
-      <p class="text-sm text-slate-500 mt-0.5">처음이라면 "시작하기"부터 순서대로 따라가세요. 데이터는 이 브라우저에 저장되고, 기기 동기화를 켠 경우에만 암호화된 사본이 서버에 올라갑니다.</p>
+    <div class="flex flex-wrap items-start justify-between gap-3">
+      <div class="min-w-0">
+        <h2 class="text-2xl font-bold text-slate-900">사용법</h2>
+        <p class="text-sm text-slate-500 mt-0.5">처음이라면 "시작하기"부터 순서대로 따라가세요. 데이터는 이 브라우저에 저장되고, 기기 동기화를 켠 경우에만 암호화된 사본이 서버에 올라갑니다.</p>
+      </div>
+      <div class="inline-flex rounded-xl border border-slate-200 bg-white p-1 text-sm font-semibold" role="tablist" aria-label="사용법 보기 방식">
+        <button v-for="o in ([['summary', '한눈에 보기'], ['detail', '자세히 보기']] as const)" :key="o[0]" type="button" role="tab"
+                :aria-selected="view === o[0]"
+                :class="['px-3 py-1.5 rounded-lg transition-colors', view === o[0] ? 'bg-brand-600 text-white' : 'text-slate-500 hover:text-slate-800']"
+                @click="view = o[0]">{{ o[1] }}</button>
+      </div>
     </div>
 
+    <!-- ═══ 한눈에 보기 ═══ -->
+    <template v-if="view === 'summary'">
+      <!-- 시작 4단계 -->
+      <section class="card">
+        <h3 class="font-semibold text-slate-900">처음 한 번 · 매달 반복</h3>
+        <p class="text-xs text-slate-500 mt-0.5">카드를 누르면 자세한 설명으로 이동합니다.</p>
+        <div class="mt-3 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+          <button v-for="(c, i) in startCards" :key="c.id" type="button" class="sum-card" @click="goDetail(c.id)">
+            <div class="shot">
+              <!-- 가족 선택 -->
+              <div v-if="c.id === 'family'" class="space-y-1">
+                <div class="shot-row">☑ 😀 견우 <span class="ml-auto px-1 rounded bg-brand-600 text-white text-[8px] font-bold">주</span></div>
+                <div class="shot-row">☑ 😊 직녀</div>
+                <div class="shot-row text-slate-400">☐ 🧒 아이</div>
+              </div>
+              <!-- 분류 정하기 -->
+              <div v-else-if="c.id === 'taxonomy'" class="space-y-1">
+                <div class="shot-row"><span class="w-10">식비</span><span class="shot-pill bg-rose-50 text-rose-600">지출</span><span class="ml-auto">☐ 고정</span></div>
+                <div class="shot-row"><span class="w-10">관리비</span><span class="shot-pill bg-rose-50 text-rose-600">지출</span><span class="ml-auto">☑ 고정</span></div>
+                <div class="shot-row"><span class="w-10">급여</span><span class="shot-pill bg-blue-50 text-blue-600">수입</span></div>
+              </div>
+              <!-- 엑셀 올리기 -->
+              <div v-else-if="c.id === 'upload'" class="h-full flex flex-col items-center justify-center gap-1.5 rounded-md border border-dashed border-slate-300 bg-white">
+                <div class="flex items-center gap-1 text-slate-700"><span class="w-4 h-5 rounded-sm bg-emerald-600 text-white text-[8px] font-bold grid place-items-center">X</span>가계부.xlsx</div>
+                <div class="text-slate-400">↓</div>
+                <div class="text-emerald-700 font-semibold">128건 자동 분류 ✓</div>
+              </div>
+              <!-- 확인하고 저장 -->
+              <div v-else class="space-y-1">
+                <div class="flex items-center justify-between"><span class="text-rose-600 font-bold">● 미저장</span><span class="px-1.5 py-0.5 rounded bg-brand-600 text-white font-semibold">저장</span></div>
+                <div class="shot-row"><span>이마트</span><span class="ml-auto shot-pill bg-slate-100">마트 ▾</span><span class="w-12 text-right text-rose-600">-52,300</span></div>
+                <div class="shot-row"><span>쿠팡</span><span class="ml-auto shot-pill bg-brand-50 text-brand-700 ring-1 ring-brand-400">쇼핑 ▾</span><span class="w-12 text-right text-rose-600">-18,900</span></div>
+              </div>
+            </div>
+            <div class="mt-2 flex items-center gap-2">
+              <span class="w-5 h-5 rounded-full bg-brand-600 text-white grid place-items-center text-[11px] font-bold flex-shrink-0">{{ i + 1 }}</span>
+              <span class="font-bold text-slate-900">{{ c.title }}</span>
+            </div>
+            <div class="text-xs text-slate-500 mt-0.5">{{ c.short }}</div>
+          </button>
+        </div>
+      </section>
+
+      <!-- 매달 할 일 -->
+      <section class="card">
+        <h3 class="font-semibold text-slate-900">매달 한 번 챙기기</h3>
+        <div class="mt-3 grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <button v-for="c in monthlyCards" :key="c.id" type="button" class="sum-card" @click="goDetail(c.id)">
+            <div class="shot">
+              <!-- 데이터 점검 -->
+              <div v-if="c.id === 'data-check'" class="h-full flex flex-col justify-between">
+                <div class="shot-row"><span>입금 내역 ×12</span><span class="text-slate-400">→</span><span class="shot-pill bg-blue-50 text-blue-600">급여?</span><span class="ml-auto px-1.5 rounded bg-brand-600 text-white font-semibold">적용</span></div>
+                <div class="flex items-end gap-1 h-10 px-1">
+                  <span class="flex-1 bg-slate-300 rounded-t" style="height: 80%" />
+                  <span class="flex-1 bg-slate-300 rounded-t" style="height: 90%" />
+                  <span class="flex-1 bg-slate-300 rounded-t" style="height: 75%" />
+                  <span class="flex-1 bg-amber-400 rounded-t relative" style="height: 25%"><span class="absolute -top-3.5 left-1/2 -translate-x-1/2 text-amber-700 font-bold whitespace-nowrap">공백?</span></span>
+                  <span class="flex-1 bg-slate-300 rounded-t" style="height: 85%" />
+                </div>
+              </div>
+              <!-- 월 리포트 -->
+              <div v-else-if="c.id === 'report'" class="space-y-1.5">
+                <div class="grid grid-cols-3 gap-1 text-center">
+                  <div class="rounded bg-white border border-slate-200 py-1"><div class="text-slate-400">수입</div><div class="font-bold text-blue-600">+3%</div></div>
+                  <div class="rounded bg-white border border-slate-200 py-1"><div class="text-slate-400">지출</div><div class="font-bold text-emerald-600">−8%</div></div>
+                  <div class="rounded bg-white border border-slate-200 py-1"><div class="text-slate-400">저축률</div><div class="font-bold text-slate-800">32%</div></div>
+                </div>
+                <div class="space-y-0.5">
+                  <div class="flex items-center gap-1"><span class="w-7">식비</span><span class="h-1.5 rounded bg-brand-500" style="width: 60%" /></div>
+                  <div class="flex items-center gap-1"><span class="w-7">쇼핑</span><span class="h-1.5 rounded bg-brand-300" style="width: 35%" /></div>
+                </div>
+              </div>
+              <!-- 지출 목표 -->
+              <div v-else class="h-full flex flex-col justify-center gap-1.5">
+                <div class="flex justify-between"><span class="text-slate-700 font-semibold">이번 달 목표</span><span class="text-slate-500">68%</span></div>
+                <div class="relative h-2.5 rounded-full bg-slate-200">
+                  <span class="absolute inset-y-0 left-0 rounded-full bg-brand-500" style="width: 68%" />
+                  <span class="absolute -top-1 -bottom-1 w-0.5 bg-slate-700" style="left: 60%" title="오늘 페이스" />
+                </div>
+                <div class="text-slate-500">남은 기간 하루 <b class="text-slate-800">2.1만원</b></div>
+              </div>
+            </div>
+            <div class="mt-2 font-bold text-slate-900">{{ c.title }}</div>
+            <div class="text-xs text-slate-500 mt-0.5">{{ c.short }}</div>
+          </button>
+        </div>
+      </section>
+
+      <!-- 필요할 때 -->
+      <section class="card">
+        <h3 class="font-semibold text-slate-900">필요할 때</h3>
+        <div class="mt-3 grid grid-cols-2 md:grid-cols-4 gap-2">
+          <button v-for="t in extraTiles" :key="t.id" type="button"
+                  class="text-left rounded-xl border border-slate-200 bg-white px-3 py-2 hover:border-brand-400 transition-colors"
+                  @click="goDetail(t.id)">
+            <div class="text-sm font-bold text-slate-900">{{ t.title }}</div>
+            <div class="text-xs text-slate-500 mt-0.5">{{ t.short }}</div>
+          </button>
+        </div>
+      </section>
+
+      <!-- 백업 한 줄 -->
+      <button type="button" class="w-full text-left rounded-2xl border-2 border-emerald-500 bg-emerald-50 p-4 hover:bg-emerald-100/60 transition-colors" @click="goDetail('backup')">
+        <div class="flex flex-wrap items-center gap-2 text-[11px]">
+          <span class="px-2.5 py-1.5 rounded-lg bg-emerald-600 text-white font-semibold">⬇ 전체 데이터 백업</span>
+          <span class="text-emerald-600 font-bold">→</span>
+          <span class="inline-flex items-center gap-1 px-2 py-1 rounded-md border-2 border-emerald-600 bg-white text-emerald-800 font-semibold">📄 expense-backup.json</span>
+          <span class="text-emerald-600 font-bold">→</span>
+          <span class="px-2 py-1 rounded-md bg-white border border-slate-200 text-slate-600">☁ 클라우드 · USB</span>
+        </div>
+        <div class="mt-2 text-sm font-bold text-emerald-900">★ 가장 중요: 사이드바 하단 녹색 버튼으로 백업하고 JSON 파일을 보관하세요.</div>
+        <div class="text-xs text-emerald-800 mt-0.5">기기 동기화를 켜도 백업은 따로 해 두세요.</div>
+      </button>
+    </template>
+
+    <!-- ═══ 자세히 보기 ═══ -->
+    <template v-else>
     <!-- 가장 중요한 것 -->
     <section class="rounded-2xl border-2 border-emerald-500 bg-emerald-50 p-4 sm:p-5">
       <div class="flex items-start gap-3">
@@ -311,12 +478,12 @@ const rules = [
 
     <!-- 그룹 · 단계 카드 -->
     <template v-for="g in numbered" :key="g.id">
-      <div :id="`group-${g.id}`" class="pt-2">
+      <div :id="`group-${g.id}`" class="pt-2 scroll-mt-16">
         <h3 class="text-lg font-bold text-slate-900">{{ g.title }}</h3>
         <p class="text-sm text-slate-500 mt-0.5">{{ g.desc }}</p>
       </div>
 
-      <section v-for="s in g.steps" :id="s.id" :key="s.id" class="card">
+      <section v-for="s in g.steps" :id="s.id" :key="s.id" class="card scroll-mt-16">
         <div :class="['grid gap-5 items-start', ['family', 'taxonomy', 'transactions'].includes(s.id) ? 'lg:grid-cols-2' : '']">
           <div>
             <div class="flex items-center gap-2">
@@ -376,7 +543,7 @@ const rules = [
     </template>
 
     <!-- 백업 · 동기화 (강조) -->
-    <section id="backup" class="rounded-2xl border-2 border-emerald-500 bg-white p-4 sm:p-6 shadow-[0_0_0_4px_rgba(5,150,105,0.12)]">
+    <section id="backup" class="scroll-mt-16 rounded-2xl border-2 border-emerald-500 bg-white p-4 sm:p-6 shadow-[0_0_0_4px_rgba(5,150,105,0.12)]">
       <div class="flex items-center gap-2">
         <span class="w-7 h-7 rounded-full bg-emerald-600 text-white grid place-items-center text-sm font-bold flex-shrink-0">★</span>
         <h3 class="font-bold text-slate-900 text-xl">백업 <span class="px-2 py-0.5 rounded-md bg-emerald-600 text-white text-base">JSON 파일</span> · 동기화 — 가장 중요</h3>
@@ -453,6 +620,7 @@ const rules = [
         </tbody>
       </table></div>
     </section>
+    </template>
   </div>
 </template>
 
@@ -477,6 +645,42 @@ const rules = [
   text-align: center;
 }
 .flow-label { font-size: 11px; line-height: 1.3; color: #64748b; white-space: nowrap; }
+
+/* 한눈에 보기 — 카드 + 미니 화면 일러스트 */
+.sum-card {
+  display: block;
+  width: 100%;
+  text-align: left;
+  border: 1px solid #e2e8f0;
+  border-radius: 0.875rem;
+  background: #fff;
+  padding: 0.75rem;
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+.sum-card:hover { border-color: #93c5fd; box-shadow: 0 4px 12px rgba(15, 23, 42, 0.06); }
+.shot {
+  height: 6.5rem;
+  overflow: hidden;
+  border: 1px solid #e2e8f0;
+  border-radius: 0.625rem;
+  background: #f8fafc;
+  padding: 0.5rem;
+  font-size: 10px;
+  line-height: 1.35;
+  color: #475569;
+}
+.shot-row {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+  border: 1px solid #e2e8f0;
+  border-radius: 0.375rem;
+  background: #fff;
+  padding: 0.25rem 0.375rem;
+  color: #1e293b;
+  white-space: nowrap;
+}
+.shot-pill { padding: 0 0.3rem; border-radius: 0.25rem; font-weight: 600; }
 /* 모바일(세로 배치)에서는 → 를 ↓ 로 보이게 회전 */
 @media (max-width: 767px) {
   .flow-arrow, .flow-link .flow-arrow { transform: rotate(90deg); }
