@@ -1,80 +1,124 @@
 # 가계부 대시보드 · Household Expense Tracker
 
-Nuxt 3 + Vue 3 + TypeScript 기반의 **가계 지출 분석 대시보드**입니다.
-엑셀 파일 한 개만 업로드하면 브라우저 안에서 바로 다음과 같은 분석을 수행합니다.
+Nuxt 3 + Vue 3 + TypeScript 기반의 **가족 가계부**입니다.
+가계부 엑셀(뱅크샐러드 입출금 내보내기 포함)을 올리면 브라우저 안에서 파싱·자동 분류하고,
+수입·지출·저축 분석부터 목표·예산, 자산·일정 관리까지 한곳에서 봅니다.
 
-- **기간별 분류** — 주간 · 월별 · 분기별 · 반기별 · 연도별 추이
-- **비용 구분** — 고정비 / 변동비 자동 분리 및 비중 시각화
-- **결제수단별 분석** — 롯데카드 / 삼성카드 / 지역화폐 / 신한체크카드 / 토스공유카드1 / 토스공유카드2
-- **카테고리 분석** — 식비 · 마트 · 전통시장 · 공과금(전기/관리비/가스) · 통신비 · 대출이자 · 교통 외 다수
-- **그래프** — 누적 막대, 도넛, 가로 막대, 월별×카테고리 스택 차트
+> ℹ️ 데이터는 **브라우저 저장소(localStorage)** 에 저장됩니다. 엑셀 파일은 서버로 전송되지 않습니다.
+> 기기 동기화를 켠 경우에만 이 기기에서 **암호화한 데이터**가 동기화 서버에 올라갑니다 (서버는 암호문만 저장).
 
-> ℹ️ 업로드한 파일은 **서버로 전송되지 않으며** 모두 브라우저 안에서만 처리됩니다.
+---
+
+## 주요 기능
+
+앱 안의 **사용법** 메뉴에 한눈에 보기(미니 화면 일러스트)와 단계별 자세한 설명이 있습니다.
+
+### 시작하기
+- **가족 관리** — 구성원별로 따로 저장하고, 체크한 구성원만 합산. 업로드·입력은 주(主) 멤버에게 저장
+- **카테고리 · 결제수단 설정** — 유형(지출/수입/이체/저축/충전), 고정비, 지출제외, 결제수단 구분·색상, 결제수단 → 카테고리 매핑
+- **엑셀 업로드** — 한/영 헤더 자동 인식, 환불 짝 맞추기, 자동 분류
+- **거래내역** — 필터·정렬·컬럼 선택, 단건/관련 거래 일괄 카테고리 변경, 태그·메모, 일회성 지출 표시, [저장] 전까지는 메모리 편집
+
+### 정리 · 자동화
+- **분류 규칙** — 키워드(또는 정규식) → 카테고리·결제수단·태그. 기본 규칙 내장, 영향 미리보기, 규칙 점검(가려짐·충돌·미사용·중복), 미분류 가맹점, 기존 거래에 일괄 적용
+- **데이터 점검** — 이체 미분류 일괄 분류, 급여 탐지, 결제수단별 수집 공백(연동 누락) 감지
+- **정기 거래** — 월세·구독 등 반복 거래를 앱을 열 때 자동 입력, 계약·대출에서 가져오기
+- **태그** — 카테고리와 별개로 여행·경조사 등을 묶어 합계 보기
+
+### 분석 · 계획
+- **대시보드** — KPI(전월/전년 대비), 수입지출 흐름(Sankey), 수입·지출·저축 구성, 저축률, 기간별 추이
+- **수입/지출 관리** — 엑셀 없이 직접 입력, 사용내역을 월×카테고리 합계로 가져오기
+- **지출 목표/추이** — 월·분기·반기·연 목표, 페이스, 카테고리별 월 예산, 기간별 지출 추이
+- **월 마감 리포트** — 전월/전년 비교, 일회성 지출을 뺀 '정상 기준선' 비교, 다음 달 예정 지출, 메모, 인쇄/PDF
+- **저축 목표 플래너** — 목표 금액·날짜로 필요한 월 저축액과 예상 도달 시점 계산
+
+### 자산 · 일정
+- **자산 현황 · 예금/적금 · 대출 · 카드 · 지역화폐**
+- **차량 구매** — TCO 시뮬레이터, 구매 방식별 총비용 비교, 혜택 체크리스트
+- **계약 관리 · 기념일 관리 · 만기·납부 캘린더**
+
+### 백업 · 동기화
+- **전체 데이터 백업** — 사이드바 하단 버튼으로 JSON 내보내기, 설정에서 병합/덮어쓰기 복원
+- **백업 자동화** — 백업 미실행 알림, 폴더 자동 백업(Chrome·Edge, File System Access API)
+- **기기 동기화** — 접속ID·접속키(또는 QR)로 여러 기기·가족이 같은 가계부 사용. E2E 암호화, 서버는 Cloudflare Workers + D1 ([sync/README.md](sync/README.md))
+- **메뉴 관리** — 쓰지 않는 사이드바 메뉴 숨기기
 
 ---
 
 ## 요구사항
 
-- **Node.js 20.x** (v20.9.0 포함) 또는 그 이상 — Node 업그레이드 필요 없음
+- **Node.js 20.x** (v20.9.0 포함) 또는 그 이상 — `.nvmrc` 는 `20`
 - 다른 Vue/Nuxt 프로젝트와 동일한 Node 버전을 그대로 사용하도록, `package.json` 에서
   - `nuxt: 3.11.2` — `nuxi` 가 `node:util.styleText` (Node 20.12+ 전용 API) 를 쓰기 전 버전
-  - `vue: 3.4.27` / `vue-router: 4.3.2` — 위 Nuxt 와 호환되는 쌍
-  - `overrides` 로 `nuxi`, `@clack/core`, `@clack/prompts`, `consola` 도 각각 구버전 고정
+  - `vue: 3.4.27` — 위 Nuxt 와 호환되는 버전
+  - `overrides` 로 `nuxi`, `nitropack`, `@clack/*`, `consola` 등도 각각 구버전 고정
 
 ## 빠른 시작
 
 ```bash
-# 이전 설치물이 있으면 먼저 정리
-# Windows PowerShell:
-Remove-Item -Recurse -Force node_modules, package-lock.json
-# macOS / Linux:
-# rm -rf node_modules package-lock.json
-
 npm install
 npm run dev      # http://localhost:3000
 ```
 
-빌드 / 정적 배포는 다음과 같습니다.
+설치가 꼬였다면 `node_modules` 와 `package-lock.json` 을 지우고 다시 설치합니다.
 
-```bash
-npm run build
-npm run generate   # 순수 정적 사이트로 빌드
-```
+| 명령 | 설명 |
+|------|------|
+| `npm run dev` | 개발 서버 |
+| `npm run build` | Node 서버 출력 빌드 (Docker 배포용) |
+| `npm run generate` | 순수 정적 사이트 빌드 |
+| `npm test` | 단위 테스트 (`node --test`, `tests/**/*.test.ts`) |
+| `npm run deploy:pages` | `.output/public` 을 gh-pages 브랜치로 배포 |
+
+### 환경 변수
+
+| 변수 | 설명 |
+|------|------|
+| `NUXT_PUBLIC_SYNC_API` | 동기화 API 주소 (예: `https://expense-sync.<계정>.workers.dev`). 없으면 동기화를 쓸 수 없고 나머지는 그대로 동작 |
+| `NUXT_APP_BASE_URL` | 하위 경로 배포 시 기준 경로 (GitHub Pages: `/ExpenseTracker/`) |
+
+---
+
+## 배포
+
+- **GitHub Pages** — `gh-pages-deploy.bat` 이 기준 경로·`NITRO_PRESET=github-pages`·동기화 API 주소를 넣어 `generate` 후 gh-pages 브랜치로 올립니다.
+  소스 커밋/푸시용 `git-deploy.bat` 과는 별개입니다.
+- **Docker** — `dockerfile` 로 `npm run build` 결과를 Node 서버로 실행(포트 3000). `master` 푸시 시 `.github/workflows/deploy.yml` 이 self-hosted 러너에서 이미지를 빌드하고 서비스를 재시작합니다.
+- **동기화 서버** — `sync/` 폴더. 셋업·복원·테스트는 [sync/README.md](sync/README.md) 참고.
 
 ---
 
 ## 엑셀 파일 형식
 
-`public/sample-template.xlsx` 을 참고해 주세요. 권장 열 구성은 다음과 같습니다.
+`public/sample-template.xlsx` 를 참고하거나, 업로드 카드에서 양식을 내려받으세요. 뱅크샐러드 입출금 엑셀은 변환 없이 그대로 올리면 됩니다.
 
 | 열 이름 | 필수 | 설명 |
 |----------|:---:|------|
 | 날짜 | ✅ | 2026-04-23 형식을 권장합니다. `YYYY/MM/DD`, `YYYY.MM.DD` 도 인식합니다. |
 | 금액 | ✅ | 숫자 또는 `15,900`, `₩15,900` 과 같은 문자열도 허용합니다. |
-| 내용 | ◯ | 가맹점/적요. 검색에 사용됩니다. |
-| 카테고리 | ◯ | 식비·마트·통신비 등. 비워두면 내용 기반으로 자동 분류합니다. |
-| 결제수단 | ◯ | 롯데카드 / 삼성카드 / 지역화폐 / 신한체크카드 / 토스공유카드1 / 토스공유카드2 |
-| 구분 | ◯ | `고정비` 또는 `변동비`. 비워두면 카테고리 기반으로 자동 지정합니다. |
+| 내용 | ◯ | 가맹점/적요. 자동 분류와 검색에 사용됩니다. |
+| 카테고리 | ◯ | 비워두면 자동 분류합니다. 설정에 없는 카테고리는 저장할 때 자동으로 만들어집니다. |
+| 결제수단 | ◯ | 카드·계좌 이름. 설정에서 구분·색상·카테고리 매핑을 지정할 수 있습니다. |
+| 타입 | ◯ | 지출/수입/이체. 새 카테고리의 유형 추정과 환불 판별에 쓰입니다. |
+| 구분 | ◯ | `고정비` 또는 `변동비`. 비워두면 카테고리 설정을 따릅니다. |
 | 비고 | ◯ | 참고용 메모. |
 
-**헤더 자동 인식**: 한/영 혼용도 허용합니다. 예를 들어 `date`, `amount`, `category`, `payment`, `memo` 같은 영어 헤더도 그대로 인식합니다.
+**헤더 자동 인식**: 한/영 혼용과 카드사·은행 명세서의 흔한 표기(`이용일자`, `승인일`, `가맹점`, `amount` 등)를 인식합니다 (`utils/classify.ts` 의 `HEADER_ALIASES`).
 
-### 카테고리 자동 분류
+### 카테고리 자동 분류 순서
 
-카테고리 열이 비어 있거나 사용자 정의 값인 경우, `유틸/classify.ts` 의 규칙 기반 매핑으로 다음과 같이 정규화됩니다.
+카테고리가 비어 있는 거래는 다음 순서로 정해집니다. 엑셀 업로드와 수입/지출 직접 추가가 같은 순서를 씁니다.
 
-- 식비 · 마트 · 전통시장
-- 공과금 · 전기요금 · 관리비 · 가스요금
-- 통신비 · 대출이자 · 주거
-- 교통 · 의료 · 교육 · 문화/여가 · 의류/미용 · 경조사 · 기타
+1. 입력된 카테고리
+2. 결제수단 → 카테고리 매핑 (설정)
+3. 분류 규칙 — 위에서부터 처음 맞는 규칙 (`utils/autoRules.ts`, 기본 규칙은 `utils/defaultAutoRules.ts`)
+4. `기타`
 
-### 고정비 판정 기준 (기본값)
+### 고정비 기본값
 
-다음 카테고리는 명시적 구분이 없어도 **고정비** 로 분류됩니다.
+다음 카테고리는 기본으로 **고정비** 입니다. 설정에서 카테고리마다 바꿀 수 있고, 엑셀 "구분" 열이 있으면 그 값이 우선합니다.
 
-> 관리비 · 전기요금 · 가스요금 · 공과금 · 통신비 · 대출이자 · 주거
-
-필요 시 엑셀의 "구분" 열에 `고정비` / `변동비` 를 직접 지정하면 최우선으로 반영됩니다.
+> 공과금 · 전기요금 · 관리비 · 가스요금 · 통신비 · 대출이자 · 주거
 
 ---
 
@@ -82,33 +126,18 @@ npm run generate   # 순수 정적 사이트로 빌드
 
 ```
 ExpenseTracker/
-├─ app.vue                    헤더/푸터 포함한 루트 레이아웃
-├─ pages/index.vue            대시보드 페이지
-├─ components/
-│  ├─ UploadCard.vue          파일 업로드 & 샘플 불러오기
-│  ├─ FiltersBar.vue          연도/카테고리/결제수단/구분 필터
-│  ├─ KPICards.vue            총지출·월평균·고정·변동 요약
-│  ├─ TransactionsTable.vue   거래 테이블
-│  ├─ CategoryLeaderboard.vue 카테고리 TOP 10
-│  └─ charts/
-│     ├─ PeriodTrendChart.vue      주·월·분기·반기·연도 전환 가능한 누적막대
-│     ├─ CategoryDonut.vue         카테고리별 지출 도넛
-│     ├─ PaymentBar.vue            결제수단별 가로막대
-│     ├─ FixedVariableDonut.vue    고정/변동 도넛
-│     └─ CategoryStack.vue         월별×카테고리 스택
-├─ composables/useExpenses.ts 필터/상태 전역 공유
-├─ utils/
-│  ├─ parseExcel.ts           SheetJS 기반 파일 파싱
-│  ├─ classify.ts             컬럼 감지 & 카테고리/결제수단/구분 정규화
-│  ├─ aggregate.ts            기간·카테고리·결제수단 집계
-│  ├─ format.ts               KRW/날짜 포맷터
-│  ├─ palette.ts              차트 색상
-│  └─ types.ts                공용 타입
-├─ plugins/chartjs.client.ts  Chart.js 전역 등록
-├─ public/
-│  ├─ sample-expenses.csv     데모용 2024–2026 샘플 데이터
-│  └─ sample-template.xlsx    사용자 작성용 엑셀 템플릿
-└─ nuxt.config.ts / tailwind.config.js / ...
+├─ app.vue / layouts/default.vue   루트 · 사이드바(가족, 메뉴, 백업 버튼, 이번 달 요약)
+├─ pages/            화면 (대시보드, 수입/지출, 분류 규칙, 데이터 점검, 리포트, 자산·일정, 설정, 사용법 …)
+├─ components/       업로드·거래 표·KPI·동기화/백업 패널 등 UI
+│  └─ charts/        Chart.js · ECharts 차트
+├─ composables/      화면 상태 (useExpenses, useAutoRules, useRecurring …)
+├─ repositories/     저장소 계층 — 기능별 Repository (화면은 저장소에 직접 접근하지 않음)
+├─ utils/            순수 로직 — 파싱·분류·집계·리포트·데이터 점검·백업·동기화(암호화/코덱/엔진)
+├─ plugins/          Chart.js 등록, 날짜 입력 연도 제한, 동기화 클라이언트
+├─ tests/            node --test 단위 테스트
+├─ public/           샘플 데이터 · 엑셀 템플릿
+├─ sync/             동기화 API (Cloudflare Workers + D1)
+└─ docs/             기능 검토 문서
 ```
 
 ---
@@ -117,8 +146,11 @@ ExpenseTracker/
 
 - **Nuxt 3** (SPA 모드) · **Vue 3** · **TypeScript**
 - **Tailwind CSS** (Pretendard 웹폰트)
-- **Chart.js** + **vue-chartjs**
+- **Chart.js** + **vue-chartjs**, **ECharts** (수입지출 흐름 Sankey)
 - **SheetJS (xlsx)** — 브라우저에서 .xlsx / .xls / .csv 파싱
+- **qrcode** — 동기화 접속 QR
+- **Web Crypto API** — 동기화 데이터 E2E 암호화
+- **Cloudflare Workers + D1** — 동기화 서버
 
 ---
 
