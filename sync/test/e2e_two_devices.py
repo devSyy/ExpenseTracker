@@ -113,7 +113,7 @@ with sync_playwright() as p:
     assert sorted(x['id'] for x in ls(C, 'transactions:income-expense:v1')) == ['ie-1', 'ie-2']
     ok('C 접속 QR 링크 → 주소에서 비밀값 제거, 자동 입력, 합치기 참여')
 
-    # ── 접속 정보 재표시 30초 자동 숨김
+    # ── 접속 정보 재표시 60초 자동 숨김
     A.get_by_role('button', name='접속 정보 보기').click()
     expect(A.locator('.access')).to_be_visible()
     expect(A.locator('.access')).to_contain_text('초 후 자동으로 숨깁니다')

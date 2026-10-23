@@ -37,7 +37,7 @@ async function showAccess(autoHide: boolean) {
   const qr = await QRCode.toString(a.link, { type: 'svg', margin: 1, errorCorrectionLevel: 'M' })
   access.value = { ...a, qr }
   if (revealTimer) clearInterval(revealTimer)
-  revealLeft.value = autoHide ? 30 : 0
+  revealLeft.value = autoHide ? 60 : 0
   if (autoHide) {
     revealTimer = setInterval(() => {
       if (--revealLeft.value <= 0) hideAccess()
