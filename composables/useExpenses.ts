@@ -778,6 +778,23 @@ function costTypeForCategory(category: Category): CostType {
 }
 
 /**
+ * 카테고리를 바꾼 거래를 돌려준다. 거래 카테고리를 바꾸는 편집 경로는 모두 이 함수를 지난다.
+ *  - 구분(고정비/변동비)은 새 카테고리 설정을 따른다.
+ *  - 수입 거래의 '지출 계산 제외'는 사용자가 켠 것이 아니라 enforceIncomeExclusion이 강제로 켠 것이므로,
+ *    수입이 아닌 카테고리로 옮기면 함께 푼다. 그대로 두면 지출·저축 어디에도 집계되지 않는다
+ *    (예: 수입 → 저축 카테고리로 바꾸고 저장해도 대시보드 저축 구성에 나타나지 않던 문제).
+ *    환불 자동 제외(autoExcludeApplied)로 켜진 것은 그대로 둔다.
+ */
+function withCategory<T extends Transaction>(t: T, category: Category): T {
+  const tax = useTaxonomies()
+  const next: T = { ...t, category, costType: costTypeForCategory(category) }
+  if (t.excluded === true && !t.autoExcludeApplied && tax.isIncomeCategory(t.category) && !tax.isIncomeCategory(category)) {
+    next.excluded = false
+  }
+  return next
+}
+
+/**
  * 설정에서 카테고리의 '고정비' 체크가 바뀌면 그 카테고리 거래의 구분도 즉시 따라간다.
  * 이름이 바뀌거나 새로 생긴 카테고리는 비교 대상이 아니므로(체크 변화가 아님) 거래의 구분을 건드리지 않는다.
  */
@@ -832,7 +849,8 @@ function updateTransaction(id: string, patch: EditablePatch): boolean {
   const idx = transactions.value.findIndex((t) => t.id === id)
   if (idx === -1) return false
   const next = transactions.value.slice()
-  next[idx] = { ...next[idx], ...patch }
+  const { category, ...rest } = patch
+  next[idx] = { ...(category && category !== next[idx].category ? withCategory(next[idx], category) : next[idx]), ...rest }
   propagateToIncomeExpense(transactions.value, next)
   transactions.value = next
   return true
@@ -842,7 +860,11 @@ function updateByDescription(description: string, patch: EditablePatch): number 
   if (!description) return 0
   let count = 0
   const next = transactions.value.map((t) => {
-    if (t.description === description) { count++; return { ...t, ...patch } }
+    if (t.description === description) {
+      count++
+      const { category, ...rest } = patch
+      return { ...(category && category !== t.category ? withCategory(t, category) : t), ...rest }
+    }
     return t
   })
   if (count > 0) { propagateToIncomeExpense(transactions.value, next); transactions.value = next }
@@ -879,7 +901,7 @@ function withMappedCategory<T extends Transaction>(t: T): T {
   if (!mappingAppliesTo(t)) return t
   const mapped = mappedCategoryOf(t.paymentMethod)
   if (!mapped || mapped === t.category) return t
-  return { ...t, category: mapped, costType: costTypeForCategory(mapped) }
+  return withCategory(t, mapped)
 }
 
 /**
@@ -929,11 +951,7 @@ function updatePaymentMethod(id: string, paymentMethod: PaymentMethod): PaymentU
   const snapshot = transactions.value
   try {
     const arr = snapshot.slice()
-    arr[idx] = {
-      ...current,
-      paymentMethod: name,
-      ...(nextCategory ? { category: nextCategory, costType: costTypeForCategory(nextCategory) } : {})
-    }
+    arr[idx] = { ...(nextCategory ? withCategory(current, nextCategory) : current), paymentMethod: name }
     propagateToIncomeExpense(snapshot, arr)
     transactions.value = arr
     return { ok: true, paymentMethod: name, category: nextCategory }
@@ -1217,7 +1235,7 @@ function updateCategoryScoped(id: string, category: Category, scope: UpdateScope
       const inScope = scope === 'single' ? t.id === id : isRelated(t, target)
       if (!inScope || t.category === name) return t
       updated++
-      return { ...t, category: name, costType: costTypeForCategory(name) }
+      return withCategory(t, name)
     })
     if (updated > 0) { propagateToIncomeExpense(snapshot, next); transactions.value = next }
     return { ok: true, scope, updated, category: name, description: target.description }
@@ -1239,7 +1257,7 @@ function updateCategoryMany(ids: readonly string[], category: Category): number 
   const next = transactions.value.map((t) => {
     if (!targets.has(t.id) || t.category === name) return t
     count++
-    return { ...t, category: name, costType: costTypeForCategory(name) }
+    return withCategory(t, name)
   })
   if (count > 0) { propagateToIncomeExpense(transactions.value, next); transactions.value = next }
   return count
@@ -1249,7 +1267,7 @@ function remapCategory(from: Category, to: Category): number {
   if (from === to) return 0
   let count = 0
   const next = transactions.value.map((t) => {
-    if (t.category === from) { count++; return { ...t, category: to, costType: costTypeForCategory(to) } }
+    if (t.category === from) { count++; return withCategory(t, to) }
     return t
   })
   if (count > 0) transactions.value = next
@@ -1276,7 +1294,7 @@ function reapplyDescriptionRules(): number {
     // "출금 내역"/"입금 내역" 거래의 카테고리를 바꿔 저장해도 '입출금'으로 되돌아갔다)
     if (t.category !== '기타') return t
     const newCat = classifyCategory(t.category, t.description)
-    if (newCat !== t.category) { changed++; return { ...t, category: newCat, costType: costTypeForCategory(newCat) } }
+    if (newCat !== t.category) { changed++; return withCategory(t, newCat) }
     return t
   })
   if (changed > 0) transactions.value = next
