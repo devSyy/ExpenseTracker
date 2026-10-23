@@ -146,10 +146,37 @@ function enforceIncomeExclusion(): void {
   }
 }
 
+/**
+ * 저축 거래의 "지출 계산 제외" 플래그는 환불 자동 제외(autoExcludeApplied)로 켜진 경우에만 유지한다.
+ *
+ * 저축은 지출 합계에 원래 들어가지 않으므로 거래내역에서 저축 행의 제외 체크박스는 비활성이다.
+ * 그런데 지출(직접 제외)·수입(강제 제외)이던 거래를 저축 카테고리로 옮기면 그때의 플래그가 남아
+ * 대시보드 저축 구성·저축 비율에서 빠지고, 사용자는 그 표시를 풀 방법이 없다.
+ * 카테고리 변경 경로·설정의 유형 변경·이미 저장된 데이터 모두를 덮도록 한 곳에서 정규화한다 (멱등).
+ */
+let releasingSavingsExclusion = false
+function releaseSavingsExclusion(): void {
+  if (releasingSavingsExclusion) return
+  releasingSavingsExclusion = true
+  try {
+    const tax = useTaxonomies()
+    let changed = 0
+    const next = transactions.value.map((t) => {
+      if (t.excluded !== true || t.autoExcludeApplied) return t
+      if (tax.categoryType(t.category) !== '저축') return t
+      changed++
+      return { ...t, excluded: false }
+    })
+    if (changed > 0) transactions.value = next
+  } finally {
+    releasingSavingsExclusion = false
+  }
+}
+
 // 거래가 바뀌거나(업로드·편집·로드) 카테고리 유형이 바뀔 때마다 정규화한다.
 watch(
   [transactions, () => useTaxonomies().categories.value],
-  () => enforceIncomeExclusion(),
+  () => { enforceIncomeExclusion(); releaseSavingsExclusion() },
   { flush: 'sync', immediate: true }
 )
 
