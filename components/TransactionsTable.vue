@@ -92,14 +92,22 @@ function clearCategoryChips() {
 
 // 칩으로 노출할 카테고리: 활성 + 현재 filtered에 등장한 항목만(빈 카테고리는 노이즈가 됨).
 // 각 칩에 표시할 카운트도 함께 계산.
-const categoryChips = computed<Array<{ name: string; count: number }>>(() => {
+// tone: 대시보드 수입·지출·저축 구성 패널과 같은 색(파랑·장미·청록). 이체·충전은 중립(회색).
+type ChipTone = 'in' | 'out' | 'sav' | 'neutral'
+function chipTone(name: string): ChipTone {
+  if (isIncomeCategory(name)) return 'in'
+  if (isSavingsCategory(name)) return 'sav'
+  if (isTransferCategory(name) || isChargeCategory(name)) return 'neutral'
+  return 'out'
+}
+const categoryChips = computed<Array<{ name: string; count: number; tone: ChipTone }>>(() => {
   const counts = new Map<string, number>()
   for (const t of filteredAll.value) {
     counts.set(t.category, (counts.get(t.category) ?? 0) + 1)
   }
   return visibleCategoryNames.value
     .filter((c) => counts.has(c))
-    .map((c) => ({ name: c, count: counts.get(c) ?? 0 }))
+    .map((c) => ({ name: c, count: counts.get(c) ?? 0, tone: chipTone(c) }))
     .sort((a, b) => b.count - a.count)
 })
 
@@ -1138,7 +1146,7 @@ function saveMetaNote(v: string) {
         v-for="c in categoryChips"
         :key="c.name"
         type="button"
-        :class="['cat-chip', selectedCategories.has(c.name) ? 'cat-chip-active' : '']"
+        :class="['cat-chip', `cat-chip-${c.tone}`, selectedCategories.has(c.name) ? 'cat-chip-active' : '']"
         @click="toggleCategoryChip(c.name)"
         :title="`${c.name} · ${c.count.toLocaleString('ko-KR')}건`"
       >
@@ -1961,6 +1969,25 @@ function saveMetaNote(v: string) {
   border-color: rgb(15 23 42);
   color: #fff;
 }
+/* 유형별 칩 색 — 대시보드 수입(blue)·지출(rose)·저축(teal) 구성 패널과 같은 계열 */
+.cat-chip-in { background: rgb(239 246 255); border-color: rgb(219 234 254); color: rgb(30 58 138); }
+.cat-chip-in:hover { background: rgb(219 234 254); border-color: rgb(147 197 253); color: rgb(30 58 138); }
+.cat-chip-in .cat-chip-count { background: rgb(219 234 254); color: rgb(29 78 216); }
+.cat-chip-in.cat-chip-active,
+.cat-chip-in.cat-chip-active:hover { background: rgb(59 130 246); border-color: rgb(59 130 246); color: #fff; }
+
+.cat-chip-out { background: rgb(255 241 242); border-color: rgb(255 228 230); color: rgb(136 19 55); }
+.cat-chip-out:hover { background: rgb(255 228 230); border-color: rgb(253 164 175); color: rgb(136 19 55); }
+.cat-chip-out .cat-chip-count { background: rgb(255 228 230); color: rgb(190 18 60); }
+.cat-chip-out.cat-chip-active,
+.cat-chip-out.cat-chip-active:hover { background: rgb(244 63 94); border-color: rgb(244 63 94); color: #fff; }
+
+.cat-chip-sav { background: rgb(240 253 250); border-color: rgb(204 251 241); color: rgb(19 78 74); }
+.cat-chip-sav:hover { background: rgb(204 251 241); border-color: rgb(94 234 212); color: rgb(19 78 74); }
+.cat-chip-sav .cat-chip-count { background: rgb(204 251 241); color: rgb(15 118 110); }
+.cat-chip-sav.cat-chip-active,
+.cat-chip-sav.cat-chip-active:hover { background: rgb(13 148 136); border-color: rgb(13 148 136); color: #fff; }
+
 .cat-chip-count {
   display: inline-block;
   min-width: 18px;
