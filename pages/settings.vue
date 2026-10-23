@@ -67,7 +67,8 @@ const {
   countByPayment,
   remapCategory,
   remapPayment,
-  exportSnapshot
+  exportSnapshot,
+  applyPaymentMappingToExisting
 } = useExpenses()
 
 // 지역화폐(선불 자산) — 결제수단 행에서 카드 연결을 바로 토글할 수 있게 한다 (연결의 단일 소스는 자산 쪽)
@@ -238,7 +239,15 @@ function colorChoices(name: string): string[] {
 //
 // 태그는 이 결제수단으로 나간 돈의 성격을, 매핑은 "그 결제수단이 선택되면 어떤 카테고리로
 // 배정할지"를 정한다. 매핑은 태그별로 따로 보관되므로 태그를 바꿔도 반대쪽 매핑은 남아 있다.
-// 태그·매핑 변경은 **기존 거래를 바꾸지 않는다** — 앞으로 결제수단이 선택될 때부터 적용된다.
+// 매핑이 생기거나 바뀌면(매핑 지정, 태그 전환으로 다른 매핑이 적용) 그 결제수단의 **기존 거래에도 반영**한다.
+// 대상은 지출·저축 유형 거래뿐이고 수입·이체·환불 거래는 두며, 저장은 거래내역의 '저장'으로 한다.
+// 매핑을 해제하면 앞으로의 자동 배정만 멈추고 이미 바뀐 거래는 그대로 둔다.
+
+/** 매핑을 기존 거래에 반영하고 안내 문구 꼬리를 돌려준다 */
+function backfillNote(name: string): string {
+  const n = applyPaymentMappingToExisting([name])
+  return n > 0 ? ` · 기존 거래 ${n.toLocaleString('ko-KR')}건에 반영 (거래내역에서 저장 필요)` : ''
+}
 
 function onChangePaymentTag(name: string, tag: PaymentTag) {
   if (paymentTag(name) === tag) return
@@ -247,7 +256,7 @@ function onChangePaymentTag(name: string, tag: PaymentTag) {
   notify(
     'ok',
     mapped
-      ? `'${name}' → ${tag} 태그로 변경됨 · 매핑 카테고리 ${mapped}`
+      ? `'${name}' → ${tag} 태그로 변경됨 · 매핑 카테고리 ${mapped}${backfillNote(name)}`
       : `'${name}' → ${tag} 태그로 변경됨 (매핑된 카테고리 없음)`
   )
 }
@@ -260,7 +269,7 @@ function onChangePaymentCategoryMap(name: string, value: string) {
   notify(
     'ok',
     value
-      ? `'${name}'(${tag}) → 카테고리 '${value}' 매핑됨 · 이후 이 결제수단을 선택하면 자동 배정됩니다`
+      ? `'${name}'(${tag}) → 카테고리 '${value}' 매핑됨${backfillNote(name)}`
       : `'${name}'(${tag}) 카테고리 매핑 해제됨`
   )
 }
@@ -1175,8 +1184,8 @@ const consumptionPaymentCount = computed(() => payments.value.length - savingsPa
 
             <!--
               2행: 카테고리 매핑.
-              현재 태그에 매핑된 카테고리를 고르면, 이후 이 결제수단이 선택된 거래에
-              그 카테고리가 자동 배정된다. 매핑은 태그별로 따로 보관된다.
+              현재 태그에 매핑된 카테고리를 고르면, 이 결제수단의 기존 지출·저축 거래와
+              이후 이 결제수단이 선택된 거래에 그 카테고리가 배정된다. 매핑은 태그별로 따로 보관된다.
             -->
             <div class="rw-map">
               <label class="text-[11px] text-slate-500 whitespace-nowrap">
@@ -1302,9 +1311,9 @@ const consumptionPaymentCount = computed(() => payments.value.length - savingsPa
         <li>고정비 체크는 새로 입력되거나 자동 분류되는 거래의 기본값에 영향을 주지만, 이미 입력된 거래의 구분 값을 강제로 바꾸지는 않습니다.</li>
         <li><b>수입 / 지출</b> 유형은 그 카테고리를 사용하는 <b>모든 거래</b>에 즉시 적용됩니다. 수입 카테고리의 거래는 지출 합계·차트에서 빠지고 수입으로 집계됩니다. 기존 카테고리는 모두 <b>지출</b>로 유지됩니다.</li>
         <li><b>결제수단 태그(소비 / 저축)</b>는 그 결제수단으로 나간 돈의 성격을 표시합니다. 태그는 합계·차트 계산 규칙을 바꾸지 않습니다 — 수입/지출 집계는 여전히 카테고리 유형이 결정합니다. 기존 결제수단은 모두 <b>소비</b>로 유지됩니다.</li>
-        <li><b>카테고리 매핑</b>을 지정하면 그 결제수단이 선택된 거래에 매핑 카테고리가 자동 배정됩니다. 적용 시점은 ① 거래내역에서 결제수단을 바꿀 때 ② 거래를 수기로 추가할 때 ③ 엑셀·CSV를 업로드할 때입니다. 매핑을 지정하지 않으면 아무 것도 자동으로 바뀌지 않습니다.</li>
+        <li><b>카테고리 매핑</b>을 지정하면 그 결제수단이 선택된 거래에 매핑 카테고리가 자동 배정됩니다. 적용 시점은 ① 매핑을 지정하거나 태그를 바꿔 매핑이 달라질 때 — 그 결제수단의 기존 거래에 바로 반영 ② 거래내역에서 결제수단을 바꿀 때 ③ 거래를 수기로 추가할 때 ④ 엑셀·CSV를 업로드할 때입니다. 매핑을 지정하지 않으면 아무 것도 자동으로 바뀌지 않습니다.</li>
         <li>매핑은 <b>태그별로 따로</b> 보관됩니다. 소비/저축 태그를 바꾸면 그 태그에 저장된 매핑이 적용되며, 반대쪽 매핑 값은 그대로 남아 있습니다.</li>
-        <li>자동 배정은 거래의 기존 카테고리를 덮어씁니다. 단 <b>'{{ REFUND_CATEGORY_LABEL }}' 거래는 제외</b>되며, 이미 저장된 거래의 카테고리는 결제수단을 다시 선택하지 않는 한 바뀌지 않습니다.</li>
+        <li>자동 배정은 거래의 기존 카테고리를 덮어씁니다. 단 <b>'{{ REFUND_CATEGORY_LABEL }}' 거래는 제외</b>되며, 기존 거래에 반영할 때는 <b>수입·이체·충전 거래도 그대로</b> 둡니다(같은 계좌로 들어온 급여 등). 반영된 변경은 거래내역에서 <b>저장</b>해야 남고, 매핑을 해제해도 이미 바뀐 거래는 되돌리지 않습니다.</li>
         <li>이 페이지에서 변경한 목록은 브라우저(localStorage)에 저장되어 새로고침 후에도 유지됩니다.</li>
       </ul>
     </section>

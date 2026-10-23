@@ -29,6 +29,7 @@ import type {
   Transaction
 } from '~/utils/types'
 import { localOnly } from '~/utils/syncEngine'
+import { storage } from '~/utils/storage'
 
 interface Filters {
   year: 'all' | number
@@ -946,6 +947,46 @@ export function applyPaymentMappings<T extends Transaction>(txs: T[]): T[] {
   return changed > 0 ? next : txs
 }
 
+/**
+ * 이미 있는 거래에 결제수단 매핑을 소급 적용할 때의 대상인지.
+ * 결제수단을 직접 고를 때와 달리 사용자가 거래를 하나하나 보지 않으므로 더 보수적으로 고른다:
+ * 지출·저축 유형 거래만 바꾸고, 수입·이체·충전 거래는 두며(예: 같은 계좌로 들어온 급여가 '적금'이 되지 않게),
+ * '환불' 거래도 건드리지 않는다.
+ */
+function backfillAppliesTo(t: Transaction): boolean {
+  if (!mappingAppliesTo(t)) return false
+  const type = useTaxonomies().categoryType(t.category)
+  return type === '지출' || type === '저축'
+}
+
+/**
+ * 설정에서 매핑한 카테고리를 그 결제수단의 기존 거래에 반영한다.
+ * names를 주면 그 결제수단만, 생략하면 매핑이 있는 모든 결제수단이 대상이다. 바뀐 건수를 돌려준다.
+ * 저장은 다른 편집과 같이 거래내역의 '저장'으로 한다.
+ */
+function applyPaymentMappingToExisting(names?: readonly PaymentMethod[]): number {
+  const only = names ? new Set(names) : null
+  let count = 0
+  const next = transactions.value.map((t) => {
+    if (only && !only.has(t.paymentMethod)) return t
+    if (!backfillAppliesTo(t)) return t
+    const m = withMappedCategory(t)
+    if (m !== t) count++
+    return m
+  })
+  if (count > 0) { propagateToIncomeExpense(transactions.value, next); transactions.value = next }
+  return count
+}
+
+// 소급 적용이 생기기 전에 만들어 둔 매핑도 기존 거래에 한 번 반영한다 (이 브라우저에서 1회).
+// 이후로는 매핑을 바꿀 때마다 설정 화면이 applyPaymentMappingToExisting을 부르므로 다시 돌 필요가 없다.
+// 거래가 아직 없으면(첫 방문·동기화 전) 표시를 남기지 않아 데이터가 생긴 뒤에 적용된다.
+const MAPPING_BACKFILL_KEY = 'expense:migr:payment-mapping-backfill:v1'
+if (typeof window !== 'undefined' && !storage.has(MAPPING_BACKFILL_KEY) && transactions.value.length > 0) {
+  applyPaymentMappingToExisting()
+  storage.set(MAPPING_BACKFILL_KEY, true)
+}
+
 export interface PaymentUpdateResult {
   ok: boolean
   paymentMethod?: PaymentMethod
@@ -1629,6 +1670,7 @@ export function useExpenses() {
     updateByDescription,
     updatePaymentMethod,
     mappedCategoryOf,
+    applyPaymentMappingToExisting,
     applyPaymentMappings,
     isRelated,
     relatedTransactions,
