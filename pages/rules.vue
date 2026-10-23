@@ -154,12 +154,25 @@ function createFromMerchant(g: UnclassifiedMerchant) {
 const shown = computed(() => (showAll.value ? plan.value : plan.value.slice(0, 12)))
 const descOf = (id: string) => transactions.value.find((t) => t.id === id)?.description ?? ''
 
+// 적용할 거래 선택 — 체크를 해제한 거래만 기억한다 (새로 생긴 대기 거래는 기본 선택)
+const excluded = ref(new Set<string>())
+const selected = computed(() => plan.value.filter((c) => !excluded.value.has(c.id)))
+const allSelected = computed(() => plan.value.length > 0 && selected.value.length === plan.value.length)
+const someSelected = computed(() => selected.value.length > 0 && !allSelected.value)
+function toggleOne(id: string) {
+  const s = new Set(excluded.value)
+  if (s.has(id)) s.delete(id); else s.add(id)
+  excluded.value = s
+}
+function toggleAll() { excluded.value = allSelected.value ? new Set(plan.value.map((c) => c.id)) : new Set() }
+
 function onApply() {
-  if (plan.value.length === 0) return
-  if (!window.confirm(`${plan.value.length}건의 카테고리를 변경할까요?\n거래내역의 '저장'을 눌러야 영구 저장됩니다.`)) return
+  const list = selected.value
+  if (list.length === 0) return
+  if (!window.confirm(`${list.length}건의 카테고리를 변경할까요?\n거래내역의 '저장'을 눌러야 영구 저장됩니다.`)) return
   const hits = new Map<string, number>()
   let n = 0
-  for (const c of plan.value) {
+  for (const c of list) {
     const patch: { category?: string; paymentMethod?: string; costType?: '고정비' | '변동비' } = {}
     if (c.to !== c.from) { patch.category = c.to; patch.costType = tax.isFixedCategory(c.to) ? '고정비' : '변동비' }
     if (c.paymentMethod) patch.paymentMethod = c.paymentMethod
@@ -398,16 +411,26 @@ function onApply() {
           <h3 class="font-bold text-slate-900">이미 있는 거래에 적용</h3>
           <p class="text-xs text-slate-500 mt-0.5">기본은 카테고리가 '기타'(미분류)인 거래만 바꿉니다. 직접 고른 카테고리나 환불 거래는 건드리지 않습니다.</p>
         </div>
-        <button type="button" class="x-btn-primary" :disabled="plan.length === 0" @click="onApply">{{ plan.length }}건 적용</button>
+        <button type="button" class="x-btn-primary" :disabled="selected.length === 0" data-test="apply-btn" @click="onApply">{{ selected.length }}건 적용</button>
       </div>
       <label class="inline-flex items-center gap-2 text-sm text-slate-700 mt-3"><input v-model="overwrite" type="checkbox" class="rounded border-slate-300 text-brand-600" /> 이미 분류된 거래도 규칙대로 덮어쓰기 <span class="text-xs text-amber-600">(환불 제외)</span></label>
       <div v-if="plan.length === 0" class="x-empty !py-6">{{ rules.length === 0 ? '규칙을 먼저 등록하세요.' : '적용할 거래가 없습니다.' }}</div>
       <template v-else>
         <ul class="mt-3 divide-y divide-slate-100 text-sm rounded-xl border border-slate-200 px-3">
-          <li v-for="c in shown" :key="c.id" class="py-2 flex items-center gap-3">
+          <li class="py-2 flex items-center gap-3 bg-slate-50/60 -mx-3 px-3 rounded-t-xl">
+            <label class="inline-flex items-center gap-2 text-xs font-bold text-slate-600 cursor-pointer">
+              <input type="checkbox" :checked="allSelected" :indeterminate="someSelected" class="rounded border-slate-300 text-brand-600" aria-label="전체 선택" data-test="apply-all" @change="toggleAll" />
+              전체 선택
+            </label>
+            <span class="text-xs text-slate-500">{{ selected.length }} / {{ plan.length }}건 선택</span>
+          </li>
+          <li v-for="c in shown" :key="c.id" class="py-2">
+            <label class="flex items-center gap-3 cursor-pointer" :class="excluded.has(c.id) ? 'opacity-50' : ''">
+            <input type="checkbox" :checked="!excluded.has(c.id)" class="rounded border-slate-300 text-brand-600 shrink-0" :aria-label="descOf(c.id) + ' 적용'" data-test="apply-row" @change="toggleOne(c.id)" />
             <span class="flex-1 min-w-0 truncate text-slate-700">{{ descOf(c.id) }}</span>
             <span class="x-chip line-through opacity-60">{{ c.from }}</span><span class="text-slate-400">→</span><span class="x-chip !bg-brand-50 !text-brand-700">{{ c.to }}</span>
             <span class="text-[11px] text-slate-400 hidden sm:inline truncate max-w-[10rem]">{{ c.rule.keyword }}</span>
+            </label>
           </li>
         </ul>
         <button v-if="plan.length > 12" type="button" class="x-btn-sm mt-2" @click="showAll = !showAll">{{ showAll ? '접기' : `${plan.length - 12}건 더 보기` }}</button>
