@@ -81,6 +81,8 @@ const joinId = ref('')
 const joinKey = ref('')
 const joinMode = ref<'replace' | 'merge'>('replace')
 const joinError = ref('')
+// 참여 중에는 화면 전체를 덮어 다른 조작을 막는다 (받은 데이터를 반영하는 동안 편집이 끼어들지 않도록)
+const joining = ref(false)
 
 watch(pendingJoin, (v) => {
   if (!v) return
@@ -157,6 +159,7 @@ async function onJoin() {
       !window.confirm('이 기기의 거래·설정이 서버 데이터로 바뀝니다. 계속할까요?')) return
 
   busy.value = true
+  joining.value = true
   try {
     await joinSpace(id, check.key, joinMode.value)
     joinOpen.value = false
@@ -167,6 +170,7 @@ async function onJoin() {
     joinError.value = errorText(e)
   } finally {
     busy.value = false
+    joining.value = false
   }
 }
 
@@ -425,6 +429,15 @@ function errorText(e: unknown): string {
         </div>
       </div>
     </template>
+
+    <!-- 참여 진행 중 — 화면 전체 DIM + 로딩 서클 -->
+    <Teleport to="body">
+      <div v-if="joining" class="join-dim" role="status" aria-live="assertive">
+        <div class="join-spinner" aria-hidden="true" />
+        <p class="join-dim-title">공간에 참여하는 중…</p>
+        <p class="join-dim-sub">서버 데이터를 받아 이 기기에 반영하고 있습니다. 창을 닫지 마세요.</p>
+      </div>
+    </Teleport>
   </section>
 </template>
 
@@ -472,6 +485,24 @@ function errorText(e: unknown): string {
 .held { @apply rounded-lg border border-amber-300 bg-amber-50 p-3 mb-3; }
 .connected { @apply flex items-center justify-between gap-3 flex-wrap; }
 .error-line { @apply text-xs text-rose-700; }
+
+/* 참여 진행 중 오버레이 — 사이드바(30)·스크롤 버튼(40)·토스트(50)보다 위 */
+.join-dim {
+  position: fixed; inset: 0; z-index: 60;
+  @apply flex flex-col items-center justify-center gap-3.5 px-4 text-center;
+  background: rgb(15 23 42 / 0.55);
+  cursor: progress;
+}
+.join-spinner {
+  @apply w-12 h-12 rounded-full;
+  border: 5px solid theme('colors.brand.200');
+  border-top-color: theme('colors.brand.600');
+  animation: join-spin 0.8s linear infinite;
+}
+.join-dim-title { @apply bg-white text-brand-800 text-sm font-semibold px-3.5 py-1.5 rounded-full; }
+.join-dim-sub { @apply text-white text-xs; }
+@keyframes join-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .join-spinner { animation-duration: 2.4s; } }
 
 .btn-primary { @apply px-3 py-1.5 rounded-md bg-brand-600 text-white text-sm font-medium hover:bg-brand-700 disabled:opacity-50; }
 .btn-secondary { @apply px-3 py-1.5 rounded-md border border-slate-300 bg-white text-slate-700 text-sm font-medium hover:bg-slate-50 disabled:opacity-50; }
