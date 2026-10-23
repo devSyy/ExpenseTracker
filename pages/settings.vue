@@ -68,7 +68,9 @@ const {
   remapCategory,
   remapPayment,
   exportSnapshot,
-  applyPaymentMappingToExisting
+  applyPaymentMappingToExisting,
+  transactions,
+  reset: resetTransactions
 } = useExpenses()
 
 // 지역화폐(선불 자산) — 결제수단 행에서 카드 연결을 바로 토글할 수 있게 한다 (연결의 단일 소스는 자산 쪽)
@@ -333,6 +335,14 @@ function onResetAll() {
   if (!window.confirm('카테고리와 결제수단 목록을 기본값으로 초기화할까요?\n현재 거래에 적용된 카테고리/결제수단 값 자체는 변경되지 않습니다.')) return
   resetToDefaults()
   notify('ok', '기본값으로 초기화됨')
+}
+
+// ── 거래내역 초기화 ──
+function onResetTransactions() {
+  const count = transactions.value.length
+  if (!window.confirm(`저장된 거래내역 ${count}건을 모두 삭제할까요?\n이 작업은 되돌릴 수 없습니다. 필요하면 먼저 JSON으로 백업해 두세요.`)) return
+  resetTransactions()
+  notify('ok', `거래내역 ${count}건 초기화됨`)
 }
 
 // ── 가시성 토글 ──
@@ -1298,6 +1308,26 @@ const consumptionPaymentCount = computed(() => payments.value.length - savingsPa
     </section>
 
     <BackupAutomationPanel />
+
+    <!-- 거래내역 초기화 -->
+    <section class="card">
+      <div class="flex items-center justify-between flex-wrap gap-2">
+        <div>
+          <h3 class="font-semibold text-slate-900">거래내역 초기화</h3>
+          <p class="text-xs text-slate-500 mt-0.5">
+            저장된 거래내역({{ transactions.length }}건)을 모두 삭제합니다. 카테고리·결제수단 등 다른 데이터는 그대로 유지됩니다.
+          </p>
+        </div>
+        <button
+          type="button"
+          class="px-3 py-1.5 rounded-md border border-rose-300 bg-white text-rose-600 text-sm font-medium hover:bg-rose-50 disabled:opacity-40 disabled:cursor-not-allowed"
+          :disabled="transactions.length === 0"
+          @click="onResetTransactions"
+        >
+          거래내역 초기화
+        </button>
+      </div>
+    </section>
 
     <!-- 안내 박스 -->
     <section class="card bg-slate-50 border-slate-200">
