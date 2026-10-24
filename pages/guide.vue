@@ -1,50 +1,12 @@
 <script setup lang="ts">
 // 사용법 페이지 — 정적 안내. 데이터 로직 없음.
-// 보기 두 가지: '한눈에 보기'(미니 화면 일러스트 + 한 줄 설명)와 '자세히 보기'(단계별 설명).
+// 한 페이지 구성: 시작 방법(엑셀 / 직접 입력 두 갈래) → 매달 루틴 → 단계별 설명 → 백업·동기화 → 자주 묻는 질문.
+// 데스크톱은 왼쪽 고정 목차(현재 위치 표시), 모바일은 상단 가로 목차. 상단 검색은 단계·백업·질문을 거르고 강조한다.
 // 단계는 groups(시작하기 · 정리·자동화 · 분석·계획 · 자산·일정)로 묶어 선언하고, 번호는 순서대로 매긴다.
-// 일부 단계(family · taxonomy · transactions)만 화면 예시(와이어프레임)를 곁들인다.
-import { nextTick, ref, watch } from 'vue'
+// alt가 있는 단계(엑셀 업로드 A / 직접 입력 B)는 같은 번호를 나눠 쓰는 갈래다.
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 
 useHead({ title: '사용법' })
-
-// ── 보기 전환 (마지막 선택을 이 브라우저에 기억) ──
-type View = 'summary' | 'detail'
-const VIEW_KEY = 'expense:guide:view'
-const view = ref<View>((() => {
-  try { return localStorage.getItem(VIEW_KEY) === 'detail' ? 'detail' : 'summary' } catch { return 'summary' }
-})())
-watch(view, (v) => { try { localStorage.setItem(VIEW_KEY, v) } catch { /* 저장 불가 환경 — 이번 세션만 쓴다 */ } })
-
-/** 요약 카드를 누르면 자세히 보기의 해당 단계로 이동 */
-async function goDetail(id: string) {
-  view.value = 'detail'
-  await nextTick()
-  document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-}
-
-// ── 한눈에 보기 ── id는 자세히 보기의 단계 id와 같다 (shot = 미니 일러스트 종류)
-interface SummaryCard { id: string; title: string; short: string }
-const startCards: SummaryCard[] = [
-  { id: 'family', title: '가족 선택', short: '체크한 가족만 합산돼요' },
-  { id: 'taxonomy', title: '분류 정하기', short: '카테고리 유형 · 고정비 설정' },
-  { id: 'upload', title: '엑셀 올리기', short: '올리면 자동으로 분류돼요' },
-  { id: 'transactions', title: '확인하고 저장', short: '틀린 분류 고치고 [저장]' }
-]
-const monthlyCards: SummaryCard[] = [
-  { id: 'data-check', title: '데이터 점검', short: '이체 · 급여 · 빠진 달 찾기' },
-  { id: 'report', title: '월 리포트', short: '지난달과 비교하고 마감' },
-  { id: 'spending-goals', title: '지출 목표', short: '예산 대비 얼마 썼나' }
-]
-const extraTiles: SummaryCard[] = [
-  { id: 'income-expense', title: '수입/지출', short: '엑셀 없이 직접 입력' },
-  { id: 'rules', title: '분류 규칙', short: '가맹점 → 카테고리 자동' },
-  { id: 'recurring', title: '정기 거래', short: '월세 · 구독 자동 입력' },
-  { id: 'tags', title: '태그', short: '여행 · 경조사 묶어 보기' },
-  { id: 'assets-overview', title: '자산', short: '예적금 · 대출 · 카드' },
-  { id: 'savings-goals', title: '저축 목표', short: '언제까지 얼마 모을지' },
-  { id: 'car-plan', title: '차량 구매', short: '구매 방식별 총비용' },
-  { id: 'schedule', title: '일정', short: '계약 · 기념일 · 캘린더' }
-]
 
 interface Step {
   id: string
@@ -54,6 +16,8 @@ interface Step {
   lead: string
   points: string[]
   tip?: string
+  /** 같은 번호를 나눠 쓰는 갈래 표시 ('A' | 'B') */
+  alt?: string
 }
 
 interface Group {
@@ -65,59 +29,74 @@ interface Group {
 
 const groups: Group[] = [
   {
-    id: 'start', title: '시작하기', desc: '처음 한 번 설정하고, 매달 업로드 → 거래내역 정리를 반복합니다.',
+    id: 'start', title: '시작하기', desc: '처음 한 번 준비하고, 엑셀을 올리거나 직접 입력한 뒤 거래내역에서 확인·저장합니다.',
     steps: [
       {
         id: 'family', title: '가족 설정', path: '사이드바 상단 · 가족 관리', to: '/family',
         lead: '가계부를 가족 구성원별로 따로 저장하고, 체크된 구성원만 합산해서 보여줍니다.',
         points: [
           '체크박스: 체크된 구성원의 데이터가 대시보드·수입/지출·카드 등에 합산됩니다.',
-          '주(主) 멤버: 이름을 누르면 지정됩니다(주 배지). 엑셀 업로드와 신규 입력이 이 멤버에게 저장됩니다.',
+          '주(主) 멤버: 이름을 누르면 지정됩니다(주 배지). 엑셀 업로드와 직접 입력한 거래가 이 멤버에게 저장됩니다.',
           '사이드바의 가족 이름을 눌러 바로 수정할 수 있습니다 (Enter 저장 · Esc 취소).',
           '전체 링크: 모든 구성원을 한 번에 활성화합니다.'
         ],
-        tip: '선택된 구성원이 0명이면 업로드가 비활성화됩니다.'
+        tip: '선택된 구성원이 0명이면 업로드가 비활성화되고 거래내역 표도 숨겨집니다.'
       },
       {
         id: 'taxonomy', title: '카테고리 · 결제수단 설정', path: '설정', to: '/settings',
         lead: '모든 집계의 기준이 되는 분류표입니다. 한 번 정해두면 모든 메뉴에 똑같이 적용됩니다.',
         points: [
-          '유형: 지출 / 수입 / 이체 / 저축 / 충전. 유형이 집계 위치를 결정합니다. 엑셀의 "타입" 열이 있으면 새 카테고리의 유형을 그 값으로 추정해 등록합니다(이체 + 저축·적금·투자 등의 이름은 저축). 틀리면 여기서 바꾸면 모든 거래가 바로 따라갑니다.',
-          '고정비: 체크를 바꾸면 그 카테고리 거래의 구분(고정비/변동비)도 즉시 바뀝니다. 거래내역에서 카테고리를 바꿔도 구분이 새 카테고리에 맞춰집니다.',
-          '지출제외: 지출은 지출 합계에서, 수입은 수입 합계에서 빠집니다. 저축은 켜도 저축 구성에 계속 집계됩니다. 이체는 원래 집계 대상이 아닙니다. 거래내역에는 남습니다.',
+          '유형: 지출 / 수입 / 이체 / 저축 / 충전. 유형이 집계 위치를 결정합니다. 틀리면 여기서 바꾸면 모든 거래가 바로 따라갑니다.',
+          '고정비: 체크를 바꾸면 그 카테고리 거래의 구분(고정비/변동비)도 즉시 바뀝니다.',
+          '결제수단 매핑: 결제수단에 소비/저축 태그와 카테고리를 매핑하면 그 결제수단 거래의 카테고리가 자동으로 정해집니다. 기존 지출·저축 거래에도 바로 반영되며(수입·이체·환불 거래는 그대로), 거래내역에서 저장하면 남습니다.',
+          '지출제외: 지출은 지출 합계에서, 수입은 수입 합계에서 빠집니다. 저축은 켜도 저축 구성에 계속 집계됩니다. 거래내역에는 남습니다.',
+          '엑셀의 "타입" 열이 있으면 새 카테고리의 유형을 그 값으로 추정해 등록합니다(이체 + 저축·적금·투자 등의 이름은 저축).',
           '이름 변경·삭제: 대시보드 거래와 수입/지출 관리 항목에 함께 반영됩니다.',
           '활성화 스위치: 끄면 거래내역에서 숨겨집니다. 가나다 정렬 버튼, ▲▼ 또는 드래그로 순서를 바꿉니다.',
-          '결제수단: 구분(신용카드 · 체크카드 · 계좌 · 기타)과 색상을 정하면 카드 관리와 차트에 그대로 쓰입니다. 소비/저축 태그와 카테고리 매핑을 지정하면 그 결제수단으로 들어온 거래의 카테고리를 자동으로 정합니다. 매핑을 지정하면 그 결제수단의 기존 지출·저축 거래에도 바로 반영되며(수입·이체·환불 거래는 그대로), 거래내역에서 저장하면 남습니다.',
+          '결제수단 구분·색상: 신용카드 · 체크카드 · 계좌 · 기타와 색상을 정하면 카드 관리와 차트에 그대로 쓰입니다.',
           '지역화폐 탭: 선불 잔액을 관리하고 카드와 연결합니다.',
           '메뉴 관리 탭: 쓰지 않는 메뉴를 사이드바에서 숨깁니다. 대시보드와 설정은 숨길 수 없습니다.'
         ]
       },
       {
-        id: 'upload', title: '엑셀 업로드', path: '대시보드 · 업로드 카드', to: '/',
-        lead: '가계부 엑셀을 올리면 브라우저 안에서 파싱·자동 분류합니다. 엑셀 파일 자체는 서버로 전송되지 않습니다.',
+        id: 'upload', alt: 'A', title: '엑셀로 시작', path: '대시보드 · 업로드 카드', to: '/',
+        lead: '가계부 엑셀을 올리면 브라우저 안에서 읽고 자동 분류합니다. 엑셀 파일 자체는 서버로 전송되지 않습니다.',
         points: [
-          '필수 열: 날짜, 금액. 그 외 내용 · 카테고리 · 결제수단 · 구분(고정/변동) · 비고. 헤더는 한/영 모두 인식합니다 (date, amount 등).',
-          '뱅크샐러드 입출금 엑셀은 변환 없이 그대로 올리면 됩니다. "타입" 열이 지출인데 금액이 양수면 환불금으로 분류하고 원래 결제와 짝을 맞춥니다.',
-          '카테고리가 비어 있으면 결제수단 매핑 → 분류 규칙 → "기타" 순서로 자동 분류합니다. 수입/지출에서 직접 추가할 때도 같은 순서입니다.',
-          '규칙이 붙이는 태그와 규칙 적용 횟수는 [저장]을 누른 뒤에 반영됩니다. 저장하지 않으면 남지 않습니다.',
+          '필수 열: 날짜, 금액. 그 외 내용 · 카테고리 · 결제수단 · 구분(고정/변동) · 비고. 헤더는 한/영 모두 인식합니다.',
+          '뱅크샐러드: 입출금 엑셀은 변환 없이 그대로 올리면 됩니다. "타입" 열이 지출인데 금액이 양수면 환불금으로 보고 원래 결제와 짝을 맞춥니다.',
+          '자동 분류: 카테고리가 비어 있으면 결제수단 매핑 → 분류 규칙 → "기타" 순서로 정합니다.',
+          '규칙이 붙이는 태그와 규칙 적용 횟수는 [저장]을 누른 뒤에 반영됩니다.',
           '저장 대상은 사이드바의 주 멤버입니다. 샘플 데이터나 엑셀 양식으로 먼저 둘러볼 수도 있습니다.',
           '문제가 있으면 노란 "주의" 박스에 경고가 표시됩니다.'
         ]
       },
       {
-        id: 'transactions', title: '거래내역 확인 · 편집 · 저장', path: '대시보드 하단 거래내역 표', to: '/',
-        lead: '이 앱의 핵심 작업 화면입니다. 업로드된 거래를 확인하고 분류를 바로잡습니다.',
+        id: 'manual', alt: 'B', title: '직접 입력으로 시작', path: '대시보드 거래내역 · + 추가 / 수입/지출', to: '/',
+        lead: '엑셀이 없어도 됩니다. 거래를 한 건씩 넣으면 업로드한 거래와 똑같이 집계됩니다.',
         points: [
-          '필터: 연도 · 월 · 카테고리 · 결제수단 · 고정/변동 · 검색어. 고급 필터로 금액/날짜 범위, 상태까지 좁힙니다.',
-          '정렬: 열 머리글 클릭 (문자열은 가나다, 날짜·금액은 큰 값부터). 다시 누르면 방향이 바뀝니다. 컬럼 버튼으로 보일 열을 고릅니다 (내용·금액은 항상 표시).',
-          '카테고리 변경: 해당 거래만(단건) 또는 같은 내용의 관련 거래 일괄 변경.',
+          '대시보드: 거래내역 표의 [+ 추가]를 눌러 날짜 · 내용 · 금액 · 카테고리 · 결제수단 · 구분 · 비고를 넣습니다. 거래가 하나도 없을 때도 표가 보입니다.',
+          '수입: 급여처럼 수입 유형 카테고리를 고르면 수입으로 집계됩니다. 금액은 항상 양수로 넣습니다.',
+          '수입/지출 메뉴: 구분(수입/지출)을 고르고 금액 · 날짜 · 카테고리를 입력합니다. 입력한 항목은 대시보드 거래로도 자동 반영됩니다.',
+          '자동 분류: 카테고리를 "기타"로 두면 업로드와 같은 순서(결제수단 매핑 → 분류 규칙 → 기타)로 정해집니다. 결제수단을 고르면 매핑된 카테고리가 폼에 바로 채워집니다.',
+          '반복되는 월세·구독료는 정기 거래에 등록하면 날짜마다 자동으로 입력됩니다.'
+        ],
+        tip: '대시보드에서 추가한 거래는 [저장]을 누르거나 다른 메뉴로 이동해야 보관됩니다.'
+      },
+      {
+        id: 'transactions', title: '거래내역 확인 · 편집 · 저장', path: '대시보드 하단 거래내역 표', to: '/',
+        lead: '이 앱의 핵심 작업 화면입니다. 올리거나 입력한 거래를 확인하고 분류를 바로잡습니다.',
+        points: [
+          '카테고리 변경: 카테고리 셀을 눌러 해당 거래만(단건) 또는 같은 내용의 관련 거래를 일괄 변경합니다. 구분(고정/변동)도 새 카테고리에 맞춰집니다.',
+          '필터: 연도 · 월 · 카테고리 칩 · 결제수단 · 고정/변동 · 검색어. 고급 필터로 금액/날짜 범위와 상태까지 좁힙니다.',
+          '카테고리 칩 색: 대시보드 구성과 같습니다 — 수입 파랑 · 지출 분홍 · 저축 청록 · 이체/충전 회색.',
+          '정렬: 열 머리글 클릭 (문자열은 가나다, 날짜·금액은 큰 값부터). 컬럼 버튼으로 보일 열을 고릅니다 (내용·금액은 항상 표시).',
           '🏷 버튼: 거래 상세 서랍이 열려 태그 · 메모를 붙이고, "일회성 지출"로 표시할 수 있습니다.',
-          '일회성 지출(가전 구입, 경조사 등): 합계에는 그대로 들어가지만, 평균·추이·전월 비교의 "정상 기준선"에서는 빠집니다. 행에 "일회성" 배지가 붙습니다.',
-          '배지: 수입 · 지출 · 이체 · 저축 · 환불 · 제외. 환불 배지는 카테고리가 "환불"인 거래에만 붙습니다. 상단 알약은 환불 건수·금액과 지출 계산 제외 건수를 보여줍니다.',
-          '카테고리·구분·제외를 바꾸거나 삭제하면 KPI, 수입/지출/저축 구성, 흐름도, 카드, 수입/지출 관리의 가져온 항목에 모두 반영됩니다. 합계 푸터는 위 KPI와 항상 같은 값입니다.',
+          '일회성 지출: 합계에는 그대로 들어가지만, 평균·추이·전월 비교의 "정상 기준선"에서는 빠집니다.',
+          '배지: 수입 · 지출 · 이체 · 저축 · 환불 · 제외. 상단 알약은 환불 건수·금액과 지출 계산 제외 건수를 보여줍니다.',
+          '변경 반영: 카테고리·구분·제외를 바꾸거나 삭제하면 KPI, 구성, 흐름도, 카드, 수입/지출 관리에 모두 반영됩니다. 합계 푸터는 위 KPI와 항상 같은 값입니다.',
           '삭제 모드: 삭제 버튼을 눌러야 선택 체크박스가 나타납니다.'
         ],
-        tip: '편집은 메모리에만 있다가 [저장]을 눌러야 보관됩니다. 저장하지 않고 다른 메뉴로 이동하면 자동 저장되며 토스트로 알려줍니다. 화면에 "● 미저장 변경"이 보이면 아직 저장 전입니다.'
+        tip: '편집은 [저장]을 눌러야 보관됩니다. 저장하지 않고 다른 메뉴로 이동하면 자동 저장되며 토스트로 알려줍니다. "● 미저장 변경"이 보이면 아직 저장 전입니다.'
       }
     ]
   },
@@ -129,22 +108,22 @@ const groups: Group[] = [
         lead: '가맹점·내용에 키워드가 있으면 카테고리(와 결제수단·태그·고정/변동)를 자동으로 정합니다. 목록 위쪽 규칙이 먼저 적용됩니다.',
         points: [
           '+ 새 규칙: 키워드와 결과 카테고리(필요하면 결제수단·태그)를 정합니다. 입력 중에 시험해 보고, 저장 전에 과거 거래에 미칠 영향을 미리 봅니다.',
-          '규칙 점검 탭: 위 규칙에 가려져 동작하지 않는 규칙, 서로 충돌하는 규칙, 한 번도 쓰이지 않은 규칙, 중복 규칙을 찾아 줍니다.',
+          '기존 거래에 적용 탭: 바뀔 거래를 미리 보고, 체크한 거래만 골라 적용합니다. 적용 후 거래내역에서 [저장]해야 남습니다.',
+          '규칙 점검 탭: 가려진 규칙, 충돌하는 규칙, 쓰이지 않은 규칙, 중복 규칙을 찾습니다. 충돌에는 실제로 부딪힌 키워드만 표시되고, [하나로 정리]로 고른 카테고리 하나로만 분류되게 규칙을 고칩니다.',
           '미분류 가맹점 탭: "기타"로 남은 가맹점을 많이 나온 순으로 보여주고, 바로 규칙으로 만듭니다.',
-          '기존 거래에 적용 탭: 이미 있는 거래에 규칙을 미리보기 후 일괄 적용합니다.',
-          '자주 쓰는 가맹점은 기본 규칙으로 들어 있습니다. 기본 규칙도 고치거나 끌 수 있고, 지웠다면 기본 규칙 추가로 다시 넣습니다.',
+          '기본 규칙: 자주 쓰는 가맹점은 기본 규칙으로 들어 있습니다. 고치거나 끌 수 있고, 지웠다면 기본 규칙 추가로 다시 넣습니다.',
           '키워드는 공백·대소문자를 무시하고 비교합니다. 쉼표로 여러 개를 넣을 수 있고, 고급 사용자는 정규식 모드를 쓸 수 있습니다.'
         ],
-        tip: '규칙은 업로드와 직접 추가 때 자동으로 쓰입니다. 이미 있는 거래는 "기존 거래에 적용"을 해야 바뀝니다.'
+        tip: '규칙은 업로드와 직접 입력 때 자동으로 쓰입니다. 이미 있는 거래는 "기존 거래에 적용"을 해야 바뀝니다.'
       },
       {
         id: 'data-check', title: '데이터 점검', path: '사이드바 · 데이터 점검', to: '/data-check',
         lead: '성격을 알 수 없는 입출금, 이체에 묻힌 급여, 연동이 빠진 달을 찾아 집계를 바로잡습니다.',
         points: [
-          '① 이체 미분류: "입금 내역/출금 내역"·개인 송금을 방향·결제수단·내용으로 묶어 급여 / 내 계좌 / 타인 송금 / 기타로 일괄 분류합니다. 송금 상대가 본인(가족 이름 또는 직접 입력한 이름)이면 "내 계좌"를 추천하고, 분류와 함께 규칙으로 저장할 수 있습니다.',
+          '① 이체 미분류: "입금 내역/출금 내역"·개인 송금을 방향·결제수단·내용으로 묶어 급여 / 내 계좌 / 타인 송금 / 기타로 일괄 분류합니다. 송금 상대가 본인이면 "내 계좌"를 추천하고, 분류와 함께 규칙으로 저장할 수 있습니다.',
           '추천대로 분류: 추천이 해당하는 거래만 바꿉니다. 급여와 이자가 섞인 묶음에서 이자까지 급여가 되지 않습니다.',
           '② 급여 탐지: 같은 계좌에 비슷한 금액(±20%)이 3개월 이상 비슷한 날짜(±4일)에 들어오면 급여 후보로 보여줍니다. 급여로 분류하고 정기 거래(자동 입력 꺼짐)로 등록할 수 있습니다.',
-          '③ 수집 공백: 결제수단별 월 거래 건수가 직전 3개월 중앙값의 절반 미만인 달을 표시합니다. 소비가 줄었다기보다 카드·간편결제 연동이 빠졌을 가능성이 크니 먼저 연동을 확인하세요.'
+          '③ 수집 공백: 결제수단별 월 거래 건수가 직전 3개월 중앙값의 절반 미만인 달을 표시합니다. 소비가 줄었다기보다 연동이 빠졌을 가능성이 크니 먼저 연동을 확인하세요.'
         ],
         tip: '수집 공백이 의심되는 달은 월 리포트에도 표시되고, 지출 감소를 "좋음" 색으로 칠하지 않습니다.'
       },
@@ -153,7 +132,7 @@ const groups: Group[] = [
         lead: '월세·구독료·통신비·대출 상환처럼 반복되는 수입/지출을 규칙으로 등록합니다.',
         points: [
           '주기(매주 · 매월 · 분기 · 매년)와 날짜, 시작/종료일을 정합니다. 시작일을 고르면 날짜가 맞춰집니다.',
-          '"앱을 열 때 자동 입력"을 켜면 날짜가 된 건을 수입/지출 관리에 자동으로 입력합니다. 끄면 캘린더·예정 지출에만 쓰입니다.',
+          '자동 입력: "앱을 열 때 자동 입력"을 켜면 날짜가 된 건을 수입/지출 관리에 자동으로 입력합니다. 끄면 캘린더·예정 지출에만 쓰입니다.',
           '과거분 포함으로 만들면 시작일부터 지난 건을 바로 입력합니다.',
           '등록된 계약·대출에서 가져오기: 계약 결제와 대출 상환을 정기 거래로 만들 수 있습니다.'
         ],
@@ -180,7 +159,7 @@ const groups: Group[] = [
         points: [
           '순수지 카드 + 수입 배분 카드: 수입이 어디로 갔는지 한눈에 봅니다.',
           'KPI 카드: 총 수입 · 총 지출 · 월 저축 금액 · 고정비 · 변동비와 전월/전년 동월 대비 증감.',
-          '수입지출 흐름(Sankey)과 수입·지출·저축 구성 막대: 수입 → 카테고리 → 지출/저축 흐름. 저축 구성에는 저축 유형 카테고리가 거래가 없어도 0원으로 표시됩니다.',
+          '수입지출 흐름(Sankey)과 구성 막대: 수입 → 카테고리 → 지출/저축 흐름. 저축 구성에는 저축 유형 카테고리가 거래가 없어도 0원으로 표시됩니다.',
           '저축률 카드: 저축 ÷ 수입. 저축 목표에서 정한 월 저축 목표가 기준선으로 표시됩니다.',
           '사이드바 하단 "이번 달 요약": 총 수입 / 총 지출 / 순수익 (달이 바뀌면 자동 갱신).'
         ],
@@ -188,10 +167,9 @@ const groups: Group[] = [
       },
       {
         id: 'income-expense', title: '수입/지출 관리', path: '사이드바 · 수입/지출', to: '/income-expense',
-        lead: '엑셀 없이 직접 입력하거나, 대시보드 사용내역을 월×카테고리 합계로 가져와 보는 화면입니다.',
+        lead: '직접 입력한 항목과 대시보드 사용내역을 월×카테고리 합계로 보는 화면입니다.',
         points: [
           '구분(수입/지출) 선택 → 금액 · 날짜 · 카테고리 입력 → 추가. 입력한 거래는 대시보드에도 자동 반영됩니다.',
-          '카테고리를 고르지 않으면 업로드와 같은 순서(결제수단 매핑 → 분류 규칙 → 기타)로 정해집니다.',
           '사용내역 가져오기: 같은 (연월, 카테고리)는 중복 추가되지 않습니다. 재동기화와 가져온 항목 제거도 가능합니다.',
           '카테고리 합산표는 행을 펼치면 개별 건이 보입니다. 지출제외 카테고리는 "제외" 배지가 붙습니다.',
           '정기 거래에서 자동 입력된 건도 여기에 쌓입니다.'
@@ -201,11 +179,11 @@ const groups: Group[] = [
         id: 'spending-goals', title: '지출 목표 · 카테고리 예산 · 추이', path: '사이드바 · 지출 목표/추이', to: '/spending-goals',
         lead: '월 목표 하나로 지출을 관리하고, 카테고리별 예산과 기간별 지출 추이를 봅니다.',
         points: [
-          '월 목표를 입력하면 분기(×3) · 반기(×6) · 연(×12) 목표가 자동 계산됩니다. 필요한 기간만 직접 입력해 덮어쓸 수 있고 [저장]을 눌러야 보관됩니다.',
+          '월 목표를 입력하면 분기(×3) · 반기(×6) · 연(×12) 목표가 자동 계산됩니다. 필요한 기간만 직접 덮어쓸 수 있고 [저장]을 눌러야 보관됩니다.',
           '목표 대비 지출: 이번 달·분기·반기·올해의 지출, 달성률, 오늘 기준 페이스 눈금, 남은 기간 하루 사용 가능액.',
-          '카테고리별 월 예산: 카테고리마다 월 예산을 정하고 이번 달 진행률을 봅니다. 최근 3개월 평균이 참고값으로 나오며, 평균 금액을 누르면 예산 칸에 채워집니다. 예산 합계가 월 목표의 몇 %인지도 보여줍니다.',
-          '지출 추이: 일 / 주 / 월 / 분기 / 반기 / 년도 중 하나를 고릅니다. 일은 선택한 달의 누적 vs 페이스선, 주는 월 목표 환산 참고선, 나머지는 목표 점선과 초과 표시(빨강 + 글자)입니다. "표로 보기"로 같은 값을 표로 확인합니다.',
-          '지출은 KPI와 같은 규칙으로 집계합니다(지출제외·환불 상계·이체·저축 제외). 가족 멤버 선택은 따르지만 대시보드의 기간·카테고리 필터는 적용되지 않습니다.'
+          '카테고리별 월 예산: 이번 달 진행률을 봅니다. 최근 3개월 평균을 누르면 예산 칸에 채워지고, 예산 합계가 월 목표의 몇 %인지도 보여줍니다.',
+          '지출 추이: 일 / 주 / 월 / 분기 / 반기 / 년도 중 하나를 고릅니다. 목표 점선과 초과 표시(빨강 + 글자), "표로 보기"로 같은 값을 표로 확인합니다.',
+          '지출은 KPI와 같은 규칙으로 집계합니다. 가족 멤버 선택은 따르지만 대시보드의 기간·카테고리 필터는 적용되지 않습니다.'
         ],
         tip: '과거 기간의 초과 판정도 현재 목표를 기준으로 합니다. 목표를 바꾸면 지난 막대의 색도 달라집니다.'
       },
@@ -214,18 +192,18 @@ const groups: Group[] = [
         lead: '한 달을 마감하며 수입·지출·저축을 요약하고 다음 달을 준비하는 화면입니다.',
         points: [
           '이번 달 한눈에 보기: 수입 · 지출 · 저축과 전월/전년 동월 비교, 월 지출 목표 달성 여부.',
-          '카테고리별 지출의 전월 대비 증감, 일별 · 요일별(주말은 주황) · 결제수단별 지출, 가장 큰 지출 5건.',
-          '"정상 기준선" 비교: 일회성 지출이 있으면 그것을 뺀 값끼리 전월 비교·하루 평균을 볼 수 있습니다. 합계는 바뀌지 않습니다.',
+          '카테고리별 지출의 전월 대비 증감, 일별 · 요일별 · 결제수단별 지출, 가장 큰 지출 5건.',
+          '"정상 기준선" 비교: 일회성 지출을 뺀 값끼리 전월 비교·하루 평균을 볼 수 있습니다. 합계는 바뀌지 않습니다.',
           '수집 공백이 의심되는 달은 표시되어, 연동 누락을 지출 감소로 잘못 읽지 않게 합니다.',
           '다음 달 예정 지출: 대출 상환 · 적금 납입 · 계약 결제 · 정기 거래로 정해진 날짜에 나갈 돈.',
           '이달의 메모를 남기고 [인쇄 / PDF]로 저장할 수 있습니다.'
         ]
       },
       {
-        id: 'savings-goals', title: '저축 목표 플래너', path: '사이드바 "자산" 그룹 > 저축 목표', to: '/savings-goals',
+        id: 'savings-goals', title: '저축 목표 플래너', path: '사이드바 "자산" 그룹 › 저축 목표', to: '/savings-goals',
         lead: '"언제까지 얼마"를 정하면 매달 얼마를 모아야 하는지, 지금 계획으로 언제 도달하는지 계산합니다.',
         points: [
-          '목표마다 목표 금액 · 목표일 · 이미 모은 금액 · 계획한 월 저축액 · 예상 연 수익률을 입력하면 필요한 월 저축액, 목표일 예상 금액, 예상 도달 시점과 상태를 보여줍니다.',
+          '목표 금액 · 목표일 · 이미 모은 금액 · 계획한 월 저축액 · 예상 연 수익률을 넣으면 필요한 월 저축액, 예상 도달 시점과 상태를 보여줍니다.',
           '예금/적금을 연결하면 그 납입 누계가 모은 금액에 더해집니다.',
           '월 저축 목표를 정하면 대시보드 저축률 그래프에 기준선으로 표시됩니다.'
         ]
@@ -239,23 +217,23 @@ const groups: Group[] = [
         id: 'assets-overview', title: '자산 (현황 · 예적금 · 대출 · 카드)', path: '사이드바 "자산" 그룹', to: '/assets',
         lead: '자산과 부채, 카드 혜택을 따로 관리합니다.',
         points: [
-          '자산 현황: 카테고리별 자산을 도넛과 타일로 보고 금액을 바로 수정합니다. 기준일을 정하고 "이번 달 스냅샷"으로 월별 변동 추이를 저장합니다.',
+          '자산 현황: 카테고리별 자산을 도넛과 타일로 보고 금액을 바로 수정합니다. "이번 달 스냅샷"으로 월별 변동 추이를 저장합니다.',
           '예금/적금: 적금 정보 입력 → 납입 입력. 가입일부터 월 납입 일괄 생성, 대시보드의 적금 거래를 납입 이력으로 가져오기(이미 가져온 건 건너뜀).',
           '대출: 대출 목록, 상환 비중 도넛, 연 이자, 1년 이내 만기 강조.',
-          '카드: 대시보드 결제수단마다 카드를 자동 생성·연결(한 결제수단은 한 카드에만). 결제수단의 구분·색상을 그대로 쓰고, 기간별 사용금액과 혜택 달성 현황을 봅니다.'
+          '카드: 대시보드 결제수단마다 카드를 자동 생성·연결(한 결제수단은 한 카드에만). 기간별 사용금액과 혜택 달성 현황을 봅니다.'
         ],
         tip: '지역화폐 같은 선불 자산은 카드와 연결해 쓰되 이중 집계되지 않도록 처리됩니다.'
       },
       {
-        id: 'car-plan', title: '차량 구매 (TCO · 비용 비교 · 혜택 체크리스트)', path: '사이드바 "자산" 그룹 > 차량 구매', to: '/car-plan',
+        id: 'car-plan', title: '차량 구매 (TCO · 비용 비교 · 혜택)', path: '사이드바 "자산" 그룹 › 차량 구매', to: '/car-plan',
         lead: '탭 3개로 차량 구매를 준비합니다. 가격은 조회하지 않고 모두 직접 입력한 값으로 계산하는 추정치입니다.',
         points: [
-          'TCO 시뮬레이터: 후보 차량 최대 4대의 보유 기간 총 소유비용·월 현금 부담·km당 비용을 비교하고, 최근 3개월 평균 지출과 월 목표에 얹어 구매 후 월 지출을 봅니다.',
-          '구매 비용 비교: 현금 · 카드 일시불 · 카드 할부 · 오토금융의 최종 총비용(= 차량가 − 할인 − 인센티브 + 추가비용 + 이자 + 수수료 − 캐시백)을 나란히 보고 최저 비용을 강조합니다. 금융사 견적이 나오면 "견적 확정" 칸으로 추정값을 대체합니다.',
-          '할인·인센티브·캐시백에는 "확정" 체크가 있습니다. 미확정 혜택은 보장된 절감액으로 보지 않으며, "확정된 혜택만으로 비교"로 보수적으로 볼 수 있습니다.',
-          '프로모션 손익분기: "저금리 연계 금융 vs 현금 할인" 택일 조건에서, 대안이 이기려면 최소 얼마를 깎아야 하는지(필요 할인액)와 프로모션 금리가 몇 %까지 유리한지(금리 손익분기)를 계산합니다. 견적은 최대 10개까지 저장해 딜러·방문별 총비용과 직전 견적 대비 변화를 비교할 수 있습니다.',
-          '혜택 체크리스트: 제조사·영업사원·카드·금융·자격 혜택을 항목별로 상태(미확인~확정)·예상 금액·출처·마감일·링크와 함께 추적합니다. 체크리스트 금액은 비용 비교에 자동 반영되지 않습니다.',
-          '차량 데이터 업로드: 페이지 상단 "차량 데이터"에서 후보·견적·체크리스트만 따로 내보내고 올릴 수 있습니다. 차량 전용 파일뿐 아니라 설정의 전체 백업 파일도 받으며(차량 부분만 읽음), 적용 전에 내용을 확인하고 병합/교체를 고릅니다.',
+          'TCO 시뮬레이터: 후보 차량 최대 4대의 보유 기간 총 소유비용·월 현금 부담·km당 비용을 비교하고, 구매 후 월 지출을 봅니다.',
+          '구매 비용 비교: 현금 · 카드 일시불 · 카드 할부 · 오토금융의 최종 총비용을 나란히 보고 최저 비용을 강조합니다. 금융사 견적이 나오면 "견적 확정" 칸으로 추정값을 대체합니다.',
+          '확정 체크: 할인·인센티브·캐시백 중 미확정 혜택은 보장된 절감액으로 보지 않으며, "확정된 혜택만으로 비교"로 보수적으로 볼 수 있습니다.',
+          '프로모션 손익분기: "저금리 연계 금융 vs 현금 할인"에서 필요 할인액과 금리 손익분기를 계산합니다. 견적은 최대 10개까지 저장해 비교합니다.',
+          '혜택 체크리스트: 제조사·영업사원·카드·금융·자격 혜택을 상태·예상 금액·출처·마감일과 함께 추적합니다. 비용 비교에 자동 반영되지는 않습니다.',
+          '차량 데이터: 페이지 상단에서 후보·견적·체크리스트만 따로 내보내고 올릴 수 있습니다(전체 백업 파일도 받음).',
           '입력값은 거래 집계(KPI·지출 추이)에 들어가지 않으며, 전체 백업에는 포함됩니다.'
         ],
         tip: '같은 혜택을 할인과 인센티브에 중복 입력하면 두 번 반영됩니다. 한 항목에만 넣으세요.'
@@ -265,8 +243,8 @@ const groups: Group[] = [
         lead: '날짜 기반으로 챙겨야 할 것들을 모아 둡니다.',
         points: [
           '계약 관리: 보험·통신·렌탈 등 계약을 등록하면 만료 D-day와 해지 통보 기한을 계산해 보여줍니다.',
-          '기념일 관리: 생일·결혼기념일 등의 다음 발생일과 D-day를 자동 계산합니다. 곧 돌아오는 기념일은 상단 노란 박스에 표시됩니다. 2/29 같은 윤일 기념일은 평년에 별도 규칙으로 처리됩니다.',
-          '만기·납부 캘린더: 대출 상환·만기, 예금/적금 납입·만기, 계약 결제·종료·통보 기한, 기념일, 정기 거래를 한 달력에 모읍니다. 유형별로 걸러 보고, 날짜를 누르면 그날 일정이, 옆에는 앞으로 30일 목록이 나옵니다.',
+          '기념일 관리: 생일·결혼기념일 등의 다음 발생일과 D-day를 자동 계산합니다. 2/29 같은 윤일 기념일은 평년에 별도 규칙으로 처리됩니다.',
+          '만기·납부 캘린더: 대출·예적금·계약·기념일·정기 거래를 한 달력에 모읍니다. 날짜를 누르면 그날 일정이, 옆에는 앞으로 30일 목록이 나옵니다.',
           '캘린더 상단에 이달 나갈 돈 합계와 만기/통보 일정 건수가 표시됩니다.'
         ]
       }
@@ -274,360 +252,509 @@ const groups: Group[] = [
   }
 ]
 
-// 단계 번호는 그룹 순서대로 1부터 이어서 매긴다
-const numbered = (() => {
+// 단계 번호는 그룹 순서대로 1부터 이어서 매긴다. alt 'B'는 바로 앞 'A'와 같은 번호를 쓴다.
+type NumberedStep = Step & { no: string }
+const numbered: Array<Omit<Group, 'steps'> & { steps: NumberedStep[] }> = (() => {
   let n = 0
-  return groups.map(g => ({ ...g, steps: g.steps.map(s => ({ ...s, no: ++n })) }))
+  return groups.map(g => ({
+    ...g,
+    steps: g.steps.map(s => {
+      if (s.alt !== 'B') n++
+      return { ...s, no: s.alt ? `${n}${s.alt}` : String(n) }
+    })
+  }))
 })()
+const stepById = new Map(numbered.flatMap(g => g.steps).map(s => [s.id, s]))
+const noOf = (id: string) => stepById.get(id)?.no ?? ''
 
-const rules = [
-  ['내 통장 → 내 통장 이체', '이체 유형이라 수입·지출 어느 쪽에도 잡히지 않습니다. "입금 내역/출금 내역"처럼 성격을 모르는 이체는 데이터 점검에서 분류하세요.'],
-  ['카테고리에 "지출제외" 체크', '지출·수입 합계에서 빠지고 거래내역에는 남습니다. 저축은 저축 구성에 계속 집계됩니다.'],
-  ['환불로 짝이 맞은 같은 내용 거래', '자동으로 지출 제외 체크 + 배지. 환불 카테고리 금액에는 취소선이 붙습니다.'],
-  ['일회성 지출 표시', '합계에는 들어갑니다. 평균·추이·전월 비교의 "정상 기준선"에서만 빠집니다.'],
-  ['카테고리가 비어 있는 거래', '결제수단 매핑 → 분류 규칙(위쪽 규칙 우선) → "기타" 순서로 정해집니다. 업로드와 직접 추가가 같습니다.'],
-  ['분류 규칙을 새로 만들거나 고침', '앞으로 들어올 거래부터 적용됩니다. 기존 거래는 "기존 거래에 적용"으로 바꿉니다.'],
-  ['음수 금액 거래', '수입지출 흐름(Sankey) 집계에 반영됩니다.'],
-  ['카테고리 이름 · 유형 · 순서 변경', '모든 메뉴에 동일하게 반영됩니다.'],
-  ['거래내역 카테고리 변경 · 삭제', '구분(고정/변동)과 수입·지출·저축 구성, 흐름도, 카드, 수입/지출 관리 가져온 항목이 함께 갱신됩니다.'],
-  ['저장하지 않고 다른 메뉴로 이동', '자동 저장되고 토스트로 알려줍니다.'],
+const faqs: Array<[string, string]> = [
+  ['엑셀 없이 시작할 수 있나요?', '네. 대시보드 거래내역 표의 [+ 추가] 또는 수입/지출 메뉴에서 직접 입력하면 됩니다. 업로드한 거래와 똑같이 집계됩니다.'],
+  ['내 통장 → 내 통장 이체는 어떻게 잡히나요?', '이체 유형이라 수입·지출 어느 쪽에도 잡히지 않습니다. "입금 내역/출금 내역"처럼 성격을 모르는 이체는 데이터 점검에서 분류하세요.'],
+  ['카테고리에 "지출제외"를 체크하면?', '지출·수입 합계에서 빠지고 거래내역에는 남습니다. 저축은 저축 구성에 계속 집계됩니다.'],
+  ['환불은 어떻게 처리되나요?', '같은 내용·금액으로 짝이 맞으면 자동으로 지출 제외 체크와 환불 배지가 붙습니다. 환불 카테고리 금액에는 취소선이 붙습니다.'],
+  ['일회성 지출로 표시하면 합계에서 빠지나요?', '아니요. 합계에는 들어갑니다. 평균·추이·전월 비교의 "정상 기준선"에서만 빠집니다.'],
+  ['카테고리가 비어 있는 거래는?', '결제수단 매핑 → 분류 규칙(위쪽 규칙 우선) → "기타" 순서로 정해집니다. 업로드와 직접 입력이 같습니다.'],
+  ['분류 규칙을 고쳤는데 기존 거래가 그대로예요', '규칙은 앞으로 들어올 거래부터 적용됩니다. 기존 거래는 분류 규칙 › "기존 거래에 적용"에서 체크한 거래만 골라 바꿉니다.'],
+  ['음수 금액 거래는?', '수입지출 흐름(Sankey) 집계에 반영됩니다. 같은 금액의 지출과 짝이 맞으면 환불로 분류됩니다.'],
+  ['카테고리 이름 · 유형 · 순서를 바꾸면?', '모든 메뉴에 동일하게 반영됩니다.'],
+  ['저장하지 않고 다른 메뉴로 이동하면?', '자동 저장되고 토스트로 알려줍니다.'],
+  ['거래내역을 처음부터 다시 올리고 싶어요', '설정 › 거래내역 초기화로 거래만 지우고 다시 업로드하세요. 카테고리·결제수단 등은 유지됩니다. 되돌릴 수 없으니 먼저 백업 JSON을 받아 두세요.'],
   ['동기화를 켰는데 백업도 해야 하나요?', '네. 동기화는 기기끼리 같은 데이터를 맞추는 기능이고, 잘못 지우거나 덮어쓴 내용도 그대로 퍼집니다. 되돌릴 시점을 남기는 것은 백업 JSON입니다.']
 ]
+
+// 백업·동기화 섹션의 검색용 본문 (아래 템플릿 내용과 같은 낱말)
+const BACKUP_TEXT = '백업 JSON 파일 동기화 복원 가져오기 전체 데이터 백업 자동 저장 백업 자동화 폴더 알림 브라우저 저장소 사이트 데이터 삭제 시크릿 PC 교체 거래내역 초기화 기기 동기화 접속ID 접속키 QR 참여 링크'
+
+// ── 검색 ──
+const query = ref('')
+const tokens = computed(() => query.value.trim().toLowerCase().split(/\s+/).filter(Boolean))
+const searching = computed(() => tokens.value.length > 0)
+const matches = (text: string) => {
+  const t = text.toLowerCase()
+  return tokens.value.every(k => t.includes(k))
+}
+const stepText = (s: Step) => [s.title, s.path, s.lead, ...s.points, s.tip ?? ''].join(' ')
+
+const shownGroups = computed(() => searching.value
+  ? numbered.map(g => ({ ...g, steps: g.steps.filter(s => matches(stepText(s))) })).filter(g => g.steps.length > 0)
+  : numbered)
+const shownFaqs = computed(() => searching.value ? faqs.filter(f => matches(f.join(' '))) : faqs)
+const showBackup = computed(() => !searching.value || matches(BACKUP_TEXT))
+const resultCount = computed(() =>
+  shownGroups.value.reduce((n, g) => n + g.steps.length, 0) + shownFaqs.value.length + (searching.value && showBackup.value ? 1 : 0))
+
+/** 검색어 강조용 조각 */
+function parts(text: string): Array<{ t: string; m: boolean }> {
+  if (!searching.value) return [{ t: text, m: false }]
+  // split에 캡처 그룹을 쓰면 홀수 번째 조각이 일치한 부분이다
+  const re = new RegExp(`(${tokens.value.map(k => k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})`, 'i')
+  return text.split(re).map((t, i) => ({ t, m: i % 2 === 1 })).filter(p => p.t)
+}
+
+/** "라벨: 설명" 형태의 항목은 라벨을 굵게 */
+function splitPoint(p: string): { label: string; body: string } {
+  const m = /^([^:]{1,24}):\s+(.+)$/.exec(p)
+  return m ? { label: m[1]!, body: m[2]! } : { label: '', body: p }
+}
+
+// ── 단계별 펼치기 (항목이 많은 단계는 3개만 먼저 보인다) ──
+const PREVIEW = 3
+const open = ref(new Set<string>())
+function toggle(id: string) {
+  const s = new Set(open.value)
+  if (s.has(id)) s.delete(id); else s.add(id)
+  open.value = s
+}
+const visiblePoints = (s: Step) => (searching.value || open.value.has(s.id) ? s.points : s.points.slice(0, PREVIEW))
+
+// ── 이동 · 목차 현재 위치 ──
+function goTo(id: string) {
+  if (searching.value) query.value = ''
+  nextTick(() => document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' }))
+}
+
+// 화면 위 25% 선을 지난 마지막 섹션이 현재 위치다. 요소는 매번 조회한다(검색·재렌더로 바뀌어도 그대로 동작).
+const active = ref('overview')
+let raf = 0
+function updateActive() {
+  raf = 0
+  const line = window.innerHeight * 0.25
+  let cur = ''
+  for (const el of document.querySelectorAll<HTMLElement>('[data-spy]')) {
+    if (el.getBoundingClientRect().top <= line) cur = el.id
+    else break
+  }
+  active.value = cur || document.querySelector<HTMLElement>('[data-spy]')?.id || 'overview'
+}
+const onScroll = () => { if (!raf) raf = requestAnimationFrame(updateActive) }
+onMounted(() => {
+  window.addEventListener('scroll', onScroll, { passive: true, capture: true })
+  updateActive()
+})
+watch(searching, () => nextTick(updateActive))
+onBeforeUnmount(() => {
+  window.removeEventListener('scroll', onScroll, { capture: true })
+  if (raf) cancelAnimationFrame(raf)
+})
+
+const groupOfActive = computed(() => numbered.find(g => g.steps.some(s => s.id === active.value))?.id)
 </script>
 
 <template>
   <div class="page-shell section-gap">
-    <!-- 헤더 -->
-    <div class="flex flex-wrap items-start justify-between gap-3">
+    <!-- 헤더 + 검색 -->
+    <div class="flex flex-wrap items-end justify-between gap-3">
       <div class="min-w-0">
         <h2 class="text-2xl font-bold text-slate-900">사용법</h2>
-        <p class="text-sm text-slate-500 mt-0.5">처음이라면 "시작하기"부터 순서대로 따라가세요. 데이터는 이 브라우저에 저장되고, 기기 동기화를 켠 경우에만 암호화된 사본이 서버에 올라갑니다.</p>
+        <p class="text-sm text-slate-500 mt-0.5">처음이라면 "시작 방법"부터 따라가세요. 데이터는 이 브라우저에 저장되고, 기기 동기화를 켠 경우에만 암호화된 사본이 서버에 올라갑니다.</p>
       </div>
-      <div class="inline-flex rounded-xl border border-slate-200 bg-white p-1 text-sm font-semibold" role="tablist" aria-label="사용법 보기 방식">
-        <button v-for="o in ([['summary', '한눈에 보기'], ['detail', '자세히 보기']] as const)" :key="o[0]" type="button" role="tab"
-                :aria-selected="view === o[0]"
-                :class="['px-3 py-1.5 rounded-lg transition-colors', view === o[0] ? 'bg-brand-600 text-white' : 'text-slate-500 hover:text-slate-800']"
-                @click="view = o[0]">{{ o[1] }}</button>
-      </div>
+      <label class="relative w-full sm:w-80">
+        <span class="sr-only">사용법 검색</span>
+        <svg class="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></svg>
+        <input v-model="query" type="search" class="x-input !pl-9" placeholder="검색 — 예: 환불, 규칙, 백업" @keydown.esc="query = ''" />
+      </label>
     </div>
 
-    <!-- ═══ 한눈에 보기 ═══ -->
-    <template v-if="view === 'summary'">
-      <!-- 시작 4단계 -->
-      <section class="card">
-        <h3 class="font-semibold text-slate-900">처음 한 번 · 매달 반복</h3>
-        <p class="text-xs text-slate-500 mt-0.5">카드를 누르면 자세한 설명으로 이동합니다.</p>
-        <div class="mt-3 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-          <button v-for="(c, i) in startCards" :key="c.id" type="button" class="sum-card" @click="goDetail(c.id)">
-            <div class="shot">
-              <!-- 가족 선택 -->
-              <div v-if="c.id === 'family'" class="space-y-1">
-                <div class="shot-row">☑ 😀 견우 <span class="ml-auto px-1 rounded bg-brand-600 text-white text-[8px] font-bold">주</span></div>
-                <div class="shot-row">☑ 😊 직녀</div>
-                <div class="shot-row text-slate-400">☐ 🧒 아이</div>
-              </div>
-              <!-- 분류 정하기 -->
-              <div v-else-if="c.id === 'taxonomy'" class="space-y-1">
-                <div class="shot-row"><span class="w-10">식비</span><span class="shot-pill bg-rose-50 text-rose-600">지출</span><span class="ml-auto">☐ 고정</span></div>
-                <div class="shot-row"><span class="w-10">관리비</span><span class="shot-pill bg-rose-50 text-rose-600">지출</span><span class="ml-auto">☑ 고정</span></div>
-                <div class="shot-row"><span class="w-10">급여</span><span class="shot-pill bg-blue-50 text-blue-600">수입</span></div>
-              </div>
-              <!-- 엑셀 올리기 -->
-              <div v-else-if="c.id === 'upload'" class="h-full flex flex-col items-center justify-center gap-1.5 rounded-md border border-dashed border-slate-300 bg-white">
-                <div class="flex items-center gap-1 text-slate-700"><span class="w-4 h-5 rounded-sm bg-emerald-600 text-white text-[8px] font-bold grid place-items-center">X</span>가계부.xlsx</div>
-                <div class="text-slate-400">↓</div>
-                <div class="text-emerald-700 font-semibold">128건 자동 분류 ✓</div>
-              </div>
-              <!-- 확인하고 저장 -->
-              <div v-else class="space-y-1">
-                <div class="flex items-center justify-between"><span class="text-rose-600 font-bold">● 미저장</span><span class="px-1.5 py-0.5 rounded bg-brand-600 text-white font-semibold">저장</span></div>
-                <div class="shot-row"><span>이마트</span><span class="ml-auto shot-pill bg-slate-100">마트 ▾</span><span class="w-12 text-right text-rose-600">-52,300</span></div>
-                <div class="shot-row"><span>쿠팡</span><span class="ml-auto shot-pill bg-brand-50 text-brand-700 ring-1 ring-brand-400">쇼핑 ▾</span><span class="w-12 text-right text-rose-600">-18,900</span></div>
-              </div>
-            </div>
-            <div class="mt-2 flex items-center gap-2">
-              <span class="w-5 h-5 rounded-full bg-brand-600 text-white grid place-items-center text-[11px] font-bold flex-shrink-0">{{ i + 1 }}</span>
-              <span class="font-bold text-slate-900">{{ c.title }}</span>
-            </div>
-            <div class="text-xs text-slate-500 mt-0.5">{{ c.short }}</div>
-          </button>
-        </div>
-      </section>
-
-      <!-- 매달 할 일 -->
-      <section class="card">
-        <h3 class="font-semibold text-slate-900">매달 한 번 챙기기</h3>
-        <div class="mt-3 grid grid-cols-1 sm:grid-cols-3 gap-3">
-          <button v-for="c in monthlyCards" :key="c.id" type="button" class="sum-card" @click="goDetail(c.id)">
-            <div class="shot">
-              <!-- 데이터 점검 -->
-              <div v-if="c.id === 'data-check'" class="h-full flex flex-col justify-between">
-                <div class="shot-row"><span>입금 내역 ×12</span><span class="text-slate-400">→</span><span class="shot-pill bg-blue-50 text-blue-600">급여?</span><span class="ml-auto px-1.5 rounded bg-brand-600 text-white font-semibold">적용</span></div>
-                <div class="flex items-end gap-1 h-10 px-1">
-                  <span class="flex-1 bg-slate-300 rounded-t" style="height: 80%" />
-                  <span class="flex-1 bg-slate-300 rounded-t" style="height: 90%" />
-                  <span class="flex-1 bg-slate-300 rounded-t" style="height: 75%" />
-                  <span class="flex-1 bg-amber-400 rounded-t relative" style="height: 25%"><span class="absolute -top-3.5 left-1/2 -translate-x-1/2 text-amber-700 font-bold whitespace-nowrap">공백?</span></span>
-                  <span class="flex-1 bg-slate-300 rounded-t" style="height: 85%" />
-                </div>
-              </div>
-              <!-- 월 리포트 -->
-              <div v-else-if="c.id === 'report'" class="space-y-1.5">
-                <div class="grid grid-cols-3 gap-1 text-center">
-                  <div class="rounded bg-white border border-slate-200 py-1"><div class="text-slate-400">수입</div><div class="font-bold text-blue-600">+3%</div></div>
-                  <div class="rounded bg-white border border-slate-200 py-1"><div class="text-slate-400">지출</div><div class="font-bold text-emerald-600">−8%</div></div>
-                  <div class="rounded bg-white border border-slate-200 py-1"><div class="text-slate-400">저축률</div><div class="font-bold text-slate-800">32%</div></div>
-                </div>
-                <div class="space-y-0.5">
-                  <div class="flex items-center gap-1"><span class="w-7">식비</span><span class="h-1.5 rounded bg-brand-500" style="width: 60%" /></div>
-                  <div class="flex items-center gap-1"><span class="w-7">쇼핑</span><span class="h-1.5 rounded bg-brand-300" style="width: 35%" /></div>
-                </div>
-              </div>
-              <!-- 지출 목표 -->
-              <div v-else class="h-full flex flex-col justify-center gap-1.5">
-                <div class="flex justify-between"><span class="text-slate-700 font-semibold">이번 달 목표</span><span class="text-slate-500">68%</span></div>
-                <div class="relative h-2.5 rounded-full bg-slate-200">
-                  <span class="absolute inset-y-0 left-0 rounded-full bg-brand-500" style="width: 68%" />
-                  <span class="absolute -top-1 -bottom-1 w-0.5 bg-slate-700" style="left: 60%" title="오늘 페이스" />
-                </div>
-                <div class="text-slate-500">남은 기간 하루 <b class="text-slate-800">2.1만원</b></div>
-              </div>
-            </div>
-            <div class="mt-2 font-bold text-slate-900">{{ c.title }}</div>
-            <div class="text-xs text-slate-500 mt-0.5">{{ c.short }}</div>
-          </button>
-        </div>
-      </section>
-
-      <!-- 필요할 때 -->
-      <section class="card">
-        <h3 class="font-semibold text-slate-900">필요할 때</h3>
-        <div class="mt-3 grid grid-cols-2 md:grid-cols-4 gap-2">
-          <button v-for="t in extraTiles" :key="t.id" type="button"
-                  class="text-left rounded-xl border border-slate-200 bg-white px-3 py-2 hover:border-brand-400 transition-colors"
-                  @click="goDetail(t.id)">
-            <div class="text-sm font-bold text-slate-900">{{ t.title }}</div>
-            <div class="text-xs text-slate-500 mt-0.5">{{ t.short }}</div>
-          </button>
-        </div>
-      </section>
-
-      <!-- 백업 한 줄 -->
-      <button type="button" class="w-full text-left rounded-2xl border-2 border-emerald-500 bg-emerald-50 p-4 hover:bg-emerald-100/60 transition-colors" @click="goDetail('backup')">
-        <div class="flex flex-wrap items-center gap-2 text-[11px]">
-          <span class="px-2.5 py-1.5 rounded-lg bg-emerald-600 text-white font-semibold">⬇ 전체 데이터 백업</span>
-          <span class="text-emerald-600 font-bold">→</span>
-          <span class="inline-flex items-center gap-1 px-2 py-1 rounded-md border-2 border-emerald-600 bg-white text-emerald-800 font-semibold">📄 expense-backup.json</span>
-          <span class="text-emerald-600 font-bold">→</span>
-          <span class="px-2 py-1 rounded-md bg-white border border-slate-200 text-slate-600">☁ 클라우드 · USB</span>
-        </div>
-        <div class="mt-2 text-sm font-bold text-emerald-900">★ 가장 중요: 사이드바 하단 녹색 버튼으로 백업하고 JSON 파일을 보관하세요.</div>
-        <div class="text-xs text-emerald-800 mt-0.5">기기 동기화를 켜도 백업은 따로 해 두세요.</div>
-      </button>
-    </template>
-
-    <!-- ═══ 자세히 보기 ═══ -->
-    <template v-else>
-    <!-- 가장 중요한 것 -->
-    <section class="rounded-2xl border-2 border-emerald-500 bg-emerald-50 p-4 sm:p-5">
-      <div class="flex items-start gap-3">
-        <div class="w-10 h-10 flex-shrink-0 rounded-xl bg-emerald-600 text-white grid place-items-center">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-        </div>
-        <div class="text-sm text-emerald-900 leading-relaxed">
-          <div class="font-bold text-base">★ 가장 중요한 두 가지</div>
-          <p class="mt-1">
-            ① 사이드바 하단의 녹색 <b>[전체 데이터 백업]</b> 버튼 &nbsp;②
-            내려받은 <b class="px-1.5 py-0.5 rounded bg-emerald-600 text-white">백업 JSON 파일</b> 보관.
-          </p>
-          <p class="mt-1">데이터는 브라우저 저장소에 있습니다. 기기 동기화를 써도 서버에는 암호문만 있고, 접속키를 잃으면 되살릴 수 없습니다. 언제든 되돌릴 수 있는 사본은 백업 JSON 파일입니다. <a href="#backup" class="underline font-semibold">자세히 보기</a></p>
-        </div>
-      </div>
-    </section>
-
-    <!-- 전체 흐름도 -->
-    <section class="card">
-      <h3 class="font-semibold text-slate-900">전체 사용 흐름</h3>
-      <!-- 겹침 방지: 고정 좌표 SVG 대신 flex/grid. 좁은 화면에서는 세로로 쌓인다 -->
-      <div class="mt-3 flex flex-col items-stretch gap-2">
-        <div class="flex flex-col md:flex-row md:items-stretch gap-2">
-          <template v-for="(s, i) in numbered[0].steps" :key="s.id">
-            <a :href="`#${s.id}`"
-               :class="['flex-1 rounded-xl px-3 py-2.5 hover:border-brand-400', s.id === 'transactions' ? 'border-2 border-brand-600 bg-brand-50' : 'border border-slate-200 bg-white']">
-              <div :class="['text-sm font-bold', s.id === 'transactions' ? 'text-brand-700' : 'text-slate-900']">{{ s.no }}. {{ s.title }}</div>
-              <div class="text-xs text-slate-500 mt-0.5">{{ s.path }}</div>
+    <div class="guide-layout">
+      <!-- 목차 (데스크톱 고정) -->
+      <nav class="hidden lg:block" aria-label="사용법 목차">
+        <div class="sticky top-14 max-h-[calc(100vh-4.5rem)] overflow-y-auto pr-1 text-sm">
+          <a href="#overview" :class="['toc-link font-semibold', active === 'overview' && 'on']" @click.prevent="goTo('overview')">시작 방법</a>
+          <div v-for="g in numbered" :key="g.id" class="mt-3">
+            <a :href="`#group-${g.id}`" :class="['toc-group', groupOfActive === g.id && 'on']" @click.prevent="goTo(`group-${g.id}`)">{{ g.title }}</a>
+            <a v-for="s in g.steps" :key="s.id" :href="`#${s.id}`" :class="['toc-link', active === s.id && 'on']" @click.prevent="goTo(s.id)">
+              <span class="toc-no">{{ s.no }}</span>{{ s.title.split(' (')[0] }}
             </a>
-            <div v-if="i < numbered[0].steps.length - 1" class="flow-arrow">→</div>
-          </template>
-        </div>
-        <div class="flow-down">↓</div>
-        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
-          <a v-for="g in numbered.slice(1)" :key="g.id" :href="`#group-${g.id}`"
-             class="rounded-xl border border-slate-200 bg-white px-3 py-2.5 hover:border-brand-400">
-            <div class="text-sm font-bold text-slate-900">{{ g.title }}</div>
-            <div class="text-xs text-slate-500 mt-0.5">{{ g.steps.map(s => s.title.split(' (')[0]).join(' · ') }}</div>
-          </a>
-          <a href="#backup" class="rounded-xl border-2 border-emerald-500 bg-emerald-50 px-3 py-2.5">
-            <div class="text-sm font-bold text-emerald-700">★ 백업 · 동기화</div>
-            <div class="text-xs text-slate-500 mt-0.5">백업 JSON · 자동 백업 · 기기 동기화</div>
-          </a>
-        </div>
-      </div>
-      <p class="text-xs text-slate-400 mt-1">2와 3은 순서가 바뀌어도 되지만, 먼저 분류를 설정하면 업로드 직후 자동 분류가 더 정확합니다. 업로드 뒤에는 데이터 점검을 한 번 돌려 보세요.</p>
-    </section>
-
-    <!-- 그룹 · 단계 카드 -->
-    <template v-for="g in numbered" :key="g.id">
-      <div :id="`group-${g.id}`" class="pt-2 scroll-mt-16">
-        <h3 class="text-lg font-bold text-slate-900">{{ g.title }}</h3>
-        <p class="text-sm text-slate-500 mt-0.5">{{ g.desc }}</p>
-      </div>
-
-      <section v-for="s in g.steps" :id="s.id" :key="s.id" class="card scroll-mt-16">
-        <div :class="['grid gap-5 items-start', ['family', 'taxonomy', 'transactions'].includes(s.id) ? 'lg:grid-cols-2' : '']">
-          <div>
-            <div class="flex items-center gap-2">
-              <span class="w-7 h-7 rounded-full bg-brand-600 text-white grid place-items-center text-sm font-bold flex-shrink-0">{{ s.no }}</span>
-              <h3 class="font-semibold text-slate-900 text-lg">{{ s.title }}</h3>
-            </div>
-            <div class="text-xs text-slate-400 mt-1">{{ s.path }}</div>
-            <p class="text-sm text-slate-700 mt-2">{{ s.lead }}</p>
-            <ul class="mt-2 space-y-1 text-sm text-slate-600 list-disc list-inside">
-              <li v-for="p in s.points" :key="p">{{ p }}</li>
-            </ul>
-            <div v-if="s.tip" class="mt-3 rounded-lg bg-amber-50 border border-amber-200 px-3 py-2 text-[13px] text-amber-900">💡 {{ s.tip }}</div>
-            <NuxtLink :to="s.to" class="inline-flex items-center gap-1 mt-3 text-sm font-semibold text-brand-600 hover:text-brand-700">바로가기 →</NuxtLink>
           </div>
+          <div class="mt-3 border-t border-slate-200 pt-3">
+            <a href="#backup" :class="['toc-link font-semibold !text-emerald-700', active === 'backup' && 'on-green']" @click.prevent="goTo('backup')">★ 백업 · 동기화</a>
+            <a href="#faq" :class="['toc-link font-semibold', active === 'faq' && 'on']" @click.prevent="goTo('faq')">자주 묻는 질문</a>
+          </div>
+        </div>
+      </nav>
 
-          <!-- 화면 예시 (일부 단계만) -->
-          <div v-if="['family', 'taxonomy', 'transactions'].includes(s.id)" class="rounded-xl border border-slate-200 bg-slate-50 p-3 text-[11.5px] text-slate-500 overflow-x-auto min-w-0">
-            <template v-if="s.id === 'family'">
-              <div class="flex justify-between mb-2"><b class="text-slate-800">FAMILY · 견우와 직녀 ✎</b><span>전체 · 관리</span></div>
-              <div class="rounded-md border border-slate-200 bg-white px-2 py-1.5 mb-1 text-slate-800">☑ 😀 견우 <span class="ml-1 px-1.5 rounded bg-brand-600 text-white text-[9px] font-bold">주</span></div>
-              <div class="rounded-md border border-slate-200 bg-white px-2 py-1.5 mb-1 text-slate-800">☑ 😊 직녀 <span class="float-right">배우자</span></div>
-              <div class="rounded-md border border-dashed border-slate-300 px-2 py-1.5 text-center">+ 가족 추가</div>
-              <p class="mt-2">체크 = 합산 포함 · 이름 클릭 = 주 멤버 지정</p>
-            </template>
-            <template v-else-if="s.id === 'taxonomy'">
-              <table class="w-full bg-white border border-slate-200 rounded-md overflow-hidden">
-                <thead class="bg-slate-50"><tr><th class="text-left p-1.5">카테고리</th><th class="text-left p-1.5">유형</th><th class="p-1.5">고정비</th><th class="p-1.5">지출제외</th></tr></thead>
-                <tbody class="text-slate-800">
-                  <tr class="border-t"><td class="p-1.5">식비</td><td class="p-1.5">지출</td><td class="text-center">☐</td><td class="text-center">☐</td></tr>
-                  <tr class="border-t"><td class="p-1.5">관리비</td><td class="p-1.5">지출</td><td class="text-center">☑</td><td class="text-center">☐</td></tr>
-                  <tr class="border-t"><td class="p-1.5">급여</td><td class="p-1.5">수입</td><td class="text-center">–</td><td class="text-center">–</td></tr>
-                  <tr class="border-t"><td class="p-1.5">내 계좌이체</td><td class="p-1.5">이체</td><td class="text-center">–</td><td class="text-center">–</td></tr>
-                  <tr class="border-t"><td class="p-1.5">환불</td><td class="p-1.5">지출</td><td class="text-center">☐</td><td class="text-center">☑</td></tr>
-                </tbody>
-              </table>
-              <p class="mt-2">지출 카테고리만 고정비 / 지출제외를 지정할 수 있습니다.</p>
-            </template>
-            <template v-else>
-              <div class="flex justify-between items-center mb-2">
-                <b class="text-rose-600">● 미저장 변경</b>
-                <span class="px-2.5 py-1 rounded-md bg-brand-600 text-white font-semibold">저장</span>
+      <div class="min-w-0 section-gap">
+        <!-- 목차 (모바일 가로) -->
+        <nav class="lg:hidden -mx-1 flex gap-1.5 overflow-x-auto pb-1 px-1" aria-label="사용법 목차">
+          <button type="button" class="x-chip shrink-0" @click="goTo('overview')">시작 방법</button>
+          <button v-for="g in numbered" :key="g.id" type="button" class="x-chip shrink-0" @click="goTo(`group-${g.id}`)">{{ g.title }}</button>
+          <button type="button" class="x-chip shrink-0 !bg-emerald-50 !text-emerald-700" @click="goTo('backup')">★ 백업</button>
+          <button type="button" class="x-chip shrink-0" @click="goTo('faq')">질문</button>
+        </nav>
+
+        <!-- 검색 결과 요약 -->
+        <div v-if="searching" class="flex items-center justify-between rounded-xl bg-brand-50 border border-brand-200 px-4 py-2.5 text-sm text-brand-900">
+          <span>"<b>{{ query.trim() }}</b>" 검색 결과 {{ resultCount }}개</span>
+          <button type="button" class="x-btn-sm" @click="query = ''">검색 지우기</button>
+        </div>
+        <div v-if="searching && resultCount === 0" class="card x-empty">
+          맞는 내용이 없습니다. 다른 낱말로 찾아보세요.
+        </div>
+
+        <!-- ═══ 시작 방법 ═══ -->
+        <template v-if="!searching">
+          <section id="overview" data-spy class="card scroll-mt-14">
+            <h3 class="text-lg font-bold text-slate-900">시작 방법</h3>
+            <p class="text-sm text-slate-500 mt-0.5">준비 → 거래 넣기(엑셀 또는 직접 입력) → 확인하고 저장. 카드를 누르면 자세한 설명으로 이동합니다.</p>
+
+            <div class="start-flow mt-4">
+              <!-- 준비 -->
+              <div class="flex flex-col gap-2">
+                <div class="flow-cap">준비 · 처음 한 번</div>
+                <button type="button" class="sum-card" @click="goTo('family')">
+                  <div class="shot space-y-1">
+                    <div class="shot-row">☑ 😀 견우 <span class="ml-auto px-1 rounded bg-brand-600 text-white text-[8px] font-bold">주</span></div>
+                    <div class="shot-row">☑ 😊 직녀</div>
+                    <div class="shot-row text-slate-400">☐ 🧒 아이</div>
+                  </div>
+                  <div class="sum-title"><span class="no">{{ noOf('family') }}</span>가족 선택</div>
+                  <div class="sum-short">체크한 가족만 합산돼요</div>
+                </button>
+                <button type="button" class="sum-card" @click="goTo('taxonomy')">
+                  <div class="shot space-y-1">
+                    <div class="shot-row"><span class="w-10">식비</span><span class="shot-pill bg-rose-50 text-rose-600">지출</span><span class="ml-auto">☐ 고정</span></div>
+                    <div class="shot-row"><span class="w-10">관리비</span><span class="shot-pill bg-rose-50 text-rose-600">지출</span><span class="ml-auto">☑ 고정</span></div>
+                    <div class="shot-row"><span class="w-10">급여</span><span class="shot-pill bg-blue-50 text-blue-600">수입</span></div>
+                  </div>
+                  <div class="sum-title"><span class="no">{{ noOf('taxonomy') }}</span>분류 정하기</div>
+                  <div class="sum-short">카테고리 유형 · 고정비 · 결제수단 매핑</div>
+                </button>
               </div>
-              <table class="w-full bg-white border border-slate-200 rounded-md overflow-hidden text-slate-800">
-                <thead class="bg-slate-50 text-slate-500"><tr><th class="text-left p-1.5">날짜</th><th class="text-left p-1.5">내용</th><th class="text-left p-1.5">카테고리</th><th class="text-right p-1.5">금액</th></tr></thead>
-                <tbody>
-                  <tr class="border-t"><td class="p-1.5">10-03</td><td class="p-1.5">이마트 🏷</td><td class="p-1.5">마트 ▾</td><td class="p-1.5 text-right text-rose-600">-52,300</td></tr>
-                  <tr class="border-t"><td class="p-1.5">10-02</td><td class="p-1.5">하이마트 <span class="text-amber-700 bg-amber-50 rounded px-1 text-[9px] font-bold">일회성</span> 🏷</td><td class="p-1.5">가전 ▾</td><td class="p-1.5 text-right text-rose-600">-890,000</td></tr>
-                  <tr class="border-t"><td class="p-1.5">10-02</td><td class="p-1.5">쿠팡 🏷</td><td class="p-1.5">쇼핑 ▾</td><td class="p-1.5 text-right text-rose-600">-18,900</td></tr>
-                  <tr class="border-t"><td class="p-1.5">10-02</td><td class="p-1.5">쿠팡 <span class="text-amber-600 border border-amber-400 rounded px-1 text-[9px]">환불</span></td><td class="p-1.5">환불 ▾</td><td class="p-1.5 text-right text-blue-600 line-through">+18,900</td></tr>
-                </tbody>
-              </table>
-              <p class="mt-2">카테고리 셀 = 단건 / 관련 거래 일괄 변경 · 🏷 = 태그 · 메모 · 일회성</p>
-            </template>
+
+              <div class="flow-arrow" aria-hidden="true">→</div>
+
+              <!-- 거래 넣기: 두 갈래 -->
+              <div class="flex flex-col gap-2">
+                <div class="flow-cap">거래 넣기 · 둘 중 편한 쪽</div>
+                <button type="button" class="sum-card" @click="goTo('upload')">
+                  <div class="shot h-full flex flex-col items-center justify-center gap-1.5 !border-dashed !border-slate-300 !bg-white">
+                    <div class="flex items-center gap-1 text-slate-700"><span class="w-4 h-5 rounded-sm bg-emerald-600 text-white text-[8px] font-bold grid place-items-center">X</span>가계부.xlsx</div>
+                    <div class="text-slate-400">↓</div>
+                    <div class="text-emerald-700 font-semibold">128건 자동 분류 ✓</div>
+                  </div>
+                  <div class="sum-title"><span class="no">{{ noOf('upload') }}</span>엑셀로 시작</div>
+                  <div class="sum-short">올리면 자동으로 분류돼요 · 뱅크샐러드 그대로</div>
+                </button>
+                <div class="or-line"><span>또는</span></div>
+                <button type="button" class="sum-card" @click="goTo('manual')">
+                  <div class="shot space-y-1">
+                    <div class="flex items-center justify-between"><b class="text-slate-700">새 거래 추가</b><span class="px-1.5 rounded bg-white border border-slate-200">× 닫기</span></div>
+                    <div class="shot-row"><span class="text-slate-400">10-24</span><span>점심</span><span class="shot-pill bg-rose-50 text-rose-600">식비</span><span class="ml-auto">12,000</span></div>
+                    <div class="flex justify-end"><span class="px-1.5 py-0.5 rounded bg-brand-600 text-white font-semibold">추가</span></div>
+                  </div>
+                  <div class="sum-title"><span class="no">{{ noOf('manual') }}</span>직접 입력으로 시작</div>
+                  <div class="sum-short">엑셀 없이 한 건씩 · [+ 추가]</div>
+                </button>
+              </div>
+
+              <div class="flow-arrow" aria-hidden="true">→</div>
+
+              <!-- 확인 · 저장 -->
+              <div class="flex flex-col gap-2">
+                <div class="flow-cap">확인 · 매번</div>
+                <button type="button" class="sum-card sum-card-key" @click="goTo('transactions')">
+                  <div class="shot space-y-1">
+                    <div class="flex items-center justify-between"><span class="text-rose-600 font-bold">● 미저장</span><span class="px-1.5 py-0.5 rounded bg-brand-600 text-white font-semibold">저장</span></div>
+                    <div class="shot-row"><span>이마트</span><span class="ml-auto shot-pill bg-rose-50 text-rose-700">마트 ▾</span><span class="w-12 text-right text-rose-600">-52,300</span></div>
+                    <div class="shot-row"><span>쿠팡</span><span class="ml-auto shot-pill bg-brand-50 text-brand-700 ring-1 ring-brand-400">쇼핑 ▾</span><span class="w-12 text-right text-rose-600">-18,900</span></div>
+                  </div>
+                  <div class="sum-title"><span class="no">{{ noOf('transactions') }}</span>확인하고 저장</div>
+                  <div class="sum-short">틀린 분류를 고치고 [저장]</div>
+                </button>
+                <button type="button" class="sum-card !py-2.5 !border-emerald-500 !bg-emerald-50" @click="goTo('backup')">
+                  <div class="text-sm font-bold text-emerald-800">★ 그다음 백업</div>
+                  <div class="text-xs text-emerald-700 mt-0.5">사이드바 하단 녹색 버튼 → JSON 보관</div>
+                </button>
+              </div>
+            </div>
+          </section>
+
+          <!-- 매달 루틴 -->
+          <section class="card">
+            <h3 class="font-semibold text-slate-900">매달 한 번 챙기기</h3>
+            <div class="mt-3 grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <button type="button" class="sum-card" @click="goTo('data-check')">
+                <div class="shot h-full flex flex-col justify-between">
+                  <div class="shot-row"><span>입금 내역 ×12</span><span class="text-slate-400">→</span><span class="shot-pill bg-blue-50 text-blue-600">급여?</span><span class="ml-auto px-1.5 rounded bg-brand-600 text-white font-semibold">적용</span></div>
+                  <div class="flex items-end gap-1 h-10 px-1">
+                    <span class="flex-1 bg-slate-300 rounded-t" style="height: 80%" />
+                    <span class="flex-1 bg-slate-300 rounded-t" style="height: 90%" />
+                    <span class="flex-1 bg-slate-300 rounded-t" style="height: 75%" />
+                    <span class="flex-1 bg-amber-400 rounded-t relative" style="height: 25%"><span class="absolute -top-3.5 left-1/2 -translate-x-1/2 text-amber-700 font-bold whitespace-nowrap">공백?</span></span>
+                    <span class="flex-1 bg-slate-300 rounded-t" style="height: 85%" />
+                  </div>
+                </div>
+                <div class="sum-title">데이터 점검</div>
+                <div class="sum-short">이체 · 급여 · 빠진 달 찾기</div>
+              </button>
+              <button type="button" class="sum-card" @click="goTo('report')">
+                <div class="shot space-y-1.5">
+                  <div class="grid grid-cols-3 gap-1 text-center">
+                    <div class="rounded bg-white border border-slate-200 py-1"><div class="text-slate-400">수입</div><div class="font-bold text-blue-600">+3%</div></div>
+                    <div class="rounded bg-white border border-slate-200 py-1"><div class="text-slate-400">지출</div><div class="font-bold text-emerald-600">−8%</div></div>
+                    <div class="rounded bg-white border border-slate-200 py-1"><div class="text-slate-400">저축률</div><div class="font-bold text-slate-800">32%</div></div>
+                  </div>
+                  <div class="space-y-0.5">
+                    <div class="flex items-center gap-1"><span class="w-7">식비</span><span class="h-1.5 rounded bg-brand-500" style="width: 60%" /></div>
+                    <div class="flex items-center gap-1"><span class="w-7">쇼핑</span><span class="h-1.5 rounded bg-brand-300" style="width: 35%" /></div>
+                  </div>
+                </div>
+                <div class="sum-title">월 리포트</div>
+                <div class="sum-short">지난달과 비교하고 마감</div>
+              </button>
+              <button type="button" class="sum-card" @click="goTo('spending-goals')">
+                <div class="shot h-full flex flex-col justify-center gap-1.5">
+                  <div class="flex justify-between"><span class="text-slate-700 font-semibold">이번 달 목표</span><span class="text-slate-500">68%</span></div>
+                  <div class="relative h-2.5 rounded-full bg-slate-200">
+                    <span class="absolute inset-y-0 left-0 rounded-full bg-brand-500" style="width: 68%" />
+                    <span class="absolute -top-1 -bottom-1 w-0.5 bg-slate-700" style="left: 60%" title="오늘 페이스" />
+                  </div>
+                  <div class="text-slate-500">남은 기간 하루 <b class="text-slate-800">2.1만원</b></div>
+                </div>
+                <div class="sum-title">지출 목표</div>
+                <div class="sum-short">예산 대비 얼마 썼나</div>
+              </button>
+            </div>
+          </section>
+        </template>
+
+        <!-- ═══ 단계별 설명 ═══ -->
+        <template v-for="g in shownGroups" :key="g.id">
+          <div :id="`group-${g.id}`" class="pt-3 scroll-mt-14">
+            <h3 class="text-lg font-bold text-slate-900">{{ g.title }}</h3>
+            <p class="text-sm text-slate-500 mt-0.5">{{ g.desc }}</p>
           </div>
-        </div>
-      </section>
-    </template>
 
-    <!-- 백업 · 동기화 (강조) -->
-    <section id="backup" class="scroll-mt-16 rounded-2xl border-2 border-emerald-500 bg-white p-4 sm:p-6 shadow-[0_0_0_4px_rgba(5,150,105,0.12)]">
-      <div class="flex items-center gap-2">
-        <span class="w-7 h-7 rounded-full bg-emerald-600 text-white grid place-items-center text-sm font-bold flex-shrink-0">★</span>
-        <h3 class="font-bold text-slate-900 text-xl">백업 <span class="px-2 py-0.5 rounded-md bg-emerald-600 text-white text-base">JSON 파일</span> · 동기화 — 가장 중요</h3>
-      </div>
-      <div class="mt-3 rounded-lg bg-emerald-600 text-white font-bold px-4 py-3">
-        📦 언제든 되돌릴 수 있는 내 데이터의 사본은 "백업 JSON 파일"입니다. 동기화를 켜도 백업은 따로 해 두세요.
-      </div>
+          <section v-for="s in g.steps" :id="s.id" :key="s.id" data-spy class="card scroll-mt-14">
+            <div :class="['grid gap-5 items-start', ['family', 'taxonomy', 'manual', 'transactions'].includes(s.id) ? 'xl:grid-cols-[1fr_20rem]' : '']">
+              <div class="min-w-0">
+                <div class="flex flex-wrap items-center gap-x-2 gap-y-1">
+                  <span :class="['step-no', s.alt && 'step-no-alt']">{{ s.no }}</span>
+                  <h4 class="font-bold text-slate-900 text-lg">
+                    <template v-for="(p, i) in parts(s.title)" :key="i"><mark v-if="p.m">{{ p.t }}</mark><template v-else>{{ p.t }}</template></template>
+                  </h4>
+                  <NuxtLink :to="s.to" class="ml-auto x-btn-sm !text-brand-700">바로가기 →</NuxtLink>
+                </div>
+                <div class="mt-1.5"><span class="path-chip">📍 {{ s.path }}</span></div>
+                <p class="text-[15px] text-slate-700 mt-2.5 leading-relaxed">
+                  <template v-for="(p, i) in parts(s.lead)" :key="i"><mark v-if="p.m">{{ p.t }}</mark><template v-else>{{ p.t }}</template></template>
+                </p>
+                <ul class="point-list">
+                  <li v-for="pt in visiblePoints(s)" :key="pt">
+                    <b v-if="splitPoint(pt).label" class="text-slate-800">
+                      <template v-for="(p, i) in parts(splitPoint(pt).label)" :key="i"><mark v-if="p.m">{{ p.t }}</mark><template v-else>{{ p.t }}</template></template>
+                    </b>
+                    <template v-for="(p, i) in parts(splitPoint(pt).body)" :key="i"><mark v-if="p.m">{{ p.t }}</mark><template v-else>{{ p.t }}</template></template>
+                  </li>
+                </ul>
+                <button v-if="!searching && s.points.length > PREVIEW" type="button" class="mt-1.5 text-sm font-semibold text-brand-600 hover:text-brand-700" :aria-expanded="open.has(s.id)" @click="toggle(s.id)">
+                  {{ open.has(s.id) ? '접기 ▴' : `자세히 ${s.points.length - PREVIEW}개 더 ▾` }}
+                </button>
+                <div v-if="s.tip" class="mt-3 rounded-lg bg-amber-50 border border-amber-200 px-3 py-2 text-[13px] text-amber-900">
+                  💡 <template v-for="(p, i) in parts(s.tip)" :key="i"><mark v-if="p.m">{{ p.t }}</mark><template v-else>{{ p.t }}</template></template>
+                </div>
+              </div>
 
-      <!-- 박스 3개 + 화살표 라벨은 박스 사이 별도 칸에 둔다 (겹침 없음). 좁은 화면에서는 세로 배치 -->
-      <div class="mt-4 grid grid-cols-1 md:grid-cols-[1fr_auto_1fr_auto_1.2fr] items-stretch gap-2">
-        <div class="rounded-xl border border-slate-200 bg-white p-3">
-          <div class="text-sm font-bold text-slate-900">화면 (메모리)</div>
-          <div class="text-xs text-slate-500 mt-1">편집 중인 거래</div>
-          <div class="text-xs text-rose-600 mt-0.5">● 미저장 변경</div>
-        </div>
-        <div class="flow-link"><span class="flow-arrow">→</span><span class="flow-label">[저장] 또는<br class="hidden md:inline" /> 메뉴 이동</span></div>
-        <div class="rounded-xl border border-slate-200 bg-white p-3">
-          <div class="text-sm font-bold text-slate-900">브라우저 저장소</div>
-          <div class="text-xs text-slate-500 mt-1">이 PC · 이 브라우저에 저장</div>
-          <div class="text-xs text-slate-500 mt-0.5">가족별 독립 저장</div>
-        </div>
-        <div class="flow-link"><span class="flow-arrow text-emerald-600">→</span><span class="flow-label text-emerald-700 font-semibold">전체 데이터<br class="hidden md:inline" /> 백업</span></div>
-        <div class="rounded-xl border-[3px] border-emerald-600 bg-emerald-50 p-3">
-          <div class="text-base font-bold text-emerald-700">★ 백업 JSON 파일</div>
-          <div class="text-xs text-slate-600 mt-1 break-all">expense-backup-날짜.json</div>
-          <div class="text-xs text-slate-600 mt-0.5">PC · 클라우드 · USB 2곳 이상 보관</div>
-        </div>
-      </div>
-      <div class="mt-2 rounded-lg border border-dashed border-emerald-500 px-3 py-2 text-xs text-emerald-800">
-        ↩ 복원: <b>설정 › 백업·복원 › 가져오기</b> 로 JSON을 다시 불러오면 브라우저 저장소가 복구됩니다.
-      </div>
+              <!-- 화면 예시 (일부 단계만) -->
+              <div v-if="['family', 'taxonomy', 'manual', 'transactions'].includes(s.id)" class="rounded-xl border border-slate-200 bg-slate-50 p-3 text-[11.5px] text-slate-500 overflow-x-auto min-w-0">
+                <div class="text-[10px] font-bold uppercase tracking-wide text-slate-400 mb-2">화면 예시</div>
+                <template v-if="s.id === 'family'">
+                  <div class="flex justify-between mb-2"><b class="text-slate-800">FAMILY · 견우와 직녀 ✎</b><span>전체 · 관리</span></div>
+                  <div class="rounded-md border border-slate-200 bg-white px-2 py-1.5 mb-1 text-slate-800">☑ 😀 견우 <span class="ml-1 px-1.5 rounded bg-brand-600 text-white text-[9px] font-bold">주</span></div>
+                  <div class="rounded-md border border-slate-200 bg-white px-2 py-1.5 mb-1 text-slate-800">☑ 😊 직녀 <span class="float-right">배우자</span></div>
+                  <div class="rounded-md border border-dashed border-slate-300 px-2 py-1.5 text-center">+ 가족 추가</div>
+                  <p class="mt-2">체크 = 합산 포함 · 이름 클릭 = 주 멤버 지정</p>
+                </template>
+                <template v-else-if="s.id === 'taxonomy'">
+                  <table class="w-full bg-white border border-slate-200 rounded-md overflow-hidden">
+                    <thead class="bg-slate-50"><tr><th class="text-left p-1.5">카테고리</th><th class="text-left p-1.5">유형</th><th class="p-1.5">고정비</th><th class="p-1.5">지출제외</th></tr></thead>
+                    <tbody class="text-slate-800">
+                      <tr class="border-t"><td class="p-1.5">식비</td><td class="p-1.5">지출</td><td class="text-center">☐</td><td class="text-center">☐</td></tr>
+                      <tr class="border-t"><td class="p-1.5">관리비</td><td class="p-1.5">지출</td><td class="text-center">☑</td><td class="text-center">☐</td></tr>
+                      <tr class="border-t"><td class="p-1.5">급여</td><td class="p-1.5">수입</td><td class="text-center">–</td><td class="text-center">–</td></tr>
+                      <tr class="border-t"><td class="p-1.5">내 계좌이체</td><td class="p-1.5">이체</td><td class="text-center">–</td><td class="text-center">–</td></tr>
+                      <tr class="border-t"><td class="p-1.5">환불</td><td class="p-1.5">지출</td><td class="text-center">☐</td><td class="text-center">☑</td></tr>
+                    </tbody>
+                  </table>
+                  <p class="mt-2">지출 카테고리만 고정비 / 지출제외를 지정할 수 있습니다.</p>
+                </template>
+                <template v-else-if="s.id === 'manual'">
+                  <div class="flex justify-between items-center mb-2">
+                    <b class="text-slate-800">거래 내역</b>
+                    <span class="px-2 py-0.5 rounded-md border border-brand-300 bg-brand-50 text-brand-700 font-semibold">+ 추가</span>
+                  </div>
+                  <div class="rounded-md border border-brand-200 bg-white p-2 space-y-1.5">
+                    <div class="font-semibold text-slate-700">새 거래 추가</div>
+                    <div class="grid grid-cols-3 gap-1">
+                      <span class="rounded border border-slate-200 px-1.5 py-1 text-slate-800">2026-10-24</span>
+                      <span class="rounded border border-slate-200 px-1.5 py-1 text-slate-800">점심</span>
+                      <span class="rounded border border-slate-200 px-1.5 py-1 text-right text-slate-800">12,000</span>
+                      <span class="rounded border border-slate-200 px-1.5 py-1 text-slate-800">식비 ▾</span>
+                      <span class="rounded border border-slate-200 px-1.5 py-1 text-slate-800">삼성카드 ▾</span>
+                      <span class="rounded border border-slate-200 px-1.5 py-1 text-slate-800">변동비 ▾</span>
+                    </div>
+                    <div class="flex justify-end gap-1"><span class="px-2 py-0.5 rounded bg-brand-600 text-white font-semibold">추가</span><span class="px-2 py-0.5 rounded border border-slate-200">취소</span></div>
+                  </div>
+                  <p class="mt-2">추가 → 표에 바로 반영 · [저장]으로 보관</p>
+                </template>
+                <template v-else>
+                  <div class="flex justify-between items-center mb-2">
+                    <b class="text-rose-600">● 미저장 변경</b>
+                    <span class="px-2.5 py-1 rounded-md bg-brand-600 text-white font-semibold">저장</span>
+                  </div>
+                  <div class="flex flex-wrap gap-1 mb-2">
+                    <span class="px-1.5 rounded-full bg-blue-50 border border-blue-100 text-blue-900">급여</span>
+                    <span class="px-1.5 rounded-full bg-rose-50 border border-rose-100 text-rose-900">식비</span>
+                    <span class="px-1.5 rounded-full bg-teal-50 border border-teal-100 text-teal-900">적금</span>
+                    <span class="px-1.5 rounded-full bg-slate-100 border border-slate-200 text-slate-600">내계좌이체</span>
+                  </div>
+                  <table class="w-full bg-white border border-slate-200 rounded-md overflow-hidden text-slate-800">
+                    <thead class="bg-slate-50 text-slate-500"><tr><th class="text-left p-1.5">날짜</th><th class="text-left p-1.5">내용</th><th class="text-left p-1.5">카테고리</th><th class="text-right p-1.5">금액</th></tr></thead>
+                    <tbody>
+                      <tr class="border-t"><td class="p-1.5">10-03</td><td class="p-1.5">이마트 🏷</td><td class="p-1.5">마트 ▾</td><td class="p-1.5 text-right text-rose-600">-52,300</td></tr>
+                      <tr class="border-t"><td class="p-1.5">10-02</td><td class="p-1.5">하이마트 <span class="text-amber-700 bg-amber-50 rounded px-1 text-[9px] font-bold">일회성</span></td><td class="p-1.5">가전 ▾</td><td class="p-1.5 text-right text-rose-600">-890,000</td></tr>
+                      <tr class="border-t"><td class="p-1.5">10-02</td><td class="p-1.5">쿠팡 <span class="text-amber-600 border border-amber-400 rounded px-1 text-[9px]">환불</span></td><td class="p-1.5">환불 ▾</td><td class="p-1.5 text-right text-blue-600 line-through">+18,900</td></tr>
+                    </tbody>
+                  </table>
+                  <p class="mt-2">칩 색 = 수입 · 지출 · 저축 · 이체 · 셀 클릭으로 카테고리 변경</p>
+                </template>
+              </div>
+            </div>
+          </section>
+        </template>
 
-      <div class="mt-3 rounded-lg border border-slate-200 bg-slate-50 p-3 flex flex-wrap items-center gap-3 text-sm text-slate-600">
-        <b class="text-slate-800">사이드바 하단 · 모든 페이지 공통</b>
-        <span class="px-3 py-1.5 rounded-lg bg-emerald-600 text-white font-semibold">⬇ 전체 데이터 백업</span>
-        <span>→ 저장 후 <b class="px-1 rounded bg-emerald-600 text-white">JSON</b> 다운로드 → "저장·백업 완료" 표시</span>
+        <!-- ═══ 백업 · 동기화 ═══ -->
+        <section v-if="showBackup" id="backup" data-spy class="scroll-mt-14 rounded-2xl border-2 border-emerald-500 bg-white p-4 sm:p-6 shadow-[0_0_0_4px_rgba(5,150,105,0.12)]">
+          <div class="flex items-center gap-2">
+            <span class="step-no !bg-emerald-600">★</span>
+            <h3 class="font-bold text-slate-900 text-xl">백업 · 동기화 — 가장 중요</h3>
+          </div>
+          <div class="mt-3 rounded-lg bg-emerald-600 text-white font-bold px-4 py-3">
+            📦 언제든 되돌릴 수 있는 내 데이터의 사본은 "백업 JSON 파일"입니다. 동기화를 켜도 백업은 따로 해 두세요.
+          </div>
+
+          <!-- 박스 3개 + 화살표 라벨은 박스 사이 별도 칸에 둔다 (겹침 없음). 좁은 화면에서는 세로 배치 -->
+          <div class="mt-4 grid grid-cols-1 md:grid-cols-[1fr_auto_1fr_auto_1.2fr] items-stretch gap-2">
+            <div class="rounded-xl border border-slate-200 bg-white p-3">
+              <div class="text-sm font-bold text-slate-900">화면 (메모리)</div>
+              <div class="text-xs text-slate-500 mt-1">편집 중인 거래</div>
+              <div class="text-xs text-rose-600 mt-0.5">● 미저장 변경</div>
+            </div>
+            <div class="flow-link"><span class="flow-arrow">→</span><span class="flow-label">[저장] 또는<br class="hidden md:inline" /> 메뉴 이동</span></div>
+            <div class="rounded-xl border border-slate-200 bg-white p-3">
+              <div class="text-sm font-bold text-slate-900">브라우저 저장소</div>
+              <div class="text-xs text-slate-500 mt-1">이 PC · 이 브라우저에 저장</div>
+              <div class="text-xs text-slate-500 mt-0.5">가족별 독립 저장</div>
+            </div>
+            <div class="flow-link"><span class="flow-arrow !text-emerald-600">→</span><span class="flow-label text-emerald-700 font-semibold">전체 데이터<br class="hidden md:inline" /> 백업</span></div>
+            <div class="rounded-xl border-[3px] border-emerald-600 bg-emerald-50 p-3">
+              <div class="text-base font-bold text-emerald-700">★ 백업 JSON 파일</div>
+              <div class="text-xs text-slate-600 mt-1 break-all">expense-backup-날짜.json</div>
+              <div class="text-xs text-slate-600 mt-0.5">PC · 클라우드 · USB 2곳 이상 보관</div>
+            </div>
+          </div>
+          <div class="mt-2 rounded-lg border border-dashed border-emerald-500 px-3 py-2 text-xs text-emerald-800">
+            ↩ 복원: <b>설정 › 백업·복원 › 가져오기</b>로 JSON을 다시 불러오면 브라우저 저장소가 복구됩니다.
+          </div>
+
+          <div class="mt-4 grid gap-3 md:grid-cols-2">
+            <ul class="text-sm text-slate-700 divide-y divide-dashed divide-slate-200">
+              <li class="py-1.5">✅ <b>언제</b> — 엑셀 업로드 직후, 대량 편집 후, 최소 월 1회</li>
+              <li class="py-1.5">✅ <b>어디에</b> — 다운로드된 JSON을 PC 외 클라우드/USB에도 복사</li>
+              <li class="py-1.5">✅ <b>복원</b> — 설정 › 백업·복원에서 JSON 선택 → 덮어쓰기 등 전략 선택, 완료 후 자동 새로고침</li>
+              <li class="py-1.5">✅ <b>자동 저장</b> — 다른 메뉴로 이동하면 미저장 변경이 저장됩니다.</li>
+              <li class="py-1.5">✅ <b>백업 자동화</b> — 설정 › 백업 자동화에서 "며칠 이상 백업이 없으면 알림"을 정하고, Chrome·Edge에서는 폴더를 연결해 자동으로 백업할 수 있습니다.</li>
+              <li class="py-1.5">🗑 <b>거래내역 초기화</b> — 설정 아래쪽에서 저장된 거래내역만 모두 지웁니다(카테고리·결제수단 등은 유지). 되돌릴 수 없으니 먼저 백업하세요.</li>
+              <li class="py-1.5 text-rose-700">⛔ 브라우저 사이트 데이터 삭제 · 시크릿 모드 · PC 교체 시 JSON(또는 동기화)이 없으면 복구할 수 없습니다.</li>
+            </ul>
+
+            <!-- 기기 동기화 -->
+            <div class="rounded-xl border border-slate-200 bg-slate-50 p-4">
+              <div class="font-semibold text-slate-900">🔄 기기 동기화 <span class="text-xs font-medium text-slate-400">· 설정 › 기기 동기화</span></div>
+              <p class="text-sm text-slate-600 mt-1">PC·휴대폰, 가족 기기가 같은 가계부를 씁니다. 회원가입 없이 접속ID와 접속키로 연결하며, 서버에는 이 기기에서 암호화한 데이터만 저장됩니다.</p>
+              <ul class="mt-2 space-y-1 text-sm text-slate-600 list-disc list-inside">
+                <li><b>이 기기에서 시작</b>: 새 공간을 만들고 접속ID·접속키(또는 접속 QR)를 받습니다. 접속 정보는 60초 뒤 자동으로 가려집니다.</li>
+                <li><b>다른 기기의 공간에 참여</b>: 접속ID·접속키를 입력하거나 참여 링크를 붙여 넣습니다.</li>
+                <li><b>[동기화]</b> 버튼 하나로 받기 → 반영 → 보내기를 모두 합니다.</li>
+              </ul>
+              <div class="mt-3 rounded-lg bg-rose-50 border border-rose-200 px-3 py-2 text-[13px] text-rose-800">
+                접속키를 잃으면 서버 데이터는 누구도 되살릴 수 없습니다. 접속키는 안전한 곳에 따로 보관하세요.
+              </div>
+            </div>
+          </div>
+          <NuxtLink to="/settings" class="inline-flex items-center gap-1 mt-3 text-sm font-semibold text-emerald-700 hover:text-emerald-800">설정 › 백업·복원 · 동기화 바로가기 →</NuxtLink>
+        </section>
+
+        <!-- ═══ 자주 묻는 질문 ═══ -->
+        <section v-if="shownFaqs.length > 0" id="faq" data-spy class="card scroll-mt-14">
+          <h3 class="text-lg font-bold text-slate-900">자주 묻는 질문</h3>
+          <div class="mt-2 divide-y divide-slate-100">
+            <details v-for="f in shownFaqs" :key="f[0]" class="faq" :open="searching">
+              <summary>
+                <template v-for="(p, i) in parts(f[0])" :key="i"><mark v-if="p.m">{{ p.t }}</mark><template v-else>{{ p.t }}</template></template>
+              </summary>
+              <p class="pb-3 pl-6 text-sm text-slate-600 leading-relaxed">
+                <template v-for="(p, i) in parts(f[1])" :key="i"><mark v-if="p.m">{{ p.t }}</mark><template v-else>{{ p.t }}</template></template>
+              </p>
+            </details>
+          </div>
+        </section>
       </div>
-
-      <ul class="mt-3 text-sm text-slate-700 divide-y divide-dashed divide-slate-200">
-        <li class="py-1.5">✅ <b>언제</b> — 엑셀 업로드 직후, 대량 편집 후, 최소 월 1회</li>
-        <li class="py-1.5">✅ <b>어디에</b> — 다운로드된 JSON을 PC 외 클라우드/USB에도 복사</li>
-        <li class="py-1.5">✅ <b>복원</b> — 설정 › 백업·복원에서 JSON 선택 → 덮어쓰기 등 전략 선택, 완료 후 자동 새로고침</li>
-        <li class="py-1.5">✅ <b>자동 저장</b> — 다른 메뉴로 이동하면 미저장 변경이 저장됩니다. 변경이 없으면 저장소를 다시 쓰지 않습니다.</li>
-        <li class="py-1.5">✅ <b>백업 자동화</b> — 설정 › 백업 자동화에서 "며칠 이상 백업이 없으면 알림"을 정하고, Chrome·Edge에서는 폴더를 연결해 그 폴더에 자동으로 백업할 수 있습니다.</li>
-        <li class="py-1.5 text-rose-700">⛔ 브라우저 사이트 데이터 삭제 · 시크릿 모드 · PC 교체 시 JSON(또는 동기화)이 없으면 복구할 수 없습니다.</li>
-      </ul>
-
-      <!-- 기기 동기화 -->
-      <div class="mt-4 rounded-xl border border-slate-200 bg-slate-50 p-4">
-        <div class="font-semibold text-slate-900">🔄 기기 동기화 <span class="text-xs font-medium text-slate-400">· 설정 › 기기 동기화</span></div>
-        <p class="text-sm text-slate-600 mt-1">PC·휴대폰, 가족 기기가 같은 가계부를 씁니다. 회원가입 없이 접속ID와 접속키로 연결하며, 서버에는 이 기기에서 암호화한 데이터만 저장됩니다.</p>
-        <ul class="mt-2 space-y-1 text-sm text-slate-600 list-disc list-inside">
-          <li><b>이 기기에서 시작</b>: 새 공간을 만들고 접속ID·접속키(또는 접속 QR)를 받습니다.</li>
-          <li><b>다른 기기의 공간에 참여</b>: 받은 접속ID·접속키를 입력하거나 참여 링크를 붙여 넣으면 두 칸이 한 번에 채워집니다.</li>
-          <li><b>[동기화]</b> 버튼 하나로 받기 → 반영 → 보내기를 모두 합니다.</li>
-        </ul>
-        <div class="mt-3 rounded-lg bg-rose-50 border border-rose-200 px-3 py-2 text-[13px] text-rose-800">
-          접속키를 잃으면 서버 데이터는 누구도 되살릴 수 없습니다. 접속키는 안전한 곳에 따로 보관하고, 백업 JSON도 계속 남겨 두세요.
-        </div>
-      </div>
-      <NuxtLink to="/settings" class="inline-flex items-center gap-1 mt-3 text-sm font-semibold text-emerald-700 hover:text-emerald-800">설정 › 백업·복원 · 동기화 바로가기 →</NuxtLink>
-    </section>
-
-    <!-- 규칙 표 -->
-    <section class="card">
-      <h3 class="font-semibold text-slate-900">자주 헷갈리는 규칙</h3>
-      <div class="overflow-x-auto"><table class="w-full mt-2 text-sm min-w-[420px]">
-        <thead><tr class="text-left text-xs text-slate-500"><th class="py-1.5 pr-3 font-semibold">상황</th><th class="py-1.5 font-semibold">이렇게 처리됩니다</th></tr></thead>
-        <tbody>
-          <tr v-for="r in rules" :key="r[0]" class="border-t border-slate-100 align-top">
-            <td class="py-2 pr-3 text-slate-800 font-medium">{{ r[0] }}</td>
-            <td class="py-2 text-slate-600">{{ r[1] }}</td>
-          </tr>
-        </tbody>
-      </table></div>
-    </section>
-    </template>
+    </div>
   </div>
 </template>
 
 <style scoped>
-/* 흐름 화살표: 데스크톱은 가로(→), 모바일은 세로 배치라 ↓ 방향으로 돌린다 */
-.flow-arrow,
-.flow-down {
+/* 목차 + 본문 2단 (lg 이상) */
+.guide-layout { display: block; }
+@media (min-width: 1024px) {
+  .guide-layout { display: grid; grid-template-columns: 13rem minmax(0, 1fr); gap: 1.75rem; align-items: start; }
+  /* 목차 칸은 본문 높이만큼 늘어나야 안쪽 sticky 목차가 따라 내려온다 */
+  .guide-layout > nav { align-self: stretch; }
+}
+
+/* 목차 */
+.toc-group { display: block; padding: 0.25rem 0.625rem; font-size: 11px; font-weight: 800; letter-spacing: 0.03em; color: #94a3b8; }
+.toc-group.on { color: #1e40af; }
+.toc-link { display: flex; align-items: baseline; gap: 0.375rem; padding: 0.3rem 0.625rem; border-left: 2px solid transparent; color: #475569; line-height: 1.35; }
+.toc-link:hover { color: #0f172a; background: #f1f5f9; }
+.toc-link.on { border-left-color: #2563eb; background: #eff6ff; color: #1e3a8a; font-weight: 700; }
+.toc-link.on-green { border-left-color: #059669; background: #ecfdf5; }
+.toc-no { flex: none; min-width: 1.4rem; font-size: 11px; font-weight: 700; color: #94a3b8; font-variant-numeric: tabular-nums; }
+.toc-link.on .toc-no { color: #2563eb; }
+
+/* 시작 방법 흐름: 준비 → 거래 넣기(두 갈래) → 확인 */
+.start-flow { display: grid; grid-template-columns: 1fr; gap: 0.75rem; }
+@media (min-width: 900px) {
+  .start-flow { grid-template-columns: 1fr auto 1fr auto 1fr; align-items: start; }
+  .start-flow > .flow-arrow { align-self: center; }
+}
+.flow-cap { font-size: 11px; font-weight: 800; color: #64748b; letter-spacing: 0.02em; }
+.or-line { display: flex; align-items: center; gap: 0.5rem; font-size: 11px; font-weight: 700; color: #94a3b8; }
+.or-line::before, .or-line::after { content: ''; flex: 1; height: 1px; background: #e2e8f0; }
+
+/* 흐름 화살표: 데스크톱은 가로(→), 좁은 화면은 세로 배치라 ↓ 방향으로 돌린다 */
+.flow-arrow {
   display: grid;
   place-items: center;
   font-size: 18px;
@@ -645,8 +772,16 @@ const rules = [
   text-align: center;
 }
 .flow-label { font-size: 11px; line-height: 1.3; color: #64748b; white-space: nowrap; }
+@media (max-width: 899px) {
+  .start-flow > .flow-arrow { transform: rotate(90deg); }
+}
+@media (max-width: 767px) {
+  .flow-link .flow-arrow { transform: rotate(90deg); }
+  .flow-label { white-space: normal; }
+  .flow-link { flex-direction: row; gap: 8px; justify-content: center; }
+}
 
-/* 한눈에 보기 — 카드 + 미니 화면 일러스트 */
+/* 요약 카드 + 미니 화면 일러스트 */
 .sum-card {
   display: block;
   width: 100%;
@@ -658,6 +793,10 @@ const rules = [
   transition: border-color 0.15s, box-shadow 0.15s;
 }
 .sum-card:hover { border-color: #93c5fd; box-shadow: 0 4px 12px rgba(15, 23, 42, 0.06); }
+.sum-card-key { border: 2px solid #2563eb; background: #f8fbff; }
+.sum-title { display: flex; align-items: center; gap: 0.5rem; margin-top: 0.5rem; font-weight: 700; color: #0f172a; }
+.sum-title .no { flex: none; min-width: 1.25rem; height: 1.25rem; padding: 0 0.3rem; border-radius: 999px; background: #2563eb; color: #fff; font-size: 11px; font-weight: 700; display: grid; place-items: center; }
+.sum-short { margin-top: 0.125rem; font-size: 12px; color: #64748b; }
 .shot {
   height: 6.5rem;
   overflow: hidden;
@@ -681,10 +820,22 @@ const rules = [
   white-space: nowrap;
 }
 .shot-pill { padding: 0 0.3rem; border-radius: 0.25rem; font-weight: 600; }
-/* 모바일(세로 배치)에서는 → 를 ↓ 로 보이게 회전 */
-@media (max-width: 767px) {
-  .flow-arrow, .flow-link .flow-arrow { transform: rotate(90deg); }
-  .flow-label { white-space: normal; }
-  .flow-link { flex-direction: row; gap: 8px; justify-content: center; }
-}
+
+/* 단계 카드 */
+.step-no { flex: none; min-width: 1.75rem; height: 1.75rem; padding: 0 0.4rem; border-radius: 999px; background: #2563eb; color: #fff; display: grid; place-items: center; font-size: 13px; font-weight: 700; }
+.step-no-alt { background: #fff; color: #1d4ed8; box-shadow: inset 0 0 0 2px #2563eb; }
+.path-chip { display: inline-block; padding: 0.125rem 0.5rem; border-radius: 0.375rem; background: #f1f5f9; font-size: 12px; color: #64748b; }
+.point-list { margin-top: 0.625rem; display: flex; flex-direction: column; gap: 0.375rem; font-size: 14px; color: #475569; line-height: 1.6; }
+.point-list li { position: relative; padding-left: 1rem; }
+.point-list li::before { content: ''; position: absolute; left: 0.2rem; top: 0.65em; width: 5px; height: 5px; border-radius: 999px; background: #93c5fd; }
+.point-list b { margin-right: 0.25rem; }
+.point-list b::after { content: ' ·'; color: #cbd5e1; font-weight: 400; }
+
+/* 자주 묻는 질문 */
+.faq summary { display: flex; gap: 0.5rem; padding: 0.75rem 0; cursor: pointer; list-style: none; font-size: 14px; font-weight: 600; color: #1e293b; }
+.faq summary::-webkit-details-marker { display: none; }
+.faq summary::before { content: 'Q'; flex: none; width: 1rem; color: #2563eb; font-weight: 800; }
+.faq[open] summary { color: #1d4ed8; }
+
+mark { background: #fef08a; color: inherit; border-radius: 2px; padding: 0 1px; }
 </style>
