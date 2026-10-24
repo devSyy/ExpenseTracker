@@ -93,8 +93,6 @@ watch(
         </div>
         <CategoryLeaderboard />
       </div> -->
-
-      <TransactionsTable />
     </template>
 
     <section v-else class="card">
@@ -109,6 +107,7 @@ watch(
           </template>
           <template v-else>
             위에서 엑셀 파일을 업로드하거나 샘플 데이터를 불러와 대시보드를 둘러보세요.
+            <br />엑셀 없이 시작하려면 아래 거래내역의 <b class="text-slate-700">+ 추가</b>로 직접 입력하면 됩니다.
           </template>
         </p>
 
@@ -138,5 +137,12 @@ watch(
         </div>
       </div>
     </section>
+
+    <!--
+      거래내역은 데이터가 없어도 보여준다 — 엑셀 업로드 없이 '+ 추가'로 첫 거래를 입력할 수 있게.
+      두 분기 밖에 두어야 첫 거래가 추가되며 대시보드로 바뀔 때 다시 마운트되지 않는다(추가 완료 메시지 유지).
+      표시할 가족이 없으면 추가한 거래도 보이지 않으므로 숨긴다.
+     -->
+    <TransactionsTable v-if="hasActiveMember" />
   </div>
 </template>
