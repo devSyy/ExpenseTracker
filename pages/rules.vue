@@ -14,7 +14,7 @@ import { withBackupHint } from '~/utils/backupHint'
 useHead({ title: '분류 규칙 · 가계부' })
 
 const { rules, addRule, updateRule, removeRule, replaceRules, move, addHits, missingDefaultCount, restoreDefaults } = useAutoRules()
-const { transactions, updateTransaction } = useExpenses()
+const { transactions, updateTransaction, saveToStorage } = useExpenses()
 const tax = useTaxonomies()
 const meta = useTxMeta()
 
@@ -169,21 +169,25 @@ function toggleAll() { excluded.value = allSelected.value ? new Set(plan.value.m
 function onApply() {
   const list = selected.value
   if (list.length === 0) return
-  if (!window.confirm(`${list.length}건의 카테고리를 변경할까요?\n거래내역의 '저장'을 눌러야 영구 저장됩니다.`)) return
+  if (!window.confirm(`${list.length}건의 카테고리를 변경할까요?\n변경은 바로 저장됩니다.`)) return
   const hits = new Map<string, number>()
-  let n = 0
+  const applied: typeof list = []
   for (const c of list) {
     const patch: { category?: string; paymentMethod?: string; costType?: '고정비' | '변동비' } = {}
     if (c.to !== c.from) { patch.category = c.to; patch.costType = tax.isFixedCategory(c.to) ? '고정비' : '변동비' }
     if (c.paymentMethod) patch.paymentMethod = c.paymentMethod
-    if (updateTransaction(c.id, patch)) {
-      n++
-      hits.set(c.rule.id, (hits.get(c.rule.id) ?? 0) + 1)
-      if (c.rule.tags.length) meta.setTags(c.id, [...meta.tagsOf(c.id), ...c.rule.tags])
-    }
+    if (updateTransaction(c.id, patch)) applied.push(c)
+  }
+  if (applied.length === 0) return
+  // 거래를 바로 저장한다 — 적용 횟수·태그는 즉시 저장되므로, 거래만 메모리에 남으면 새로고침 때 서로 어긋난다
+  const r = saveToStorage()
+  if (!r.ok) { notify('err', r.reason ?? '저장에 실패했습니다 — 거래내역에서 저장을 눌러 주세요'); return }
+  for (const c of applied) {
+    hits.set(c.rule.id, (hits.get(c.rule.id) ?? 0) + 1)
+    if (c.rule.tags.length) meta.setTags(c.id, [...meta.tagsOf(c.id), ...c.rule.tags])
   }
   addHits(hits)
-  notify('ok', withBackupHint(`${n}건에 규칙을 적용했습니다`))
+  notify('ok', withBackupHint(`${applied.length}건에 규칙을 적용했습니다`))
 }
 </script>
 
