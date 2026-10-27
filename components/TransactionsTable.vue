@@ -2439,7 +2439,18 @@ function saveMetaNote(v: string) {
 .tx-card {
   display: flex;
   flex-direction: column;
-  height: clamp(34rem, 74vh, 55rem);
+  /* 데스크톱도 표 영역에 "최소 10행"을 보장한다 (식은 아래 모바일 주석 참고).
+   * 카드는 높이 고정이 아니라 min-height + 내용 높이(auto)로 두고,
+   * 표 영역은 10행 높이를 flex-basis 로 잡아 그 안에서만 스크롤된다.
+   * 화면이 커서 min-height 가 더 크면 남는 공간은 표 영역이 흡수한다. */
+  --tx-row-h: 37px;
+  --tx-head-h: 33px;
+  --tx-pad: 24px;
+  height: auto;
+  min-height: clamp(34rem, 74vh, 55rem);
+}
+.tx-table tbody > tr:not(.scope-row) {
+  height: var(--tx-row-h);
 }
 
 /* 헤더·검색·칩·페이지네이션 등은 자기 높이를 유지 (줄어들지 않음) */
@@ -2449,8 +2460,9 @@ function saveMetaNote(v: string) {
 
 /* 표 영역만 남은 공간을 채우고 내부 스크롤 */
 .tx-card-body {
-  flex: 1 1 auto;
-  min-height: 0;   /* flex 아이템이 내용 높이 아래로 줄어들 수 있게 — 없으면 스크롤이 안 생긴다 */
+  /* basis = 10행 높이: 카드가 auto 높이여도 표 영역이 내용만큼 늘지 않고 이 높이에서 스크롤된다 */
+  flex: 1 0 calc(var(--tx-head-h) + var(--tx-row-h) * 10 + var(--tx-pad));
+  min-height: calc(var(--tx-head-h) + var(--tx-row-h) * 10 + var(--tx-pad));
   overflow: auto;
   /* 행 수가 달라져 세로 스크롤바가 생기거나 사라져도 표 폭이 흔들리지 않게 자리를 미리 확보 */
   scrollbar-gutter: stable;
@@ -2486,6 +2498,7 @@ function saveMetaNote(v: string) {
     --tx-head-h: 33px;
     --tx-pad: 16px;
     height: auto;
+    min-height: 0;
   }
   .tx-card-body {
     flex: 0 0 auto;
@@ -2556,7 +2569,7 @@ function saveMetaNote(v: string) {
 /* 세로로 아주 짧은 데스크톱 창(가로 모드 노트북 등)에서는 최소 높이를 완화 */
 @media (max-height: 640px) and (min-width: 941px) {
   .tx-card {
-    height: clamp(20rem, 80vh, 34rem);
+    min-height: clamp(20rem, 80vh, 34rem);
   }
 }
 </style>
