@@ -151,20 +151,75 @@ function createFromMerchant(g: UnclassifiedMerchant) {
   notify('ok', withBackupHint(`'${g.key}' 규칙을 추가했습니다 — 아래 '이미 있는 거래에 적용'에서 반영하세요`))
 }
 
-const shown = computed(() => (showAll.value ? plan.value : plan.value.slice(0, 12)))
-const descOf = (id: string) => transactions.value.find((t) => t.id === id)?.description ?? ''
+const txById = computed(() => new Map(transactions.value.map((t) => [t.id, t])))
+const descOf = (id: string) => txById.value.get(id)?.description ?? ''
+const dateOf = (id: string) => {
+  const d = txById.value.get(id)?.date
+  return d ? `${d.getFullYear()}.${String(d.getMonth() + 1).padStart(2, '0')}.${String(d.getDate()).padStart(2, '0')}` : ''
+}
+
+// 적용 대기 목록 정렬 — 헤더를 누르면 오름/내림 전환, 기본은 규칙 계산 순서
+type ApplySortKey = 'date' | 'description' | 'amount' | 'from' | 'to' | 'rule'
+const applySort = ref<{ key: ApplySortKey; dir: 1 | -1 } | null>(null)
+function sortBy(key: ApplySortKey) {
+  const cur = applySort.value
+  if (cur?.key === key) applySort.value = cur.dir === (key === 'date' || key === 'amount' ? -1 : 1) ? { key, dir: (-cur.dir) as 1 | -1 } : null
+  else applySort.value = { key, dir: key === 'date' || key === 'amount' ? -1 : 1 }
+}
+const sortMark = (key: ApplySortKey) => (applySort.value?.key === key ? (applySort.value.dir === 1 ? '▲' : '▼') : '')
+// 적용 대기 목록 필터 — 걸러진 거래만 보이고, 선택·적용도 보이는 거래에만 한다
+const applyQ = ref('')
+const applyFrom = ref('')
+const applyTo = ref('')
+const applyFilterActive = computed(() => !!applyQ.value.trim() || !!applyFrom.value || !!applyTo.value)
+const fromOptions = computed(() => [...new Set(plan.value.map((c) => c.from))].sort((a, b) => a.localeCompare(b, 'ko')))
+const toOptions = computed(() => [...new Set(plan.value.map((c) => c.to))].sort((a, b) => a.localeCompare(b, 'ko')))
+function clearApplyFilter() { applyQ.value = ''; applyFrom.value = ''; applyTo.value = '' }
+const filteredPlan = computed(() => {
+  const kw = applyQ.value.trim().toLowerCase()
+  return plan.value.filter((c) => (!applyFrom.value || c.from === applyFrom.value)
+    && (!applyTo.value || c.to === applyTo.value)
+    && (!kw || descOf(c.id).toLowerCase().includes(kw) || c.rule.keyword.toLowerCase().includes(kw)))
+})
+const sortedPlan = computed(() => {
+  const s = applySort.value
+  if (!s) return filteredPlan.value
+  const val = (c: (typeof plan.value)[number]): string | number => {
+    const t = txById.value.get(c.id)
+    switch (s.key) {
+      case 'date': return t ? t.date.getTime() : 0
+      case 'amount': return t?.amount ?? 0
+      case 'description': return t?.description ?? ''
+      case 'from': return c.from
+      case 'to': return c.to
+      case 'rule': return c.rule.keyword
+    }
+  }
+  return [...filteredPlan.value].sort((a, b) => {
+    const x = val(a), y = val(b)
+    const r = typeof x === 'number' && typeof y === 'number' ? x - y : String(x).localeCompare(String(y), 'ko')
+    return r * s.dir
+  })
+})
+const shown = computed(() => (showAll.value ? sortedPlan.value : sortedPlan.value.slice(0, 12)))
 
 // 적용할 거래 선택 — 체크를 해제한 거래만 기억한다 (새로 생긴 대기 거래는 기본 선택)
 const excluded = ref(new Set<string>())
-const selected = computed(() => plan.value.filter((c) => !excluded.value.has(c.id)))
-const allSelected = computed(() => plan.value.length > 0 && selected.value.length === plan.value.length)
+const selected = computed(() => filteredPlan.value.filter((c) => !excluded.value.has(c.id)))
+const allSelected = computed(() => filteredPlan.value.length > 0 && selected.value.length === filteredPlan.value.length)
 const someSelected = computed(() => selected.value.length > 0 && !allSelected.value)
 function toggleOne(id: string) {
   const s = new Set(excluded.value)
   if (s.has(id)) s.delete(id); else s.add(id)
   excluded.value = s
 }
-function toggleAll() { excluded.value = allSelected.value ? new Set(plan.value.map((c) => c.id)) : new Set() }
+// 전체 선택은 필터에 걸린 거래에만 — 숨은 거래의 선택 상태는 그대로 둔다
+function toggleAll() {
+  const s = new Set(excluded.value)
+  const all = allSelected.value
+  for (const c of filteredPlan.value) { if (all) s.add(c.id); else s.delete(c.id) }
+  excluded.value = s
+}
 
 function onApply() {
   const list = selected.value
@@ -420,24 +475,40 @@ function onApply() {
       <label class="inline-flex items-center gap-2 text-sm text-slate-700 mt-3"><input v-model="overwrite" type="checkbox" class="rounded border-slate-300 text-brand-600" /> 이미 분류된 거래도 규칙대로 덮어쓰기 <span class="text-xs text-amber-600">(환불 제외)</span></label>
       <div v-if="plan.length === 0" class="x-empty !py-6">{{ rules.length === 0 ? '규칙을 먼저 등록하세요.' : '적용할 거래가 없습니다.' }}</div>
       <template v-else>
-        <ul class="mt-3 divide-y divide-slate-100 text-sm rounded-xl border border-slate-200 px-3">
-          <li class="py-2 flex items-center gap-3 bg-slate-50/60 -mx-3 px-3 rounded-t-xl">
-            <label class="inline-flex items-center gap-2 text-xs font-bold text-slate-600 cursor-pointer">
-              <input type="checkbox" :checked="allSelected" :indeterminate="someSelected" class="rounded border-slate-300 text-brand-600" aria-label="전체 선택" data-test="apply-all" @change="toggleAll" />
-              전체 선택
-            </label>
-            <span class="text-xs text-slate-500">{{ selected.length }} / {{ plan.length }}건 선택</span>
-          </li>
-          <li v-for="c in shown" :key="c.id" class="py-2">
-            <label class="flex items-center gap-3 cursor-pointer" :class="excluded.has(c.id) ? 'opacity-50' : ''">
-            <input type="checkbox" :checked="!excluded.has(c.id)" class="rounded border-slate-300 text-brand-600 shrink-0" :aria-label="descOf(c.id) + ' 적용'" data-test="apply-row" @change="toggleOne(c.id)" />
-            <span class="flex-1 min-w-0 truncate text-slate-700">{{ descOf(c.id) }}</span>
-            <span class="x-chip line-through opacity-60">{{ c.from }}</span><span class="text-slate-400">→</span><span class="x-chip !bg-brand-50 !text-brand-700">{{ c.to }}</span>
-            <span class="text-[11px] text-slate-400 hidden sm:inline truncate max-w-[10rem]">{{ c.rule.keyword }}</span>
-            </label>
-          </li>
-        </ul>
-        <button v-if="plan.length > 12" type="button" class="x-btn-sm mt-2" @click="showAll = !showAll">{{ showAll ? '접기' : `${plan.length - 12}건 더 보기` }}</button>
+        <div class="mt-3 flex items-center gap-2 flex-wrap">
+          <input v-model="applyQ" type="search" class="x-input !w-56" placeholder="내용·규칙 키워드 검색" data-test="apply-q" />
+          <select v-model="applyFrom" class="x-input !w-40" data-test="apply-from"><option value="">현재: 전체</option><option v-for="c in fromOptions" :key="c" :value="c">{{ c }}</option></select>
+          <select v-model="applyTo" class="x-input !w-40" data-test="apply-to"><option value="">변경: 전체</option><option v-for="c in toOptions" :key="c" :value="c">{{ c }}</option></select>
+          <button v-if="applyFilterActive" type="button" class="x-btn-sm" @click="clearApplyFilter">필터 해제</button>
+        </div>
+        <div class="mt-2 flex items-center gap-2 text-xs text-slate-500">
+          <span>{{ selected.length }} / {{ filteredPlan.length }}건 선택<template v-if="applyFilterActive"> · 전체 {{ plan.length }}건 중 필터됨</template></span>
+          <span class="flex-1"></span>
+          <span v-if="applySort">정렬 중 · <button type="button" class="underline hover:text-slate-800" @click="applySort = null">기본 순서</button></span>
+        </div>
+        <div v-if="filteredPlan.length === 0" class="x-empty !py-6">조건에 맞는 거래가 없습니다.</div>
+        <div v-else class="mt-1.5 overflow-x-auto rounded-xl border border-slate-200">
+          <table class="w-full text-sm min-w-[44rem]">
+            <thead class="bg-slate-50"><tr class="text-left">
+              <th class="x-th w-10"><input type="checkbox" :checked="allSelected" :indeterminate="someSelected" class="rounded border-slate-300 text-brand-600" aria-label="전체 선택" data-test="apply-all" @change="toggleAll" /></th>
+              <th v-for="h in ([['date', '날짜', 'w-28'], ['description', '내용', ''], ['amount', '금액', 'w-28 text-right'], ['from', '현재', 'w-28'], ['to', '→ 변경', 'w-28'], ['rule', '규칙', 'w-36']] as const)" :key="h[0]" class="x-th" :class="h[2]" :aria-sort="applySort?.key === h[0] ? (applySort.dir === 1 ? 'ascending' : 'descending') : 'none'">
+                <button type="button" class="inline-flex items-center gap-1 hover:text-slate-900" :class="applySort?.key === h[0] ? 'text-brand-700' : ''" :data-test="'apply-sort-' + h[0]" @click="sortBy(h[0])">{{ h[1] }}<span class="text-[10px] w-2">{{ sortMark(h[0]) }}</span></button>
+              </th>
+            </tr></thead>
+            <tbody>
+              <tr v-for="c in shown" :key="c.id" class="border-t border-slate-100 hover:bg-slate-50/60 cursor-pointer" :class="excluded.has(c.id) ? 'opacity-50' : ''" @click="toggleOne(c.id)">
+                <td class="x-td"><input type="checkbox" :checked="!excluded.has(c.id)" class="rounded border-slate-300 text-brand-600" :aria-label="descOf(c.id) + ' 적용'" data-test="apply-row" @click.stop @change="toggleOne(c.id)" /></td>
+                <td class="x-td text-xs text-slate-500 tabular-nums whitespace-nowrap">{{ dateOf(c.id) }}</td>
+                <td class="x-td text-slate-700"><div class="truncate max-w-[18rem]">{{ descOf(c.id) }}</div></td>
+                <td class="x-td text-right tabular-nums whitespace-nowrap">{{ (txById.get(c.id)?.amount ?? 0).toLocaleString('ko-KR') }}원</td>
+                <td class="x-td"><span class="x-chip line-through opacity-60">{{ c.from }}</span></td>
+                <td class="x-td"><span class="x-chip !bg-brand-50 !text-brand-700">{{ c.to }}</span></td>
+                <td class="x-td text-[11px] text-slate-400"><div class="truncate max-w-[9rem]">{{ c.rule.keyword }}</div></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <button v-if="sortedPlan.length > 12" type="button" class="x-btn-sm mt-2" @click="showAll = !showAll">{{ showAll ? '접기' : `${sortedPlan.length - 12}건 더 보기` }}</button>
       </template>
     </section>
   </div>
