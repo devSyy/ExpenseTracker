@@ -27,7 +27,7 @@ import {
   type ColumnKey,
   type StatusFilter
 } from '~/utils/txTable'
-import { txTableViewRepo } from '~/repositories'
+import { txTableViewRepo, VISIBLE_ROW_OPTIONS, type VisibleRows } from '~/repositories'
 
 const {
   filtered,
@@ -284,11 +284,48 @@ function toggleColumn(key: ColumnKey) {
   const cur = txTableViewRepo.state.value.columns
   const next = cur.includes(key) ? cur.filter((c) => c !== key) : [...cur, key]
   // ALL_COLUMN_KEYS 순서를 유지해야 저장값을 사람이 읽었을 때도 표 순서와 같다
-  txTableViewRepo.state.value = { columns: ALL_COLUMN_KEYS.filter((c) => next.includes(c)) }
+  txTableViewRepo.state.value = { ...txTableViewRepo.state.value, columns: ALL_COLUMN_KEYS.filter((c) => next.includes(c)) }
 }
 function resetColumns() {
-  txTableViewRepo.state.value = { columns: [...ALL_COLUMN_KEYS] }
+  txTableViewRepo.state.value = { ...txTableViewRepo.state.value, columns: [...ALL_COLUMN_KEYS] }
 }
+
+/** 화면 표시 행 수 — 표 영역 높이를 이 행 수만큼 잡는다 (CSS 변수 --tx-visible-rows) */
+const visibleRows = computed<VisibleRows>(() => txTableViewRepo.state.value.visibleRows ?? 10)
+function setVisibleRows(n: VisibleRows) {
+  txTableViewRepo.state.value = { ...txTableViewRepo.state.value, visibleRows: n }
+}
+
+// 표 영역 높이 = 헤더 + 행 × 표시 행 수. CSS의 --tx-row-h·--tx-head-h는 화면 폭별 추정값이라
+// 루트 글꼴·배지·select 높이에 따라 실제 행과 몇 px씩 어긋나고, 행 수를 30으로 늘리면 그 오차가 2행 가까이 쌓인다.
+// 그래서 실제로 그려진 헤더·행 높이를 재서 인라인 변수로 덮어쓴다 (측정 전에는 CSS 값이 그대로 쓰인다).
+const tableEl = ref<HTMLTableElement | null>(null)
+const measuredRowH = ref<number | null>(null)
+const measuredHeadH = ref<number | null>(null)
+function measureTableRows() {
+  const table = tableEl.value
+  if (!table) return
+  const head = table.tHead?.getBoundingClientRect().height ?? 0
+  let row = 0
+  for (const tr of table.tBodies[0]?.rows ?? []) {
+    if (!tr.classList.contains('scope-row')) row = Math.max(row, tr.getBoundingClientRect().height)
+  }
+  if (head > 0) measuredHeadH.value = Math.ceil(head)
+  if (row > 0) measuredRowH.value = Math.ceil(row)
+}
+let rowObserver: ResizeObserver | null = null
+onMounted(() => {
+  if (typeof ResizeObserver === 'undefined' || !tableEl.value) return
+  rowObserver = new ResizeObserver(() => measureTableRows())
+  rowObserver.observe(tableEl.value)
+  measureTableRows()
+})
+onBeforeUnmount(() => rowObserver?.disconnect())
+const tableSizeVars = computed<Record<string, string | number>>(() => ({
+  '--tx-visible-rows': visibleRows.value,
+  ...(measuredRowH.value ? { '--tx-row-h': `${measuredRowH.value}px` } : {}),
+  ...(measuredHeadH.value ? { '--tx-head-h': `${measuredHeadH.value}px` } : {})
+}))
 const hiddenColumnCount = computed(() => HIDEABLE_COLUMN_KEYS.filter((k) => !showCol(k)).length)
 /** 정렬 가능한 컬럼만 헤더 버튼을 그린다 */
 const columnDefs = TX_COLUMNS
@@ -360,6 +397,23 @@ function goPage(p: number) {
   if (Number.isFinite(n) && n >= 1 && n <= pageCount.value) page.value = n
 }
 
+// ── 요약 팝오버에서 거래 바로 보기 ──
+// 하단 '제외'·'환불 상계분' 타일의 '금액 큰 순' 항목은 모두 조회 결과(tableFiltered) 안에 있으므로
+// 필터를 바꾸지 않고 그 행이 있는 페이지로 넘긴 뒤 스크롤·강조한다.
+const focusedTxId = ref<string | null>(null)
+let focusTimer: ReturnType<typeof setTimeout> | null = null
+async function focusTx(t: Transaction) {
+  const idx = tableFiltered.value.findIndex((x) => x.id === t.id)
+  if (idx < 0) return
+  page.value = Math.floor(idx / pageSize.value) + 1
+  focusedTxId.value = t.id
+  await nextTick()
+  document.querySelector(`[data-tx-id="${CSS.escape(t.id)}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+  if (focusTimer) clearTimeout(focusTimer)
+  focusTimer = setTimeout(() => { focusedTxId.value = null }, 2400)
+}
+onBeforeUnmount(() => { if (focusTimer) clearTimeout(focusTimer) })
+
 // 표시할 페이지 번호 윈도우 (현재 페이지 기준 ±2, 최대 5개)
 const pageWindow = computed<number[]>(() => {
   const last = pageCount.value
@@ -387,37 +441,44 @@ const COST_TYPES: CostType[] = ['고정비', '변동비']
 //
 // 수입(headline) = 조회된 모든 '수입 카테고리' 거래 금액 합산.
 // 이체는 자금 이동이므로 수입·지출 어느 쪽에도 반영하지 않는다.
-const footerTotals = computed(() => {
-  let expense = 0, expenseCount = 0
-  let income = 0, incomeCount = 0
-  let excluded = 0, exCount = 0      // 사용자가 '지출 제외'한 거래 (지출 합계에서 빠진다)
-  let offset = 0, offsetCount = 0    // 환불로 상계되어 지출 합계에서 뺀 거래
-  for (const t of tableFiltered.value) {
-    const amt = Number(t.amount) || 0
-    if (isNeutralCategory(t.category)) continue // 이체는 수입·지출 어느 쪽에도 반영하지 않는다
-    if (isIncomeCategory(t.category)) {
-      // 환불로 자동 제외된 수입은 수입 합계에서 빼고 '제외' 쪽으로 센다
-      if (t.autoExcludedIncome) { excluded += amt; exCount++; continue }
-      income += amt; incomeCount++
-      continue
-    }
-    // 지출 카테고리
-    if (isUserExcluded(t)) {
-      // 사용자가 명시적으로 뺀 거래는 지출 합계에서 제외하고 별도 표시
-      excluded += amt; exCount++
-      continue
-    }
-    // 취소된 원래 결제·환불 입금은 서로 지워지므로 지출에 넣지 않고 상계분으로 따로 센다 (KPI와 동일)
-    if (isRefundOffset(t)) { offset += amt; offsetCount++; continue }
-    // 그 외 지출은 모두 합산 (음수 금액 행도 절대값으로 더한다)
-    expense += amt; expenseCount++
+type FootBucket = 'expense' | 'income' | 'excluded' | 'offset'
+
+/** 조회된 거래 한 건이 푸터의 어느 타일로 가는지 — 합계와 호버 목록이 이 판정 하나를 공유한다 */
+function footBucket(t: Transaction): FootBucket | null {
+  if (isNeutralCategory(t.category)) return null // 이체는 수입·지출 어느 쪽에도 반영하지 않는다
+  if (isIncomeCategory(t.category)) {
+    // 환불로 자동 제외된 수입은 수입 합계에서 빼고 '제외' 쪽으로 센다
+    return t.autoExcludedIncome ? 'excluded' : 'income'
   }
+  // 지출 카테고리 — 사용자가 명시적으로 뺀 거래는 지출 합계에서 제외하고 별도 표시
+  if (isUserExcluded(t)) return 'excluded'
+  // 취소된 원래 결제·환불 입금은 서로 지워지므로 지출에 넣지 않고 상계분으로 따로 센다 (KPI와 동일)
+  if (isRefundOffset(t)) return 'offset'
+  // 그 외 지출은 모두 합산 (음수 금액 행도 절대값으로 더한다)
+  return 'expense'
+}
+
+/** 타일별 거래 목록 (호버 팝오버용) */
+const footItems = computed<Record<FootBucket, Transaction[]>>(() => {
+  const out: Record<FootBucket, Transaction[]> = { expense: [], income: [], excluded: [], offset: [] }
+  for (const t of tableFiltered.value) {
+    const b = footBucket(t)
+    if (b) out[b].push(t)
+  }
+  return out
+})
+
+const footerTotals = computed(() => {
+  const sum = (list: Transaction[]) => list.reduce((s, t) => s + (Number(t.amount) || 0), 0)
+  const { expense, income, excluded, offset } = footItems.value
+  const expenseSum = sum(expense)
+  const incomeSum = sum(income)
   return {
-    expense, expenseCount,
-    income, incomeCount,
-    excluded, exCount,
-    offset, offsetCount,
-    net: income - expense
+    expense: expenseSum, expenseCount: expense.length,
+    income: incomeSum, incomeCount: income.length,
+    excluded: sum(excluded), exCount: excluded.length,   // 사용자가 '지출 제외'한 거래 (지출 합계에서 빠진다)
+    offset: sum(offset), offsetCount: offset.length,      // 환불로 상계되어 지출 합계에서 뺀 거래
+    net: incomeSum - expenseSum
   }
 })
 
@@ -430,16 +491,6 @@ const excludedPillItems = computed(() => filteredAll.value.filter((t) => {
   if (isNeutralCategory(t.category) && t.excluded !== true) return false // 카테고리 설정만으로 제외된 이체·저축은 뺀다
   return isExcluded(t)
 }))
-/** 하단 '제외' 타일 */
-const footExcludedItems = computed(() => tableFiltered.value.filter((t) => {
-  if (isNeutralCategory(t.category)) return false
-  if (isIncomeCategory(t.category)) return !!t.autoExcludedIncome
-  return isUserExcluded(t)
-}))
-/** 하단 '환불 상계분' 타일 */
-const footOffsetItems = computed(() => tableFiltered.value.filter((t) =>
-  !isNeutralCategory(t.category) && !isIncomeCategory(t.category) && !isUserExcluded(t) && isRefundOffset(t)
-))
 
 // ───────── 지출 계산 제외 ─────────
 //
@@ -874,7 +925,7 @@ function saveMetaNote(v: string) {
 </script>
 
 <template>
-  <section class="card overflow-hidden tx-card">
+  <section class="card overflow-hidden tx-card" :style="tableSizeVars">
     <!--
       헤더 영역 모바일 컴팩트화:
       - <sm: 제목/도움말 한 줄, 액션 영역(추가/저장/페이지크기)은 그 아래 한 줄로 묶음
@@ -1046,6 +1097,18 @@ function saveMetaNote(v: string) {
             </label>
             <p class="col-menu-note">내용·금액은 끌 수 없습니다</p>
             <button type="button" class="col-menu-reset" @click="resetColumns">전부 표시</button>
+            <p class="col-menu-title col-menu-sec">화면 표시 행</p>
+            <div class="col-menu-seg" role="group" aria-label="화면 표시 행 수">
+              <button
+                v-for="n in VISIBLE_ROW_OPTIONS"
+                :key="n"
+                type="button"
+                :class="{ on: visibleRows === n }"
+                :aria-pressed="visibleRows === n"
+                @click="setVisibleRows(n)"
+              >{{ n }}행</button>
+            </div>
+            <p class="col-menu-note">넘치는 행은 표 안에서 스크롤됩니다</p>
           </div>
         </div>
       </div>
@@ -1226,7 +1289,7 @@ function saveMetaNote(v: string) {
       max-height는 viewport 비례로 두어 큰 모니터에선 더 많은 행이 보인다.
      -->
     <div class="tx-card-body -mx-1 px-1">
-      <table class="tx-table w-full text-sm" :style="{ minWidth: tableMinWidthPx + 'px', '--tx-min-rest': tableMinRestPx + 'px' }">
+      <table ref="tableEl" class="tx-table w-full text-sm" :style="{ minWidth: tableMinWidthPx + 'px', '--tx-min-rest': tableMinRestPx + 'px' }">
         <!--
           컬럼 폭 고정 (table-layout: fixed).
           이 colgroup이 각 컬럼의 폭을 결정하므로, 셀 내용(내역 길이·카테고리 이름·금액 자릿수·
@@ -1346,8 +1409,9 @@ function saveMetaNote(v: string) {
         </thead>
         <tbody>
           <template v-for="t in visible" :key="t.id">
-          <tr :class="[
+          <tr :data-tx-id="t.id" :class="[
             'border-b border-slate-100 hover:bg-slate-50/60',
+            focusedTxId === t.id ? 'tx-focused' : '',
             isUserExcluded(t) ? 'tx-excluded' : '',
             isNegativeAmount(t) ? 'tx-canceled' : '',
             isLocalCurrencyTx(t) ? 'tx-lc' : '',
@@ -1597,25 +1661,29 @@ function saveMetaNote(v: string) {
             <td :colspan="columnCount" class="py-2.5 px-2">
               <div class="foot-scope mb-2">조회 결과 {{ total.toLocaleString('ko-KR') }}건 합계</div>
               <div class="foot-grid">
-                <div class="foot-tile bg-orange-50 text-orange-900" title="조회된 '지출 카테고리' 거래의 금액 합산 (지출 제외 항목·환불 상계분은 빠짐 · 음수 금액은 지출로 반영)">
-                  <span>지출 · {{ footerTotals.expenseCount.toLocaleString('ko-KR') }}건</span>
-                  <b>{{ formatKRW(footerTotals.expense) }}</b>
-                </div>
-                <div v-if="footerTotals.incomeCount > 0" class="foot-tile bg-blue-50 text-blue-900" title="조회된 모든 '수입 카테고리' 거래 합계">
-                  <span>수입 · {{ footerTotals.incomeCount.toLocaleString('ko-KR') }}건</span>
-                  <b>{{ formatKRW(footerTotals.income) }}</b>
-                </div>
+                <TxSummaryPop block pickable placement="top" :items="footItems.expense" title="지출" @pick="focusTx">
+                  <div class="foot-tile bg-orange-50 text-orange-900 cursor-help" title="조회된 '지출 카테고리' 거래의 금액 합산 (지출 제외 항목·환불 상계분은 빠짐 · 음수 금액은 지출로 반영)">
+                    <span>지출 · {{ footerTotals.expenseCount.toLocaleString('ko-KR') }}건</span>
+                    <b>{{ formatKRW(footerTotals.expense) }}</b>
+                  </div>
+                </TxSummaryPop>
+                <TxSummaryPop v-if="footerTotals.incomeCount > 0" block pickable placement="top" :items="footItems.income" title="수입" @pick="focusTx">
+                  <div class="foot-tile bg-blue-50 text-blue-900 cursor-help" title="조회된 모든 '수입 카테고리' 거래 합계">
+                    <span>수입 · {{ footerTotals.incomeCount.toLocaleString('ko-KR') }}건</span>
+                    <b>{{ formatKRW(footerTotals.income) }}</b>
+                  </div>
+                </TxSummaryPop>
                 <div v-if="footerTotals.incomeCount > 0" class="foot-tile bg-[#101826] text-slate-300" title="수입 − 지출">
                   <span>순액</span>
                   <b :class="footerTotals.net < 0 ? 'text-orange-300' : 'text-emerald-300'">{{ footerTotals.net < 0 ? '-' : '' }}{{ formatKRW(Math.abs(footerTotals.net)) }}</b>
                 </div>
-                <TxSummaryPop v-if="footerTotals.exCount > 0" block placement="top" :items="footExcludedItems" title="제외">
+                <TxSummaryPop v-if="footerTotals.exCount > 0" block pickable placement="top" :items="footItems.excluded" title="제외" @pick="focusTx">
                   <div class="foot-tile bg-amber-50 text-amber-900 cursor-help">
                     <span>제외 · {{ footerTotals.exCount.toLocaleString('ko-KR') }}건</span>
                     <b>{{ formatKRW(footerTotals.excluded) }}</b>
                   </div>
                 </TxSummaryPop>
-                <TxSummaryPop v-if="footerTotals.offsetCount > 0" block placement="top" :items="footOffsetItems" title="환불 상계분">
+                <TxSummaryPop v-if="footerTotals.offsetCount > 0" block pickable placement="top" :items="footItems.offset" title="환불 상계분" @pick="focusTx">
                   <div class="foot-tile bg-violet-50 text-violet-900 cursor-help" title="환불과 짝이 맞은 원래 결제·환불 입금 — 서로 지워지므로 지출 합계에서 뺀 금액">
                     <span>환불 상계분 · {{ footerTotals.offsetCount.toLocaleString('ko-KR') }}건</span>
                     <b>−{{ formatKRW(footerTotals.offset) }}</b>
@@ -1843,6 +1911,22 @@ function saveMetaNote(v: string) {
   cursor: pointer;
 }
 .col-menu-reset:hover { background: rgb(226 232 240); color: rgb(15 23 42); }
+.col-menu-sec {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid rgb(241 245 249);
+}
+.col-menu-seg { display: flex; gap: 4px; }
+.col-menu-seg button {
+  flex: 1;
+  padding: 4px 0;
+  border: 1px solid rgb(203 213 225);
+  border-radius: 6px;
+  background: #fff;
+  color: rgb(71 85 105);
+  font-size: 11px;
+}
+.col-menu-seg button.on { background: rgb(15 23 42); border-color: rgb(15 23 42); color: #fff; }
 
 /* ─── 고급 필터 패널 ─── */
 .adv-panel {
@@ -2301,6 +2385,12 @@ function saveMetaNote(v: string) {
  * 판정 기준이 거래의 현재 category 값이므로 카테고리 변경/엑셀 업로드/필터/
  * 페이지 이동/새로고침 이후에도 표시가 항상 일치한다.
  */
+/* 요약 팝오버에서 고른 거래 — 잠깐 강조했다가 사라진다 */
+.tx-focused td { animation: tx-focus-flash 2.4s ease-out; }
+@keyframes tx-focus-flash {
+  0%, 60% { background-color: rgb(237 233 254); }
+  100% { background-color: transparent; }
+}
 .tx-refund td:nth-last-child(2) {
   text-decoration: line-through;
   text-decoration-color: rgb(196 181 253);
@@ -2440,12 +2530,14 @@ function saveMetaNote(v: string) {
 .tx-card {
   display: flex;
   flex-direction: column;
-  /* 데스크톱도 표 영역에 "최소 10행"을 보장한다 (식은 아래 모바일 주석 참고).
+  /* 데스크톱도 표 영역에 "표시 행 수(기본 10행, 설정에서 10·20·30)"를 보장한다 (식은 아래 모바일 주석 참고).
    * 카드는 높이 고정이 아니라 min-height + 내용 높이(auto)로 두고,
-   * 표 영역은 10행 높이를 flex-basis 로 잡아 그 안에서만 스크롤된다.
+   * 표 영역은 표시 행 수만큼의 높이를 flex-basis 로 잡아 그 안에서만 스크롤된다.
    * 화면이 커서 min-height 가 더 크면 남는 공간은 표 영역이 흡수한다. */
-  --tx-row-h: 37px;
-  --tx-head-h: 33px;
+  /* 행·헤더 높이는 마운트 후 실제 측정값(measureTableRows)이 인라인으로 덮어쓴다 — 아래는 측정 전 추정값.
+   * 루트 글꼴이 화면 폭에 따라 커지므로(셀 패딩·select 높이도 rem) 추정값도 rem으로 둔다. */
+  --tx-row-h: 2.6rem;
+  --tx-head-h: 3.2rem;
   --tx-pad: 24px;
   height: auto;
   min-height: clamp(34rem, 74vh, 55rem);
@@ -2461,22 +2553,22 @@ function saveMetaNote(v: string) {
 
 /* 표 영역만 남은 공간을 채우고 내부 스크롤 */
 .tx-card-body {
-  /* basis = 10행 높이: 카드가 auto 높이여도 표 영역이 내용만큼 늘지 않고 이 높이에서 스크롤된다 */
-  flex: 1 0 calc(var(--tx-head-h) + var(--tx-row-h) * 10 + var(--tx-pad));
-  min-height: calc(var(--tx-head-h) + var(--tx-row-h) * 10 + var(--tx-pad));
+  /* basis = 표시 행 수 높이: 카드가 auto 높이여도 표 영역이 내용만큼 늘지 않고 이 높이에서 스크롤된다 */
+  flex: 1 0 calc(var(--tx-head-h) + var(--tx-row-h) * var(--tx-visible-rows, 10) + var(--tx-pad));
+  min-height: calc(var(--tx-head-h) + var(--tx-row-h) * var(--tx-visible-rows, 10) + var(--tx-pad));
   overflow: auto;
   /* 행 수가 달라져 세로 스크롤바가 생기거나 사라져도 표 폭이 흔들리지 않게 자리를 미리 확보 */
   scrollbar-gutter: stable;
 }
 
 /* ─────────────────────────────────────────
- * 모바일 — 표 영역에 "최소 10행" 보장
+ * 모바일 — 표 영역에 "표시 행 수(기본 10행)" 보장
  *
  * 카드 높이를 고정하면 상단 헤더·검색·칩·페이지네이션이 먼저 공간을 차지해
  * 표 영역에 남는 높이가 몇 행 분량밖에 안 된다. 그래서 모바일에서는
  * 카드를 내용 높이(auto)로 두고, 표 영역 높이를 아래 식으로 직접 정한다.
  *
- *   표 영역 높이 = 헤더(--tx-head-h) + 행(--tx-row-h) × 10 + 여유(--tx-pad)
+ *   표 영역 높이 = 헤더(--tx-head-h) + 행(--tx-row-h) × 표시 행 수(--tx-visible-rows) + 여유(--tx-pad)
  *
  * 행 높이 = 셀 세로 패딩 ×2 + 본문 line-height 20px + 하단 border 1px.
  * 폭 구간별로 셀 세로 패딩을 달리해서(좁을수록 촘촘) 같은 10행이라도
@@ -2503,10 +2595,10 @@ function saveMetaNote(v: string) {
   }
   .tx-card-body {
     flex: 0 0 auto;
-    height: calc(var(--tx-head-h) + var(--tx-row-h) * 10 + var(--tx-pad));
-    min-height: calc(var(--tx-head-h) + var(--tx-row-h) * 10 + var(--tx-pad));
+    height: calc(var(--tx-head-h) + var(--tx-row-h) * var(--tx-visible-rows, 10) + var(--tx-pad));
+    min-height: calc(var(--tx-head-h) + var(--tx-row-h) * var(--tx-visible-rows, 10) + var(--tx-pad));
   }
-  /* 행 높이를 변수로 고정 — 배지·select가 있어도 10행 계산이 어긋나지 않게 */
+  /* 행 높이를 변수로 고정 — 배지·select가 있어도 표시 행 수 계산이 어긋나지 않게 */
   .tx-table tbody > tr:not(.scope-row) {
     height: var(--tx-row-h);
   }

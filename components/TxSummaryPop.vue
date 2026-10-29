@@ -12,7 +12,20 @@ const props = withDefaults(defineProps<{
   topN?: number
   /** 그리드 아이템처럼 부모 폭을 꽉 채울 때 */
   block?: boolean
-}>(), { placement: 'bottom', topN: 5, block: false })
+  /** '금액 큰 순' 행을 눌러 해당 거래로 이동할 수 있게 한다 (pick 이벤트) */
+  pickable?: boolean
+}>(), { placement: 'bottom', topN: 5, block: false, pickable: false })
+
+const emit = defineEmits<{ pick: [t: Transaction] }>()
+
+// 항목을 고른 직후에는 마우스가 아직 위에 있어 :hover로 다시 열린 채 행을 가린다 → 포인터가 나갈 때까지 숨긴다
+const closed = ref(false)
+
+function onPick(t: Transaction) {
+  emit('pick', t)
+  closed.value = true
+  ;(document.activeElement as HTMLElement | null)?.blur()
+}
 
 const summary = computed(() => {
   const byCat = new Map<string, { count: number; amount: number }>()
@@ -35,7 +48,7 @@ const summary = computed(() => {
 </script>
 
 <template>
-  <span class="tsp" :class="{ 'tsp-block': block }" tabindex="0">
+  <span class="tsp" :class="{ 'tsp-block': block, 'tsp-closed': closed }" tabindex="0" @mouseleave="closed = false">
     <slot />
     <span v-if="summary.count > 0" class="tsp-pop" :class="placement === 'top' ? 'tsp-top' : 'tsp-bottom'" role="tooltip">
       <b class="tsp-title">{{ title }} · {{ summary.count.toLocaleString('ko-KR') }}건 · {{ formatKRW(summary.amount) }}</b>
@@ -44,10 +57,15 @@ const summary = computed(() => {
         <span>{{ c.name }} ({{ c.count.toLocaleString('ko-KR') }}건)</span><span>{{ formatKRW(c.amount) }}</span>
       </span>
       <span v-if="summary.moreCats > 0" class="tsp-more">외 {{ summary.moreCats }}개 카테고리</span>
-      <span class="tsp-sec">금액 큰 순</span>
-      <span v-for="t in summary.biggest" :key="t.id" class="tsp-row">
-        <span class="tsp-desc">{{ formatDate(t.date) }} {{ t.description }}</span><span>{{ formatKRW(t.amount) }}</span>
-      </span>
+      <span class="tsp-sec">금액 큰 순<span v-if="pickable" class="tsp-hint">클릭하면 해당 거래로 이동</span></span>
+      <template v-for="t in summary.biggest" :key="t.id">
+        <button v-if="pickable" type="button" class="tsp-row tsp-pick" title="거래내역에서 이 거래 보기" @click.stop="onPick(t)">
+          <span class="tsp-desc">{{ formatDate(t.date) }} {{ t.description }}</span><span>{{ formatKRW(t.amount) }}</span>
+        </button>
+        <span v-else class="tsp-row">
+          <span class="tsp-desc">{{ formatDate(t.date) }} {{ t.description }}</span><span>{{ formatKRW(t.amount) }}</span>
+        </span>
+      </template>
     </span>
   </span>
 </template>
@@ -65,9 +83,20 @@ const summary = computed(() => {
 .tsp-bottom { top: calc(100% + 6px); }
 .tsp-top { bottom: calc(100% + 6px); }
 .tsp:hover .tsp-pop, .tsp:focus .tsp-pop, .tsp:focus-within .tsp-pop { display: flex; }
+.tsp.tsp-closed .tsp-pop { display: none; }
+/* 트리거와 팝오버 사이 6px 틈을 덮어, 항목을 누르러 가는 동안 :hover가 끊기지 않게 한다 */
+.tsp-pop::before { content: ''; position: absolute; left: 0; right: 0; height: 8px; }
+.tsp-top::before { top: 100%; }
+.tsp-bottom::before { bottom: 100%; }
 .tsp-title { font-size: 12.5px; color: #fff; margin-bottom: 2px; }
-.tsp-sec { margin-top: 4px; color: #94a3b8; font-size: 11px; }
+.tsp-sec { margin-top: 4px; color: #94a3b8; font-size: 11px; display: flex; justify-content: space-between; gap: 12px; }
+.tsp-hint { color: #c4b5fd; }
 .tsp-row { display: flex; justify-content: space-between; gap: 12px; font-variant-numeric: tabular-nums; }
+.tsp-pick {
+  margin: 0 -6px; padding: 2px 6px; border-radius: 6px; border: 0; background: transparent;
+  color: inherit; font: inherit; text-align: left; cursor: pointer;
+}
+.tsp-pick:hover, .tsp-pick:focus-visible { background: rgba(148, 163, 184, 0.18); color: #fff; outline: none; }
 .tsp-desc { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tsp-more { color: #94a3b8; font-size: 11px; }
 </style>
