@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { nameMatches, isMaskedName, isTriageCandidate, suggestTriage, groupTriage, detectSalary, circularTypicalDay, detectCollectionGaps, type CheckTx } from '../utils/dataCheck.ts'
+import { nameMatches, isMaskedName, isTriageCandidate, suggestTriage, groupTriage, detectOwnTransferPairs, detectSalary, circularTypicalDay, detectCollectionGaps, type CheckTx } from '../utils/dataCheck.ts'
 
 let seq = 0
 const T = (date: string, description: string, amount: number, extra: Partial<CheckTx> = {}): CheckTx => ({
@@ -129,4 +129,45 @@ test('circularTypicalDay: 월 경계를 넘는 입금일 무리의 대표일', (
   const c = detectSalary([T('2026-01-30', '월급', 2000000), T('2026-02-28', '월급', 2000000), T('2026-03-31', '월급', 2000000), T('2026-05-01', '월급', 2000000)])
   assert.equal(c.length, 1)
   assert.ok(c[0]!.typicalDay >= 28 || c[0]!.typicalDay <= 2, `typicalDay=${c[0]!.typicalDay}`)
+})
+
+test('detectOwnTransferPairs: 다른 계좌 · 같은 금액 · 1일 이내 출금↔입금을 1:1로 짝짓는다', () => {
+  const out = T('2026-03-10', '출금 내역', -500000, { paymentMethod: 'A통장' })
+  const inn = T('2026-03-11', '입금 내역', 500000, { paymentMethod: 'B통장' })
+  const sameAcct = T('2026-03-10', '입금 내역', 500000, { paymentMethod: 'A통장' })      // 같은 계좌 — 짝 아님
+  const far = T('2026-03-20', '입금 내역', 500000, { paymentMethod: 'C통장' })          // 날짜 멀다
+  const classified = T('2026-03-10', '용돈', 500000, { paymentMethod: 'D통장', category: '용돈' })   // 사용자가 고른 카테고리
+  const pairs = detectOwnTransferPairs([out, inn, sameAcct, far, classified])
+  assert.equal(pairs.length, 1)
+  assert.equal(pairs[0]!.outId, out.id)
+  assert.equal(pairs[0]!.inId, inn.id)
+  assert.equal(pairs[0]!.dayGap, 1)
+  assert.equal(pairs[0]!.outAccount, 'A통장')
+  assert.equal(pairs[0]!.inAccount, 'B통장')
+  assert.equal(pairs[0]!.ambiguous, false)
+})
+
+test('detectOwnTransferPairs: 같은 날 짝을 먼저 고르고, 같은 조건 후보가 여럿이면 애매함 표시', () => {
+  const out = T('2026-04-01', '출금 내역', -100000, { paymentMethod: 'A통장' })
+  const nextDay = T('2026-04-02', '입금 내역', 100000, { paymentMethod: 'B통장' })
+  const sameDay = T('2026-04-01', '입금 내역', 100000, { paymentMethod: 'C통장' })
+  const pairs = detectOwnTransferPairs([out, nextDay, sameDay])
+  assert.equal(pairs.length, 1)
+  assert.equal(pairs[0]!.inId, sameDay.id)
+  assert.equal(pairs[0]!.ambiguous, false)
+
+  const out2 = T('2026-05-01', '출금 내역', -30000, { paymentMethod: 'A통장' })
+  const b = T('2026-05-01', '입금 내역', 30000, { paymentMethod: 'B통장' })
+  const c = T('2026-05-01', '입금 내역', 30000, { paymentMethod: 'C통장' })
+  const p2 = detectOwnTransferPairs([out2, b, c])
+  assert.equal(p2.length, 1)
+  assert.equal(p2[0]!.ambiguous, true)
+})
+
+test('detectOwnTransferPairs: 환불 짝·1일 초과는 제외, maxDays로 넓힐 수 있다', () => {
+  const out = T('2026-06-01', '출금 내역', -70000, { paymentMethod: 'A통장' })
+  const in3 = T('2026-06-03', '입금 내역', 70000, { paymentMethod: 'B통장' })
+  const refund = T('2026-06-01', '입금 내역', 70000, { paymentMethod: 'C통장', refundPair: 'deposit' })
+  assert.equal(detectOwnTransferPairs([out, in3, refund]).length, 0)
+  assert.equal(detectOwnTransferPairs([out, in3, refund], { maxDays: 2 }).length, 1)
 })

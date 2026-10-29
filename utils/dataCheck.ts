@@ -2,6 +2,7 @@
 //
 //  1) 이체 미분류 큐   : '입금 내역/출금 내역'처럼 성격을 알 수 없는 입출금, 개인 송금을 모아 일괄 분류한다.
 //                       분류가 안 되면 급여가 이체에 묻혀 수입·저축률이 틀어진다.
+//     내 계좌 이체 짝  : A통장 출금 ↔ B통장 입금이 같은 금액·가까운 날짜면 계좌이체로 추천한다.
 //  2) 급여(정기 수입) 탐지 : 같은 계좌에 비슷한 금액이 매달 비슷한 날짜에 들어오면 급여 후보로 본다.
 //  3) 수집 공백 감지   : 결제수단별 월 건수가 직전 3개월 중앙값의 절반 미만이면 연동 누락을 의심한다.
 //                       (소비 감소로 오독해 월 리포트가 칭찬하는 일을 막는다)
@@ -155,6 +156,98 @@ export function groupTriage(txs: readonly CheckTx[], opts: TriageOptions = {}): 
     out.push(g)
   }
   return out.sort((a, b) => b.ids.length - a.ids.length || b.total - a.total)
+}
+
+// ───────── 1-2) 내 계좌 간 이체 짝 ─────────
+//
+// A통장 출금과 B통장 입금이 같은 금액·가까운 날짜로 맞으면 내 계좌 사이를 옮긴 돈일 가능성이 높다.
+// 둘 다 미분류(isTriageCandidate)일 때만 본다 — 사용자가 고른 카테고리·저축·환불 짝은 건드리지 않는다.
+// 우연히 맞는 짝(같은 날 같은 금액을 보내고 받음)이 있을 수 있어 자동 적용하지 않고 추천만 한다.
+
+export interface TransferPairOptions extends TriageOptions {
+  /** 출금일과 입금일의 최대 차이(일). 기본 1 — 은행 마감 뒤 이체는 다음 날 찍힌다 */
+  maxDays?: number
+}
+
+export interface TransferPair {
+  key: string
+  outId: string
+  inId: string
+  amount: number
+  outAccount: string
+  inAccount: string
+  /** 출금일 */
+  date: Date
+  /** 입금일 − 출금일 (일, 음수면 입금이 먼저 찍힘) */
+  dayGap: number
+  /** 같은 조건으로 맞는 다른 후보가 있었다 — 짝이 바뀌었을 수 있으니 확인 필요 */
+  ambiguous: boolean
+}
+
+const DAY_MS = 86_400_000
+/** 시각을 버린 날짜 차이 (b − a, 일) */
+function calendarDayDiff(a: Date, b: Date): number {
+  const ua = Date.UTC(a.getFullYear(), a.getMonth(), a.getDate())
+  const ub = Date.UTC(b.getFullYear(), b.getMonth(), b.getDate())
+  return Math.round((ub - ua) / DAY_MS)
+}
+
+/**
+ * 미분류 출금·입금을 (금액 같음 · 결제수단 다름 · 날짜 maxDays 이내)로 1:1 짝짓는다.
+ * 날짜가 가까운 쌍부터 확정하고, 한 번 쓴 거래는 다시 쓰지 않는다.
+ */
+export function detectOwnTransferPairs(txs: readonly CheckTx[], opts: TransferPairOptions = {}): TransferPair[] {
+  const maxDays = opts.maxDays ?? 1
+  const amountKey = (t: CheckTx) => Math.round(Math.abs(Number(t.amount) || 0))
+  const ins = new Map<number, CheckTx[]>()   // 금액 → 미분류 입금
+  const outs: CheckTx[] = []
+  for (const t of txs) {
+    if (!isTriageCandidate(t, opts) || amountKey(t) <= 0) continue
+    if (t.negativeAmount) outs.push(t)
+    else {
+      const list = ins.get(amountKey(t)) ?? []
+      list.push(t)
+      ins.set(amountKey(t), list)
+    }
+  }
+
+  const cands: Array<{ o: CheckTx; i: CheckTx; gap: number }> = []
+  for (const o of outs) {
+    for (const i of ins.get(amountKey(o)) ?? []) {
+      if (i.paymentMethod === o.paymentMethod) continue
+      const gap = calendarDayDiff(o.date, i.date)
+      if (Math.abs(gap) <= maxDays) cands.push({ o, i, gap })
+    }
+  }
+  // 날짜 차이가 작은 쌍 → 출금 뒤 입금(정상 순서) → 시간 순
+  cands.sort((a, b) =>
+    Math.abs(a.gap) - Math.abs(b.gap) ||
+    (a.gap < 0 ? 1 : 0) - (b.gap < 0 ? 1 : 0) ||
+    a.o.date.getTime() - b.o.date.getTime() ||
+    Math.abs(a.i.date.getTime() - a.o.date.getTime()) - Math.abs(b.i.date.getTime() - b.o.date.getTime())
+  )
+
+  const used = new Set<string>()
+  const out: TransferPair[] = []
+  for (const c of cands) {
+    if (used.has(c.o.id) || used.has(c.i.id)) continue
+    // 같은 날짜 차이로 맞는 다른 미사용 후보가 어느 한쪽에라도 있으면 애매한 짝
+    const ambiguous = cands.some((x) => x !== c && Math.abs(x.gap) === Math.abs(c.gap) &&
+      ((x.o === c.o && !used.has(x.i.id)) || (x.i === c.i && !used.has(x.o.id))))
+    used.add(c.o.id); used.add(c.i.id)
+    out.push({
+      key: `${c.o.id}>${c.i.id}`,
+      outId: c.o.id,
+      inId: c.i.id,
+      amount: amountKey(c.o),
+      outAccount: c.o.paymentMethod,
+      inAccount: c.i.paymentMethod,
+      date: c.o.date,
+      dayGap: c.gap,
+      ambiguous
+    })
+  }
+  return out.sort((a, b) => b.date.getTime() - a.date.getTime() || b.amount - a.amount)
 }
 
 // ───────── 2) 급여(정기 수입) 탐지 ─────────

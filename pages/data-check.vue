@@ -1,6 +1,7 @@
 <script setup lang="ts">
 // 데이터 점검 — 집계를 흔드는 거래를 찾아 바로잡는다.
 //  ① 이체 미분류 : '입금 내역/출금 내역'·개인 송금을 급여/내 계좌/타인 송금/기타로 일괄 분류 (+ 규칙 저장)
+//  ①-2 계좌 간 이체 : A통장 출금 ↔ B통장 입금 짝(같은 금액·1일 이내)을 추천 → 두 행을 함께 계좌이체로
 //  ② 급여 탐지   : 매달 비슷한 날짜·금액의 입금을 급여 후보로 제안 → 급여 분류, 정기 거래 등록
 //  ③ 수집 공백   : 결제수단별 월 건수 급감 = 연동 누락 의심 (소비 감소로 오독하지 않게)
 // 판정은 utils/dataCheck.ts(순수 함수)에 있고, 여기서는 화면과 적용만 맡는다.
@@ -10,7 +11,8 @@ import { useTaxonomies } from '~/composables/useTaxonomies'
 import { useAutoRules } from '~/composables/useAutoRules'
 import { useRecurring } from '~/composables/useRecurring'
 import { useFamily } from '~/composables/useFamily'
-import { TRIAGE_TARGETS, DEFAULT_UNCLASSIFIED, groupTriage, detectSalary, detectCollectionGaps, monthlyCounts, type TriageChoice, type TriageGroup, type SalaryCandidate } from '~/utils/dataCheck'
+import { TRIAGE_TARGETS, DEFAULT_UNCLASSIFIED, groupTriage, detectOwnTransferPairs, detectSalary, detectCollectionGaps, monthlyCounts, type TriageChoice, type TriageGroup, type SalaryCandidate } from '~/utils/dataCheck'
+import { TRANSFER_CATEGORY } from '~/utils/types'
 import { formatKRW, formatDate } from '~/utils/format'
 import { todayYmd } from '~/utils/recurring'
 import { withBackupHint } from '~/utils/backupHint'
@@ -23,15 +25,16 @@ const autoRules = useAutoRules()
 const recurring = useRecurring()
 const family = useFamily()
 
-const toast = ref<{ kind: 'ok' | 'err'; text: string } | null>(null)
+const toast = ref<{ kind: 'ok' | 'err'; text: string; undo?: () => void } | null>(null)
 let tt: ReturnType<typeof setTimeout> | undefined
-function notify(kind: 'ok' | 'err', text: string) {
-  toast.value = { kind, text }
+function notify(kind: 'ok' | 'err', text: string, undo?: () => void) {
+  toast.value = { kind, text, undo }
   if (tt) clearTimeout(tt)
-  tt = setTimeout(() => (toast.value = null), 4200)
+  // 되돌리기가 있는 알림은 누를 시간을 넉넉히 준다
+  tt = setTimeout(() => (toast.value = null), undo ? 8000 : 4200)
 }
 
-type Tab = 'triage' | 'salary' | 'gaps'
+type Tab = 'triage' | 'pairs' | 'salary' | 'gaps'
 const tab = ref<Tab>('triage')
 
 // 수입/지출 관리에서 미러링된 수기 거래는 점검 대상이 아니다 (사용자가 직접 분류한 것)
@@ -173,6 +176,43 @@ function togglePick(g: TriageGroup, id: string, on: boolean) {
   picked[g.key] = [...cur]
 }
 
+// ── ①-2 내 계좌 간 이체 짝 ──
+const pairs = computed(() => detectOwnTransferPairs(source.value))
+const pairCount = computed(() => pairs.value.length)
+const ambiguousCount = computed(() => pairs.value.filter((p) => p.ambiguous).length)
+// 체크 해제한 짝 key — 기본은 전부 선택, 애매한 짝만 처음부터 빼 둔다
+const pairOff = reactive<Record<string, boolean>>({})
+const pairChecked = (key: string, ambiguous: boolean) => pairOff[key] === undefined ? !ambiguous : !pairOff[key]
+const selectedPairs = computed(() => pairs.value.filter((p) => pairChecked(p.key, p.ambiguous)))
+const showAllPairs = ref(false)
+const shownPairs = computed(() => (showAllPairs.value ? pairs.value : pairs.value.slice(0, 50)))
+const allPairsChecked = computed(() => pairs.value.length > 0 && selectedPairs.value.length === pairs.value.length)
+function setAllPairs(on: boolean) {
+  for (const p of pairs.value) pairOff[p.key] = !on
+}
+
+function applyPairs() {
+  const list = selectedPairs.value
+  if (list.length === 0) return
+  if (!window.confirm(`고른 이체 짝 ${list.length}개(${list.length * 2}건)를 '${TRANSFER_CATEGORY}'(으)로 분류할까요?\n이체는 수입·지출 어디에도 집계되지 않습니다.`)) return
+  ensureCategory(TRANSFER_CATEGORY, '이체')
+  if (tax.categoryType(TRANSFER_CATEGORY) !== '이체') notify('err', `'${TRANSFER_CATEGORY}' 카테고리의 유형이 '${tax.categoryType(TRANSFER_CATEGORY)}'입니다 — 설정에서 '이체'로 바꿔야 집계에서 빠집니다`)
+  const ids = list.flatMap((p) => [p.outId, p.inId])
+  // 되돌리기용 — 바꾸기 전 카테고리
+  const before = new Map<string, string[]>()
+  for (const id of ids) {
+    const cat = txById.value.get(id)?.category
+    if (cat !== undefined) before.set(cat, [...(before.get(cat) ?? []), id])
+  }
+  const n = commit(ids, TRANSFER_CATEGORY)
+  notify('ok', withBackupHint(`이체 짝 ${list.length}개, ${n}건을 '${TRANSFER_CATEGORY}'(으)로 분류했습니다`), () => {
+    let m = 0
+    for (const [cat, catIds] of before) m += updateCategoryMany(catIds, cat)
+    if (m > 0) saveToStorage()
+    notify('ok', `${m}건을 원래 카테고리로 되돌렸습니다`)
+  })
+}
+
 const SUGGEST_CLS: Record<TriageChoice, string> = {
   salary: 'bg-emerald-100 text-emerald-800',
   own: 'bg-sky-100 text-sky-800',
@@ -194,7 +234,10 @@ const paymentGaps = computed(() => gaps.value.filter((g) => g.paymentMethod !== 
 <template>
   <div class="page-shell section-gap">
     <transition name="toast-drop">
-      <div v-if="toast" :class="['x-toast', toast.kind === 'ok' ? 'x-toast-ok' : 'x-toast-err']" role="status">{{ toast.text }}</div>
+      <div v-if="toast" :class="['x-toast', toast.kind === 'ok' ? 'x-toast-ok' : 'x-toast-err']" role="status">
+        {{ toast.text }}
+        <button v-if="toast.undo" type="button" class="ml-2 underline font-semibold" @click="toast.undo()">되돌리기</button>
+      </div>
     </transition>
 
     <div>
@@ -207,11 +250,16 @@ const paymentGaps = computed(() => gaps.value.filter((g) => g.paymentMethod !== 
 
     <template v-else>
       <!-- 요약 -->
-      <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
         <button type="button" class="x-kpi text-left hover:border-brand-300 transition-colors" :class="tab === 'triage' ? '!border-brand-500 ring-1 ring-brand-500/30' : ''" @click="tab = 'triage'">
           <div class="x-kpi-label">이체 미분류</div>
           <div class="x-kpi-num" :class="queueCount ? '!text-amber-600' : '!text-emerald-600'">{{ queueCount }}<span class="text-sm font-bold text-slate-400 ml-1">건</span></div>
           <div class="text-[11px] text-slate-500 mt-0.5">{{ groups.length }}개 묶음 · 추천 {{ suggested.length }}</div>
+        </button>
+        <button type="button" class="x-kpi text-left hover:border-brand-300 transition-colors" :class="tab === 'pairs' ? '!border-brand-500 ring-1 ring-brand-500/30' : ''" @click="tab = 'pairs'">
+          <div class="x-kpi-label">계좌 간 이체 짝</div>
+          <div class="x-kpi-num" :class="pairCount ? '!text-sky-600' : '!text-emerald-600'">{{ pairCount }}<span class="text-sm font-bold text-slate-400 ml-1">쌍</span></div>
+          <div class="text-[11px] text-slate-500 mt-0.5">A통장 출금 ↔ B통장 입금<template v-if="ambiguousCount"> · 확인 필요 {{ ambiguousCount }}</template></div>
         </button>
         <button type="button" class="x-kpi text-left hover:border-brand-300 transition-colors" :class="tab === 'salary' ? '!border-brand-500 ring-1 ring-brand-500/30' : ''" @click="tab = 'salary'">
           <div class="x-kpi-label">급여 후보</div>
@@ -227,6 +275,7 @@ const paymentGaps = computed(() => gaps.value.filter((g) => g.paymentMethod !== 
 
       <div class="x-seg self-start overflow-x-auto max-w-full" role="tablist">
         <button type="button" role="tab" :class="{ on: tab === 'triage' }" :aria-selected="tab === 'triage'" @click="tab = 'triage'">이체 미분류</button>
+        <button type="button" role="tab" :class="{ on: tab === 'pairs' }" :aria-selected="tab === 'pairs'" @click="tab = 'pairs'">계좌 간 이체</button>
         <button type="button" role="tab" :class="{ on: tab === 'salary' }" :aria-selected="tab === 'salary'" @click="tab = 'salary'">급여 탐지</button>
         <button type="button" role="tab" :class="{ on: tab === 'gaps' }" :aria-selected="tab === 'gaps'" @click="tab = 'gaps'">수집 공백</button>
       </div>
@@ -293,6 +342,49 @@ const paymentGaps = computed(() => gaps.value.filter((g) => g.paymentMethod !== 
           </li>
         </ul>
         <button v-if="groups.length > 20" type="button" class="mt-2 text-xs text-brand-700 hover:underline" @click="showAll = !showAll">{{ showAll ? '접기' : `나머지 ${groups.length - 20}개 묶음 더 보기` }}</button>
+      </section>
+
+      <!-- ①-2 계좌 간 이체 짝 -->
+      <section v-show="tab === 'pairs'" class="card">
+        <div class="flex flex-wrap items-end justify-between gap-3 mb-3">
+          <p class="text-[11px] text-slate-500 flex-1 min-w-[14rem]">
+            미분류 출금과 미분류 입금이 <b>금액이 같고 · 통장(결제수단)이 다르고 · 날짜가 1일 이내</b>면 내 계좌 사이를 옮긴 돈으로 보고 짝지어 보여 줍니다.
+            '{{ TRANSFER_CATEGORY }}'(으)로 바꾸면 두 행 모두 수입·지출 집계에서 빠집니다. 같은 조건의 다른 후보가 있던 짝은 <span class="text-amber-700 font-semibold">확인 필요</span>로 표시하고 처음엔 선택하지 않습니다.
+          </p>
+          <button type="button" class="x-btn-primary" :disabled="selectedPairs.length === 0" @click="applyPairs">선택한 짝 계좌이체로 분류 ({{ selectedPairs.length }}쌍)</button>
+        </div>
+
+        <div v-if="pairs.length === 0" class="text-sm text-emerald-700 bg-emerald-50 rounded-lg px-3 py-2">짝이 맞는 미분류 계좌 간 이체가 없습니다. 상대 통장 내역이 없으면 짝을 찾을 수 없으니 '이체 미분류'에서 분류해 주세요.</div>
+
+        <div v-else class="overflow-x-auto">
+          <table class="w-full text-sm">
+            <thead>
+              <tr class="text-left text-xs text-slate-500 border-b border-slate-200">
+                <th class="py-1.5 pr-2 w-8"><input type="checkbox" class="rounded border-slate-300 text-brand-600" :checked="allPairsChecked" aria-label="전체 선택" @change="setAllPairs(($event.target as HTMLInputElement).checked)" /></th>
+                <th class="py-1.5 pr-3">출금일</th>
+                <th class="py-1.5 pr-3">보낸 통장 → 받은 통장</th>
+                <th class="py-1.5 pr-3 text-right">금액</th>
+                <th class="py-1.5 pr-3">내용 (출금 / 입금)</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="p in shownPairs" :key="p.key" class="border-b border-slate-100">
+                <td class="py-1.5 pr-2"><input type="checkbox" class="rounded border-slate-300 text-brand-600" :checked="pairChecked(p.key, p.ambiguous)" :aria-label="`${formatDate(p.date)} ${formatKRW(p.amount)} 선택`" @change="pairOff[p.key] = !($event.target as HTMLInputElement).checked" /></td>
+                <td class="py-1.5 pr-3 tabular-nums text-slate-600 whitespace-nowrap">
+                  {{ formatDate(p.date) }}
+                  <span v-if="p.dayGap !== 0" class="text-[11px] text-slate-400">(입금 {{ p.dayGap > 0 ? `+${p.dayGap}` : p.dayGap }}일)</span>
+                </td>
+                <td class="py-1.5 pr-3 whitespace-nowrap">
+                  <span class="text-rose-700">{{ p.outAccount }}</span> → <span class="text-emerald-700">{{ p.inAccount }}</span>
+                  <span v-if="p.ambiguous" class="ml-1 text-[11px] font-semibold rounded px-1.5 py-0.5 bg-amber-100 text-amber-800" title="같은 금액·날짜 차이로 맞는 다른 후보가 있었습니다 — 짝이 맞는지 확인하세요">확인 필요</span>
+                </td>
+                <td class="py-1.5 pr-3 text-right tabular-nums font-semibold">{{ formatKRW(p.amount) }}</td>
+                <td class="py-1.5 pr-3 text-xs text-slate-500">{{ txById.get(p.outId)?.description }} / {{ txById.get(p.inId)?.description }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <button v-if="pairs.length > 50" type="button" class="mt-2 text-xs text-brand-700 hover:underline" @click="showAllPairs = !showAllPairs">{{ showAllPairs ? '접기' : `나머지 ${pairs.length - 50}쌍 더 보기` }}</button>
       </section>
 
       <!-- ② 급여 탐지 -->
