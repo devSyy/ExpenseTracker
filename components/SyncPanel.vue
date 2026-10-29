@@ -2,7 +2,7 @@
 // 설정 > 기기 동기화
 // 접속ID·접속키(또는 접속 QR)로 여러 기기와 가족이 같은 가계부를 쓴다.
 // 서버에는 암호문만 저장된다 — 접속키를 잃으면 서버 데이터는 되살릴 수 없다.
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import QRCode from 'qrcode'
 import {
   commitHeld, createSpace, destroySpace, discardHeld, joinSpace, leaveSpace, pendingJoin, resolveResync,
@@ -58,6 +58,19 @@ async function copy(text: string, label: string) {
     emit('notify', 'ok', `${label}를 복사했습니다`)
   } catch {
     emit('notify', 'err', '복사하지 못했습니다. 직접 선택해 복사하세요.')
+  }
+}
+
+// 휴대폰 공유 창(카카오톡 등). ID와 키를 한 메시지에 담지 않도록 값마다 따로 보낸다.
+const canShare = ref(false)
+onMounted(() => { canShare.value = typeof navigator.share === 'function' })
+
+async function share(text: string, label: string) {
+  try {
+    await navigator.share({ text: `${label}: ${text}` })
+  } catch (e) {
+    if ((e as DOMException)?.name === 'AbortError') return
+    await copy(text, label)
   }
 }
 
@@ -318,6 +331,7 @@ function errorText(e: unknown): string {
             <dd>
               <span class="code">{{ formatAccessId(access.id) }}</span>
               <button type="button" class="btn-mini" @click="copy(formatAccessId(access.id), '접속ID')">복사</button>
+              <button v-if="canShare" type="button" class="btn-mini" @click="share(formatAccessId(access.id), '접속ID')">공유</button>
             </dd>
           </div>
           <div>
@@ -325,12 +339,13 @@ function errorText(e: unknown): string {
             <dd>
               <span class="code code-key">{{ formatAccessKey(access.key) }}</span>
               <button type="button" class="btn-mini" @click="copy(formatAccessKey(access.key), '접속키')">복사</button>
+              <button v-if="canShare" type="button" class="btn-mini" @click="share(formatAccessKey(access.key), '접속키')">공유</button>
             </dd>
           </div>
         </dl>
         <p class="warn-line">
           접속키를 잃으면 서버의 데이터를 되살릴 수 없습니다. 안전한 곳에 적어 두세요.
-          원격으로 전달할 때는 접속ID와 접속키를 서로 다른 방법(예: 메신저와 전화)으로 보내세요.
+          원격으로 전달할 때는 접속ID와 접속키를 따로, 가능하면 서로 다른 방법(예: 카카오톡과 전화)으로 보내세요.
         </p>
         <div class="flex items-center gap-2">
           <button type="button" class="btn-secondary" @click="hideAccess">숨기기</button>
