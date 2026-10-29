@@ -380,9 +380,10 @@ const COST_TYPES: CostType[] = ['고정비', '변동비']
 //
 // 지출(headline) = 조회된 '지출 카테고리' 거래의 금액 합산
 //                  − 사용자가 '지출 제외'로 표시한 거래
-//   즉, "조회된 지출을 다 더하되, 내가 뺀 것은 제외"가 가장 자연스러운 숫자다.
-//   음수 금액(환불 거래)·환불 상계는 지출 성격이므로 그대로 포함한다. 부호 때문에
-//   자연스럽게 합계를 깎아 주므로 "실제로 쓴 돈"에 가깝게 수렴한다.
+//                  − 환불로 상계된 행(취소된 원래 결제·환불 입금)
+//   KPI·차트(useExpenses.flowKind)와 같은 기준이다. 금액은 절대값으로 저장되므로
+//   음수 금액 행도 합계를 깎지 않고 더해진다 (음수 = 지출 규칙).
+//   환불 상계분은 지출 합계에서 **뺀** 금액을 별도 타일로 보여 준다.
 //
 // 수입(headline) = 조회된 모든 '수입 카테고리' 거래 금액 합산.
 // 이체는 자금 이동이므로 수입·지출 어느 쪽에도 반영하지 않는다.
@@ -390,7 +391,7 @@ const footerTotals = computed(() => {
   let expense = 0, expenseCount = 0
   let income = 0, incomeCount = 0
   let excluded = 0, exCount = 0      // 사용자가 '지출 제외'한 거래 (지출 합계에서 빠진다)
-  let offset = 0, offsetCount = 0    // 지출 중 환불 상계된 거래 (지출 합계에 포함된 부분)
+  let offset = 0, offsetCount = 0    // 환불로 상계되어 지출 합계에서 뺀 거래
   for (const t of tableFiltered.value) {
     const amt = Number(t.amount) || 0
     if (isNeutralCategory(t.category)) continue // 이체는 수입·지출 어느 쪽에도 반영하지 않는다
@@ -406,10 +407,10 @@ const footerTotals = computed(() => {
       excluded += amt; exCount++
       continue
     }
-    // 그 외 지출은 모두 합산 (음수 금액이면 자연히 합계를 깎는다)
+    // 취소된 원래 결제·환불 입금은 서로 지워지므로 지출에 넣지 않고 상계분으로 따로 센다 (KPI와 동일)
+    if (isRefundOffset(t)) { offset += amt; offsetCount++; continue }
+    // 그 외 지출은 모두 합산 (음수 금액 행도 절대값으로 더한다)
     expense += amt; expenseCount++
-    // 지출 합계에 포함된 특수 상태를 보조 통계로도 집계
-    if (isRefundOffset(t)) { offset += amt; offsetCount++ }
   }
   return {
     expense, expenseCount,
@@ -1596,7 +1597,7 @@ function saveMetaNote(v: string) {
             <td :colspan="columnCount" class="py-2.5 px-2">
               <div class="foot-scope mb-2">조회 결과 {{ total.toLocaleString('ko-KR') }}건 합계</div>
               <div class="foot-grid">
-                <div class="foot-tile bg-orange-50 text-orange-900" title="조회된 '지출 카테고리' 거래의 금액 합산 (지출 제외 항목은 빠짐 · 음수/환불은 금액 그대로 반영)">
+                <div class="foot-tile bg-orange-50 text-orange-900" title="조회된 '지출 카테고리' 거래의 금액 합산 (지출 제외 항목·환불 상계분은 빠짐 · 음수 금액은 지출로 반영)">
                   <span>지출 · {{ footerTotals.expenseCount.toLocaleString('ko-KR') }}건</span>
                   <b>{{ formatKRW(footerTotals.expense) }}</b>
                 </div>
@@ -1615,9 +1616,9 @@ function saveMetaNote(v: string) {
                   </div>
                 </TxSummaryPop>
                 <TxSummaryPop v-if="footerTotals.offsetCount > 0" block placement="top" :items="footOffsetItems" title="환불 상계분">
-                  <div class="foot-tile bg-violet-50 text-violet-900 cursor-help">
+                  <div class="foot-tile bg-violet-50 text-violet-900 cursor-help" title="환불과 짝이 맞은 원래 결제·환불 입금 — 서로 지워지므로 지출 합계에서 뺀 금액">
                     <span>환불 상계분 · {{ footerTotals.offsetCount.toLocaleString('ko-KR') }}건</span>
-                    <b>{{ formatKRW(footerTotals.offset) }}</b>
+                    <b>−{{ formatKRW(footerTotals.offset) }}</b>
                   </div>
                 </TxSummaryPop>
               </div>
