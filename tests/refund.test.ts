@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { classifyRefunds } from '../utils/refund.ts'
+import { classifyRefunds, linkLegacyRefundPeers, unlinkStaleRefunds } from '../utils/refund.ts'
 import type { Transaction } from '../utils/types.ts'
 
 let seq = 0
@@ -90,4 +90,57 @@ test('입력 배열은 변경하지 않는다', () => {
   const before = JSON.stringify(txs)
   classifyRefunds(txs)
   assert.equal(JSON.stringify(txs), before)
+})
+
+test('짝은 서로의 id를 refundPeer로 가리킨다 (두 규약 모두)', () => {
+  const a = classifyRefunds([T('2026-01-01', '쿠팡', 30000), T('2026-01-03', '쿠팡 취소', -30000)]).transactions
+  assert.equal(a[0]!.refundPeer, a[1]!.id)
+  assert.equal(a[1]!.refundPeer, a[0]!.id)
+  const b = classifyRefunds([
+    T('2026-02-01', '호텔', -200000, { fileType: '지출' }),
+    T('2026-02-04', '호텔', 200000, { fileType: '지출', refundDeposit: true }),
+    T('2026-02-05', '포인트 환급', 3000, { fileType: '지출', refundDeposit: true })
+  ]).transactions
+  assert.equal(b[0]!.refundPeer, b[1]!.id)
+  assert.equal(b[1]!.refundPeer, b[0]!.id)
+  assert.equal(b[2]!.refundPeer, undefined)               // 짝 없는 환불
+})
+
+test('unlinkStaleRefunds: 환불 행이 환불 카테고리를 벗어나면 양쪽 표시를 푼다', () => {
+  const [origin, refund] = classifyRefunds([T('2026-01-01', '쿠팡', 30000), T('2026-01-03', '쿠팡 취소', -30000)]).transactions
+  const out = unlinkStaleRefunds([origin!, { ...refund!, category: '쇼핑' }])
+  assert.equal(out[0]!.refundPair, undefined)
+  assert.equal(out[0]!.refundPeer, undefined)
+  assert.equal(out[1]!.refund, undefined)
+  assert.equal(out[1]!.refundPeer, undefined)
+  assert.equal(out[1]!.category, '쇼핑')
+  assert.equal(spend(out), 30000)                         // 원래 결제가 다시 지출로 잡힌다
+})
+
+test('unlinkStaleRefunds: 짝 한쪽이 삭제되면 남은 행의 짝 표시만 푼다', () => {
+  const [origin, refund] = classifyRefunds([T('2026-01-01', '쿠팡', 30000), T('2026-01-03', '쿠팡 취소', -30000)]).transactions
+  const onlyOrigin = unlinkStaleRefunds([origin!])
+  assert.equal(onlyOrigin[0]!.refundPair, undefined)
+  const onlyRefund = unlinkStaleRefunds([refund!])
+  assert.equal(onlyRefund[0]!.refund, true)               // 환불금은 그대로 환불
+  assert.equal(onlyRefund[0]!.category, '환불')
+  assert.equal(onlyRefund[0]!.refundPeer, undefined)
+})
+
+test('unlinkStaleRefunds: 깨진 짝이 없으면 같은 배열을 돌려준다', () => {
+  const txs = classifyRefunds([T('2026-01-01', '쿠팡', 30000), T('2026-01-03', '쿠팡 취소', -30000), T('2026-01-04', '마트', 5000)]).transactions
+  assert.equal(unlinkStaleRefunds(txs), txs)
+})
+
+test('linkLegacyRefundPeers: 구버전 짝을 금액·날짜로 다시 잇고, 소유자가 다르면 잇지 않는다', () => {
+  const strip = (t: Transaction) => { const { refundPeer: _p, ...r } = t; return r as Transaction }
+  const [o1, r1] = classifyRefunds([T('2026-01-01', '쿠팡', 30000), T('2026-01-03', '쿠팡 취소', -30000)]).transactions.map(strip)
+  const other = { ...strip(classifyRefunds([T('2026-01-02', '쿠팡', 30000), T('2026-01-02', '쿠팡 취소', -30000)]).transactions[0]!), memberId: 'm2' } as Transaction
+  const linked = linkLegacyRefundPeers([o1!, r1!, other])
+  assert.equal(linked[0]!.refundPeer, r1!.id)
+  assert.equal(linked[1]!.refundPeer, o1!.id)
+  assert.equal(linked[2]!.refundPeer, undefined)
+  // 다시 이은 뒤 환불 행 카테고리를 바꾸면 원래 결제 표시도 풀린다 (기존 데이터 정리 경로)
+  const fixed = unlinkStaleRefunds([linked[0]!, { ...linked[1]!, category: '쇼핑' }])
+  assert.equal(fixed[0]!.refundPair, undefined)
 })

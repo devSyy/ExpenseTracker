@@ -20,6 +20,7 @@ import { useFamily } from '~/composables/useFamily'
 import { useAutoRules } from '~/composables/useAutoRules'
 import { useTxMeta } from '~/composables/useTxMeta'
 import { autoExcludeTargets } from '~/utils/txTable'
+import { linkLegacyRefundPeers, unlinkStaleRefunds } from '~/utils/refund'
 import { REFUND_CATEGORY, DEFAULT_INCOME_CATEGORIES, type TxType } from '~/utils/types'
 import type {
   Category,
@@ -187,6 +188,32 @@ export function isSavingsCategoryTx(t: Transaction): boolean {
 }
 
 /**
+ * 환불 짝 표시 정리 — 환불 행이 삭제되거나 '환불' 카테고리를 벗어나면 짝 상대(원래 결제)의 표시까지 푼다.
+ * 그대로 두면 원래 결제가 refundPair='origin' 때문에 KPI·지출 합계에서 계속 빠진다.
+ * 편집 경로(카테고리 변경·일괄 변경·규칙 적용·삭제·업로드)가 많아 함수마다 넣지 않고 배열 교체를 한 곳에서 감시한다.
+ * 아래 자동 제외 감시자보다 먼저 등록해야 정리된 표시를 기준으로 자동 제외가 원복된다.
+ */
+let refundTidying = false
+function tidyRefundPairs(): void {
+  if (refundTidying) return
+  refundTidying = true
+  try {
+    // 구버전 데이터는 refundPeer가 없다 — 먼저 금액·날짜로 다시 잇는다.
+    // 다시 잇기만 한 것은 저장값에서 언제든 똑같이 재계산되므로 '미저장 변경'으로 치지 않는다.
+    const wasUnsaved = unsavedChanges.value
+    const linked = linkLegacyRefundPeers(transactions.value)
+    const tidied = unlinkStaleRefunds(linked)
+    if (tidied !== transactions.value) {
+      transactions.value = tidied
+      if (tidied === linked) unsavedChanges.value = wasUnsaved
+    }
+  } finally {
+    refundTidying = false
+  }
+}
+watch(transactions, () => tidyRefundPairs(), { flush: 'sync', immediate: true })
+
+/**
  * '환불' 태그가 붙고 내용이 같은 거래를 "지출 계산 제외"로 **자동 체크**한다.
  * 대상 판정은 autoExcludeTargets(순수 함수). 거래당 한 번만 적용하고 autoExcludeApplied 마커를 남기므로
  * 사용자가 나중에 체크를 해제하면 다시 켜지지 않는다. (업로드·수기 추가·기존 데이터 로드 모두 이 감시자를 지난다)
@@ -240,8 +267,8 @@ export function refundLinkOf(t: Transaction): 'origin' | 'deposit' | null {
 /**
  * 거래의 **현재 카테고리**가 '환불'인지.
  *
- * isRefund()는 엑셀 업로드 시점의 짝 매칭 결과(refund 플래그)를 본다. 반면 사용자가
- * 나중에 카테고리를 직접 바꾸면 플래그는 그대로 남아 실제 카테고리와 어긋난다.
+ * isRefund()는 엑셀 업로드 시점의 짝 매칭 결과(refund 플래그)를 본다. 사용자가 환불 행을
+ * '환불' 밖으로 옮기면 tidyRefundPairs가 플래그를 풀지만, 반대로 다른 행을 '환불'로 옮기면 플래그가 없다.
  * 화면 표시(예: 금액 취소선)는 언제나 "지금 이 거래가 무슨 카테고리인가"를 따라야 하므로
  * 플래그가 아니라 category 값으로 판정한다. 카테고리 변경/필터/페이지 이동/새로고침
  * 어느 경로로 와도 결과가 동일하다.
@@ -1490,11 +1517,14 @@ function saveMemberTransactions(
   // 분류 규칙 표시(autoRuleId)는 여기서 떼어 내 새 id 기준으로 모아 둔다 — 저장이 성공하면 태그·적용 횟수에 반영.
   const stamp = Date.now().toString(36)
   const ruleOf = new Map<string, string>()
+  const newIdOf = new Map<string, string>(incoming.map((t, i) => [t.id, `${memberId}::${stamp}::${i}`]))
   const tagged: Transaction[] = (incoming as (Transaction & AutoRuleMarked)[]).map((t, i) => {
     const { tx, ruleId } = unmark(t)
     const id = `${memberId}::${stamp}::${i}`
     if (ruleId) ruleOf.set(id, ruleId)
-    return { ...tx, memberId, id }
+    // 환불 짝이 가리키는 상대 id도 새 id로 옮긴다 (안 옮기면 짝 정리가 상대를 '삭제됨'으로 보고 표시를 푼다)
+    const peer = tx.refundPeer ? newIdOf.get(tx.refundPeer) : undefined
+    return { ...tx, memberId, id, ...(tx.refundPeer ? { refundPeer: peer } : {}) }
   })
 
   let mine: Transaction[]

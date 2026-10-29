@@ -256,6 +256,12 @@ export interface Transaction {
    */
   refundPair?: 'origin' | 'deposit'
   /**
+   * 환불 짝의 **상대편 거래 id** — 환불 행(refund·deposit)과 원래 결제 행(origin)이 서로를 가리킨다.
+   * 한쪽이 삭제되거나 환불 행이 '환불' 카테고리를 벗어나면 이 id로 상대편 표시까지 함께 푼다 (utils/refund.ts unlinkStaleRefunds).
+   * 구버전 데이터에는 없으며, 로드 시 linkLegacyRefundPeers가 금액·날짜로 다시 잇는다.
+   */
+  refundPeer?: string
+  /**
    * 업로드 파일의 **타입 열이 '지출'인데 금액이 양수**인 행 — 환불금이 들어온 행이다. (뱅크샐러드류 내보내기는
    * 지출을 음수로 적으므로 양수 지출 = 환불.) 파서가 표시만 해 두고, 분류는 classifyRefunds 가 한다.
    */
