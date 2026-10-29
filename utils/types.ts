@@ -125,17 +125,17 @@ export interface CategoryDef {
 
 /**
  * 결제수단 태그 — 이 결제수단으로 나간 돈의 성격.
- * '소비'는 실제로 쓴 돈, '저축'은 자산으로 옮긴 돈이다.
+ * '기본'은 소비·저축 구분 없음, '소비'는 실제로 쓴 돈, '저축'은 자산으로 옮긴 돈이다.
  *
  * 태그 자체는 수입/지출 집계 규칙을 바꾸지 않는다(집계는 여전히 카테고리 유형이 결정한다).
  * 태그가 하는 일은 **어느 카테고리 매핑을 적용할지** 고르는 것뿐이다.
  */
-export type PaymentTag = '소비' | '저축'
+export type PaymentTag = '기본' | '소비' | '저축'
 
-export const PAYMENT_TAGS = ['소비', '저축'] as const
+export const PAYMENT_TAGS = ['기본', '소비', '저축'] as const
 
-/** 태그가 지정되지 않은 결제수단의 기본값 (구버전 데이터 호환 — 기존 동작 유지) */
-export const DEFAULT_PAYMENT_TAG: PaymentTag = '소비'
+/** 태그가 지정되지 않은 결제수단의 기본값 — 소비·저축 구분 없음 */
+export const DEFAULT_PAYMENT_TAG: PaymentTag = '기본'
 
 /**
  * 결제수단 구분 — 카드/계좌 종류. 소비/저축 태그와는 별개의 축이다.
@@ -175,7 +175,7 @@ export interface PaymentDef {
   /** 사용자 지정 색상(#rrggbb). 없으면 구분별 추천 색상을 쓴다. */
   color?: string
   /**
-   * 소비/저축 태그. 값이 없으면(구버전 저장 데이터) '소비'로 간주한다.
+   * 기본/소비/저축 태그. 값이 없으면 '기본'으로 간주한다(구버전 데이터는 리포지토리가 이관).
    * 리포지토리 로드 시 항상 채워지므로 런타임에서는 사실상 필수다.
    */
   tag?: PaymentTag

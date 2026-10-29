@@ -7,7 +7,8 @@ import {
   categoriesRepo,
   paymentsRepo,
   FALLBACK_CATEGORY,
-  FALLBACK_PAYMENT
+  FALLBACK_PAYMENT,
+  normalizePaymentTag
 } from '~/repositories/taxonomiesRepository'
 import {
   DEFAULT_CATEGORIES,
@@ -98,7 +99,7 @@ const visiblePaymentNames = computed<string[]>(() =>
 )
 /** 소비 태그 결제수단 이름 */
 const consumptionPaymentNames = computed<string[]>(() =>
-  payments.value.filter((p) => (p.tag ?? DEFAULT_PAYMENT_TAG) !== '저축').map((p) => p.name)
+  payments.value.filter((p) => p.tag === '소비').map((p) => p.name)
 )
 /** 저축 태그 결제수단 이름 */
 const savingsPaymentNames = computed<string[]>(() =>
@@ -107,7 +108,7 @@ const savingsPaymentNames = computed<string[]>(() =>
 /** 현재 태그에 카테고리 매핑이 걸려 있는 결제수단 수 (설정 화면 요약용) */
 const mappedPaymentCount = computed<number>(() =>
   payments.value.reduce((n, p) => {
-    const v = p.categoryByTag?.[p.tag === '저축' ? '저축' : DEFAULT_PAYMENT_TAG]
+    const v = p.categoryByTag?.[defTag(p)]
     return n + (v && v.trim() ? 1 : 0)
   }, 0)
 )
@@ -128,16 +129,15 @@ function findCategory(name: string): CategoryDef | undefined {
 function findPayment(name: string): PaymentDef | undefined {
   return paymentIndex.value.get(name)
 }
-// ── 결제수단 태그(소비/저축) + 태그별 카테고리 매핑 ──
+// ── 결제수단 태그(기본/소비/저축) + 태그별 카테고리 매핑 ──
 //
 // 태그는 집계 규칙을 바꾸지 않는다. 수입/지출 판정은 여전히 카테고리 유형(categoryType)이
 // 단독으로 결정하며, 태그가 하는 일은 **이 결제수단에 어떤 카테고리를 매핑할지** 고르는 것뿐이다.
 // 그래서 태그만 바꿔도 기존 거래의 합계·차트는 달라지지 않는다.
 
-/** PaymentDef → PaymentTag (미지정 시 기본값 '소비') */
+/** PaymentDef → PaymentTag (미지정 시 기본값 '기본') */
 function defTag(p: PaymentDef | undefined): PaymentTag {
-  if (!p) return DEFAULT_PAYMENT_TAG
-  return p.tag === '저축' ? '저축' : DEFAULT_PAYMENT_TAG
+  return normalizePaymentTag(p?.tag)
 }
 
 /** 고정비·지출제외 체크를 둘 수 있는 유형 — 충전을 뺀 지출·수입·이체·저축 */
@@ -164,7 +164,7 @@ function isSavingsCategory(name: string): boolean { return categoryType(name) ==
 function isChargeCategory(name: string): boolean { return categoryType(name) === '충전' }
 function isCategoryHidden(name: string): boolean { return Boolean(findCategory(name)?.hidden) }
 function isPaymentHidden(name: string): boolean { return Boolean(findPayment(name)?.hidden) }
-/** 결제수단 이름 → 소비/저축 태그 (미등록/미지정은 '소비') */
+/** 결제수단 이름 → 기본/소비/저축 태그 (미등록/미지정은 '기본') */
 function paymentTag(name: string): PaymentTag { return defTag(findPayment(name)) }
 function isSavingsPayment(name: string): boolean { return paymentTag(name) === '저축' }
 
@@ -268,14 +268,14 @@ function addPayment(name: string, tag: PaymentTag = DEFAULT_PAYMENT_TAG, kind?: 
   const v = name.trim()
   if (!v) return { ok: false, reason: '이름을 입력하세요' }
   if (payments.value.some((p) => p.name === v)) return { ok: false, reason: '이미 존재하는 결제수단' }
-  const t: PaymentTag = tag === '저축' ? '저축' : DEFAULT_PAYMENT_TAG
+  const t = normalizePaymentTag(tag)
   // 매핑은 비워둔다 — 매핑이 없으면 자동 카테고리 배정이 일어나지 않는다(기존 동작).
   payments.value = [...payments.value, { name: v, hidden: false, tag: t, kind: kind && PAYMENT_KINDS.includes(kind) ? kind : inferPaymentKind(v) }]
   return { ok: true }
 }
 
 /**
- * 결제수단의 소비/저축 태그 변경.
+ * 결제수단의 기본/소비/저축 태그 변경.
  *
  * 이 결제수단을 쓰는 **기존 거래는 변경되지 않는다** — 태그는 앞으로 선택될 때
  * 어떤 매핑을 적용할지만 결정하기 때문이다. (매핑 값 자체도 그대로 보존한다)
@@ -283,7 +283,7 @@ function addPayment(name: string, tag: PaymentTag = DEFAULT_PAYMENT_TAG, kind?: 
 function setPaymentTag(name: string, tag: PaymentTag) {
   const idx = payments.value.findIndex((p) => p.name === name)
   if (idx === -1) return
-  const t: PaymentTag = tag === '저축' ? '저축' : DEFAULT_PAYMENT_TAG
+  const t = normalizePaymentTag(tag)
   const next = [...payments.value]
   next[idx] = { ...next[idx], tag: t }
   payments.value = next
@@ -495,7 +495,7 @@ function resetToDefaultsHere() {
     { name: REFUND_CATEGORY, isFixed: false, hidden: false, type: '지출' as TxType, excludeFromCalc: true },
     { name: TRANSFER_CATEGORY, isFixed: false, hidden: false, type: '이체' as TxType, excludeFromCalc: true }
   ]
-  // 초기화된 결제수단은 모두 '소비' 태그이며 카테고리 매핑은 비어 있다
+  // 초기화된 결제수단은 모두 '기본' 태그이며 카테고리 매핑은 비어 있다
   payments.value = DEFAULT_PAYMENT_METHODS.map((name) => ({
     name, hidden: false, tag: DEFAULT_PAYMENT_TAG, kind: inferPaymentKind(name)
   }))

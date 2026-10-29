@@ -11,6 +11,7 @@ import { useMenuVisibility } from '~/composables/useMenuVisibility'
 import { downloadBackup, importFromJSON, type ImportStrategy } from '~/utils/backup'
 import {
   REFUND_CATEGORY, PAYMENT_KINDS, PAYMENT_KIND_COLORS, PAYMENT_EXTRA_COLORS,
+  PAYMENT_TAGS, DEFAULT_PAYMENT_TAG,
   type PaymentKind, type PaymentTag, type TxType
 } from '~/utils/types'
 
@@ -94,8 +95,8 @@ const CATEGORY_TYPE_OPTIONS: { type: TxType; title: string }[] = [
   { type: '충전', title: '충전 카테고리로 설정 — 페이·선불 충전으로 보고 수입·지출 어느 계산에도 넣지 않습니다' }
 ]
 const newPaymentName = ref('')
-/** 새 결제수단의 소비/저축 태그 */
-const newPaymentTag = ref<PaymentTag>('소비')
+/** 새 결제수단의 기본/소비/저축 태그 */
+const newPaymentTag = ref<PaymentTag>(DEFAULT_PAYMENT_TAG)
 /** 새 결제수단의 구분(신용카드/체크카드/계좌/기타) */
 const newPaymentKind = ref<PaymentKind>('신용카드')
 
@@ -237,7 +238,7 @@ function colorChoices(name: string): string[] {
   return Array.from(new Set([own, ...Object.values(PAYMENT_KIND_COLORS), ...PAYMENT_EXTRA_COLORS]))
 }
 
-// ── 결제수단 태그(소비/저축) · 카테고리 매핑 ──
+// ── 결제수단 태그(기본/소비/저축) · 카테고리 매핑 ──
 //
 // 태그는 이 결제수단으로 나간 돈의 성격을, 매핑은 "그 결제수단이 선택되면 어떤 카테고리로
 // 배정할지"를 정한다. 매핑은 태그별로 따로 보관되므로 태그를 바꿔도 반대쪽 매핑은 남아 있다.
@@ -565,7 +566,7 @@ const menuSections = computed(() => [
 const TYPE_COLORS: Record<string, string> = {
   지출: '#e5484d', 수입: '#2f7cf6', 이체: '#7c5cf0', 저축: '#f59e0b', 충전: '#0ea5e9'
 }
-const TAG_COLORS: Record<string, string> = { 소비: '#d97706', 저축: '#0d9488' }
+const TAG_COLORS: Record<string, string> = { 기본: '#64748b', 소비: '#d97706', 저축: '#0d9488' }
 const catTypeOf = (c: { type?: TxType }): TxType => c.type ?? '지출'
 
 /** 카테고리를 유형별로 묶는다 — 표시용일 뿐, 저장 순서(전체 배열)는 그대로다. idx = 전체 배열 인덱스, gi = 그룹 내 위치 */
@@ -582,7 +583,7 @@ const categoryGroups = computed(() =>
     .filter((g) => g.items.length > 0)
 )
 const paymentGroups = computed(() =>
-  (['소비', '저축'] as PaymentTag[])
+  PAYMENT_TAGS
     .map((tag) => ({
       tag,
       color: TAG_COLORS[tag],
@@ -600,7 +601,7 @@ const categoryStats = computed(() =>
   }))
 )
 const paymentStats = computed(() =>
-  (['소비', '저축'] as PaymentTag[]).map((tag) => ({
+  PAYMENT_TAGS.map((tag) => ({
     label: tag, color: TAG_COLORS[tag],
     count: payments.value.filter((p) => paymentTag(p.name) === tag).length
   }))
@@ -641,7 +642,7 @@ const paymentError = ref('')
 const visibleCategoryCount = computed(() => categories.value.filter((c) => !c.hidden).length)
 const visiblePaymentCount = computed(() => payments.value.filter((p) => !p.hidden).length)
 const savingsPaymentCount = computed(() => payments.value.filter((p) => p.tag === '저축').length)
-const consumptionPaymentCount = computed(() => payments.value.length - savingsPaymentCount.value)
+const consumptionPaymentCount = computed(() => payments.value.filter((p) => p.tag === '소비').length)
 </script>
 
 <template>
@@ -1011,8 +1012,14 @@ const consumptionPaymentCount = computed(() => payments.value.length - savingsPa
 
         <!-- 추가 폼 -->
         <div class="flex flex-wrap items-center gap-2 mb-4">
-          <!-- 소비/저축 태그 선택 -->
+          <!-- 기본/소비/저축 태그 선택 -->
           <div class="type-toggle" role="group" aria-label="결제수단 태그">
+            <button
+              type="button"
+              :class="['type-toggle-btn', newPaymentTag === '기본' ? 'is-neutral' : '']"
+              title="기본 — 소비·저축 구분 없음"
+              @click="newPaymentTag = '기본'"
+            >기본</button>
             <button
               type="button"
               :class="['type-toggle-btn', newPaymentTag === '소비' ? 'is-consume' : '']"
@@ -1100,6 +1107,13 @@ const consumptionPaymentCount = computed(() => payments.value.length - savingsPa
                     </template>
                   </div>
                   <div class="rw-seg" role="group" :aria-label="`${pm.name} 태그`">
+                    <button
+                      type="button"
+                      data-t="기본"
+                      :class="{ on: paymentTag(pm.name) === '기본' }"
+                      title="기본 — 소비·저축 구분 없음. 기본 태그에 매핑된 카테고리가 적용됩니다"
+                      @click="onChangePaymentTag(pm.name, '기본')"
+                    >기본</button>
                     <button
                       type="button"
                       data-t="소비"
@@ -1340,9 +1354,9 @@ const consumptionPaymentCount = computed(() => payments.value.length - savingsPa
         <li><b>지출제외</b>를 켜면 그 카테고리의 모든 거래가 대시보드·거래내역 합계·차트·수입/지출 관리 합계에서 빠집니다(목록에는 남고 '제외' 배지가 붙습니다). 지출은 지출 합계에서, 수입은 수입 합계에서 빠지고, 저축은 켜도 대시보드 저축 구성에 계속 집계되며, 이체는 원래 집계 대상이 아니라 설정값만 저장됩니다. 고정비·지출제외는 충전을 뺀 모든 유형에서 설정할 수 있습니다. 끄면 바로 복귀하며, 거래별로 직접 제외한 표시는 그대로 유지됩니다.</li>
         <li>고정비 체크는 새로 입력되거나 자동 분류되는 거래의 기본값에 영향을 주지만, 이미 입력된 거래의 구분 값을 강제로 바꾸지는 않습니다.</li>
         <li><b>수입 / 지출</b> 유형은 그 카테고리를 사용하는 <b>모든 거래</b>에 즉시 적용됩니다. 수입 카테고리의 거래는 지출 합계·차트에서 빠지고 수입으로 집계됩니다. 기존 카테고리는 모두 <b>지출</b>로 유지됩니다.</li>
-        <li><b>결제수단 태그(소비 / 저축)</b>는 그 결제수단으로 나간 돈의 성격을 표시합니다. 태그는 합계·차트 계산 규칙을 바꾸지 않습니다 — 수입/지출 집계는 여전히 카테고리 유형이 결정합니다. 기존 결제수단은 모두 <b>소비</b>로 유지됩니다.</li>
+        <li><b>결제수단 태그(기본 / 소비 / 저축)</b>는 그 결제수단으로 나간 돈의 성격을 표시합니다. <b>기본</b>은 소비·저축 구분이 없는 값으로, 새 결제수단의 기본값입니다. 태그는 합계·차트 계산 규칙을 바꾸지 않습니다 — 수입/지출 집계는 여전히 카테고리 유형이 결정합니다. 기존에 소비·저축으로 지정한 결제수단은 그대로 유지됩니다.</li>
         <li><b>카테고리 매핑</b>을 지정하면 그 결제수단이 선택된 거래에 매핑 카테고리가 자동 배정됩니다. 적용 시점은 ① 매핑을 지정하거나 태그를 바꿔 매핑이 달라질 때 — 그 결제수단의 기존 거래에 바로 반영 ② 거래내역에서 결제수단을 바꿀 때 ③ 거래를 수기로 추가할 때 ④ 엑셀·CSV를 업로드할 때입니다. 매핑을 지정하지 않으면 아무 것도 자동으로 바뀌지 않습니다.</li>
-        <li>매핑은 <b>태그별로 따로</b> 보관됩니다. 소비/저축 태그를 바꾸면 그 태그에 저장된 매핑이 적용되며, 반대쪽 매핑 값은 그대로 남아 있습니다.</li>
+        <li>매핑은 <b>태그별로 따로</b> 보관됩니다. 태그를 바꾸면 그 태그에 저장된 매핑이 적용되며, 반대쪽 매핑 값은 그대로 남아 있습니다.</li>
         <li>자동 배정은 거래의 기존 카테고리를 덮어씁니다. 단 <b>'{{ REFUND_CATEGORY_LABEL }}' 거래는 제외</b>되며, 기존 거래에 반영할 때는 <b>수입·이체·충전 거래도 그대로</b> 둡니다(같은 계좌로 들어온 급여 등). 반영된 변경은 거래내역에서 <b>저장</b>해야 남고, 매핑을 해제해도 이미 바뀐 거래는 되돌리지 않습니다.</li>
         <li>이 페이지에서 변경한 목록은 브라우저(localStorage)에 저장되어 새로고침 후에도 유지됩니다.</li>
       </ul>
@@ -1478,7 +1492,12 @@ const consumptionPaymentCount = computed(() => payments.value.length - savingsPa
   color: rgb(109 40 217);
   font-weight: 700;
 }
-/* 결제수단 태그 — 소비 / 저축 */
+/* 결제수단 태그 — 기본 / 소비 / 저축 */
+.type-toggle-btn.is-neutral {
+  background: rgb(241 245 249);
+  color: rgb(51 65 85);
+  font-weight: 700;
+}
 .type-toggle-btn.is-consume {
   background: rgb(255 251 235);
   color: rgb(180 83 9);
@@ -1513,7 +1532,7 @@ const consumptionPaymentCount = computed(() => payments.value.length - savingsPa
 .rw {
   --h: 28px; --gap-y: 6px;
   --c-expense: #e5484d; --c-income: #2f7cf6; --c-transfer: #7c5cf0; --c-saving: #f59e0b; --c-charge: #0ea5e9;
-  --c-consume: #d97706; --c-pay-saving: #0d9488;
+  --c-consume: #d97706; --c-pay-saving: #0d9488; --c-pay-neutral: #64748b;
   --c-on: #16a34a; --c-danger: #e5484d; --c-line: #e3e7ee; --c-sub: #6b7280;
   display: flex; align-items: center; justify-content: space-between; gap: 16px;
   padding: 8px 12px; background: #fff;
@@ -1528,6 +1547,7 @@ const consumptionPaymentCount = computed(() => payments.value.length - savingsPa
 .rw[data-type='저축'] { --accent: var(--c-saving); }
 .rw[data-type='충전'] { --accent: var(--c-charge); }
 .rw[data-type='소비'] { --accent: var(--c-consume); }
+.rw[data-type='기본'] { --accent: var(--c-pay-neutral); }
 /* 결제수단은 '저축' 태그 색이 카테고리 저축(amber)과 달라 teal 을 쓴다 */
 .rw-col[data-type='저축'] { --accent: var(--c-pay-saving); }
 
@@ -1595,6 +1615,7 @@ const consumptionPaymentCount = computed(() => payments.value.length - savingsPa
 .rw-seg button.on[data-t='이체'] { background: var(--c-transfer); }
 .rw-seg button.on[data-t='저축'] { background: var(--c-saving); }
 .rw-seg button.on[data-t='충전'] { background: var(--c-charge); }
+.rw-col .rw-seg button.on[data-t='기본'] { background: var(--c-pay-neutral); }
 .rw-col .rw-seg button.on[data-t='소비'] { background: var(--c-consume); }
 .rw-col .rw-seg button.on[data-t='저축'] { background: var(--c-pay-saving); }
 
