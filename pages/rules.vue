@@ -8,7 +8,7 @@ import { useTaxonomies } from '~/composables/useTaxonomies'
 import { useTxMeta, normalizeTag } from '~/composables/useTxMeta'
 import { MODE_LABEL, matchingRules, planChanges, previewRuleImpact, auditRules, unclassifiedMerchants, compileRegex, planConflictResolution, type RuleMode, type AutoRule, type RuleConflict, type UnclassifiedMerchant } from '~/utils/autoRules'
 import { isDefaultRuleId } from '~/utils/defaultAutoRules'
-import { REFUND_CATEGORY } from '~/utils/types'
+import { REFUND_CATEGORY, type TxType } from '~/utils/types'
 import { withBackupHint } from '~/utils/backupHint'
 
 useHead({ title: '분류 규칙 · 가계부' })
@@ -19,6 +19,13 @@ const tax = useTaxonomies()
 const meta = useTxMeta()
 
 const categoryOptions = computed(() => tax.categories.value.filter((c) => !c.hidden).map((c) => c.name))
+// 카테고리 선택지를 유형별로 묶는다 — 한 줄로 섞여 있으면 수입·저축 카테고리를 찾기 어렵다
+const CATEGORY_GROUP_ORDER: TxType[] = ['지출', '수입', '저축', '이체', '충전']
+const categoryGroups = computed(() =>
+  CATEGORY_GROUP_ORDER
+    .map((type) => ({ type, names: categoryOptions.value.filter((n) => tax.categoryType(n) === type) }))
+    .filter((g) => g.names.length > 0)
+)
 const paymentOptions = computed(() => tax.visiblePaymentNames.value)
 
 const toast = ref<{ kind: 'ok' | 'err'; text: string } | null>(null)
@@ -297,7 +304,11 @@ function onApply() {
           <select v-model="draft.mode" class="x-input"><option v-for="(l, k) in MODE_LABEL" :key="k" :value="k">{{ l }}</option></select>
         </label>
         <label class="x-field"><span class="x-label">카테고리</span>
-          <select v-model="draft.category" class="x-input"><option v-for="c in categoryOptions" :key="c" :value="c">{{ c }}</option></select>
+          <select v-model="draft.category" class="x-input">
+            <!-- 숨겼거나 삭제된 카테고리를 쓰는 규칙을 수정할 때도 현재 값이 비어 보이지 않게 -->
+            <option v-if="draft.category && !categoryOptions.includes(draft.category)" :value="draft.category">{{ draft.category }} ({{ tax.categoryNames.value.includes(draft.category) ? '숨김' : '카테고리 목록에 없음' }})</option>
+            <optgroup v-for="g in categoryGroups" :key="g.type" :label="g.type"><option v-for="c in g.names" :key="c" :value="c">{{ c }}</option></optgroup>
+          </select>
         </label>
         <label class="x-field"><span class="x-label">결제수단 (선택)</span>
           <select v-model="draft.paymentMethod" class="x-input"><option value="">변경 안 함</option><option v-for="p in paymentOptions" :key="p" :value="p">{{ p }}</option></select>
@@ -453,7 +464,7 @@ function onApply() {
                 <td class="x-td"><b class="text-slate-800">{{ g.key }}</b><div class="text-[11px] text-slate-400 truncate max-w-xs">{{ g.samples.join(' · ') }}</div></td>
                 <td class="x-td text-right tabular-nums font-bold">{{ g.count }}</td>
                 <td class="x-td text-right tabular-nums">{{ g.total.toLocaleString('ko-KR') }}원</td>
-                <td class="x-td"><select v-model="pickCat[g.key]" class="x-input"><option :value="undefined" disabled>카테고리 선택</option><option v-for="c in categoryOptions" :key="c" :value="c">{{ c }}</option></select></td>
+                <td class="x-td"><select v-model="pickCat[g.key]" class="x-input"><option :value="undefined" disabled>카테고리 선택</option><optgroup v-for="cg in categoryGroups" :key="cg.type" :label="cg.type"><option v-for="c in cg.names" :key="c" :value="c">{{ c }}</option></optgroup></select></td>
                 <td class="x-td text-right"><button type="button" class="x-btn-sm" :class="pickCat[g.key] ? '!bg-brand-600 !text-white !border-brand-600 hover:!bg-brand-700' : ''" :disabled="!pickCat[g.key]" @click="createFromMerchant(g)">규칙 만들기</button></td>
               </tr>
             </tbody>
