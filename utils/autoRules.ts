@@ -23,11 +23,48 @@ export interface AutoRule {
   resolvedWith?: string[]
 }
 
-const norm = (s: string) => (s ?? '').normalize('NFC').toLowerCase().replace(/\s+/g, '')
+const normRaw = (s: string) => (s ?? '').normalize('NFC').toLowerCase().replace(/\s+/g, '')
+
+// ── 매칭 캐시 ──
+// matches()는 거래 수 × 규칙 수만큼 불린다(분류 규칙 페이지는 적용 목록·점검·미분류 가맹점에서 각각 전부 돈다).
+// 예전에는 호출마다 키워드를 쪼개 NFC 정규화하고 정규식을 새로 만들어, 거래 6천 건·규칙 35개에서 페이지 이동이 2초 넘게 걸렸다.
+// 규칙은 (mode, keyword)로, 문구는 원문으로 결과를 캐시한다. 둘 다 순수 변환이라 캐시가 결과를 바꾸지 않는다.
+const CACHE_LIMIT = 20_000
+const normCache = new Map<string, string>()
+function norm(s: string): string {
+  const key = s ?? ''
+  let v = normCache.get(key)
+  if (v === undefined) {
+    if (normCache.size >= CACHE_LIMIT) normCache.clear()
+    v = normRaw(key)
+    normCache.set(key, v)
+  }
+  return v
+}
+
+type Matcher = (desc: string) => boolean
+const matcherCache = new Map<string, Matcher | null>()
+function matcherOf(rule: Pick<AutoRule, 'keyword' | 'mode'>): Matcher | null {
+  const cacheKey = `${rule.mode}\u0000${rule.keyword}`
+  if (matcherCache.has(cacheKey)) return matcherCache.get(cacheKey)!
+  let m: Matcher | null = null
+  const keys = keywordsOf(rule)
+  if (keys.length > 0) {
+    if (rule.mode === 'regex') {
+      const re = compileRegex(keys[0]!)
+      if (re) m = (desc) => re.test(desc)
+    } else if (rule.mode === 'contains') m = (desc) => { const d = norm(desc); return keys.some((k) => d.includes(k)) }
+    else if (rule.mode === 'startsWith') m = (desc) => { const d = norm(desc); return keys.some((k) => d.startsWith(k)) }
+    else m = (desc) => { const d = norm(desc); return keys.some((k) => d === k) }
+  }
+  if (matcherCache.size >= CACHE_LIMIT) matcherCache.clear()
+  matcherCache.set(cacheKey, m)
+  return m
+}
 
 function keywordsOf(rule: Pick<AutoRule, 'keyword' | 'mode'>): string[] {
   if (rule.mode === 'regex') return [rule.keyword.trim()].filter(Boolean)
-  return rule.keyword.split(',').map((k) => norm(k)).filter(Boolean)
+  return rule.keyword.split(',').map((k) => normRaw(k)).filter(Boolean)
 }
 
 /** 잘못된 정규식이면 null (저장 전 검증용) */
@@ -37,17 +74,8 @@ export function compileRegex(src: string): RegExp | null {
 
 export function matches(rule: Pick<AutoRule, 'keyword' | 'mode' | 'enabled'>, description: string): boolean {
   if (!rule.enabled) return false
-  const desc = description ?? ''
-  const keys = keywordsOf(rule)
-  if (keys.length === 0) return false
-  if (rule.mode === 'regex') {
-    const re = compileRegex(keys[0])
-    return re ? re.test(desc) : false
-  }
-  const d = norm(desc)
-  return keys.some((k) =>
-    rule.mode === 'contains' ? d.includes(k) : rule.mode === 'startsWith' ? d.startsWith(k) : d === k
-  )
+  const m = matcherOf(rule)
+  return m ? m(description ?? '') : false
 }
 
 /** 규칙 키워드를 적힌 그대로 나눈다 (정규식은 식 전체가 하나) */
@@ -99,9 +127,12 @@ export function planChanges(
   const unclassified = new Set(opts.unclassified ?? ['기타'])
   const protectedSet = new Set(opts.protectedCategories ?? ['환불'])
   const out: RuleChange[] = []
+  // 같은 가맹점 문구가 반복되므로 문구별로 한 번만 규칙을 훑는다
+  const firstByDesc = new Map<string, AutoRule | null>()
   for (const t of txs) {
     if (protectedSet.has(t.category)) continue
-    const rule = firstMatch(rules, t.description)
+    let rule = firstByDesc.get(t.description)
+    if (rule === undefined) { rule = firstMatch(rules, t.description); firstByDesc.set(t.description, rule) }
     if (!rule || !rule.category) continue
     const catChange = rule.category !== t.category && (opts.overwrite || unclassified.has(t.category))
     const payChange = !!rule.paymentMethod && rule.paymentMethod !== t.paymentMethod && (opts.overwrite || unclassified.has(t.category))
@@ -202,9 +233,12 @@ export function auditRules(rules: AutoRule[], txs: RuleTarget[], opts: PlanOpts 
   const stat = new Map<string, RuleStat>(rules.map((r) => [r.id, { rule: r, matched: 0, wins: 0 }]))
   const byWinner = new Map<string, Map<string, number>>() // loser(가려진 규칙) id → 이긴 규칙 id → 횟수
   const pair = new Map<string, RuleConflict>()
+  // 같은 가맹점 문구가 반복되므로 문구별로 한 번만 규칙을 훑는다
+  const hitsByDesc = new Map<string, AutoRule[]>()
   for (const t of txs) {
     if (prot.has(t.category)) continue
-    const hit = enabled.filter((r) => matches(r, t.description))
+    let hit = hitsByDesc.get(t.description)
+    if (!hit) { hit = enabled.filter((r) => matches(r, t.description)); hitsByDesc.set(t.description, hit) }
     if (hit.length === 0) continue
     const [win, ...rest] = hit
     stat.get(win.id)!.wins++
