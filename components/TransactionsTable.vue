@@ -398,11 +398,20 @@ function goPage(p: number) {
 }
 
 // ── 요약 팝오버에서 거래 바로 보기 ──
-// 하단 '제외'·'환불 상계분' 타일의 '금액 큰 순' 항목은 모두 조회 결과(tableFiltered) 안에 있으므로
-// 필터를 바꾸지 않고 그 행이 있는 페이지로 넘긴 뒤 스크롤·강조한다.
+// 하단 타일의 항목은 모두 조회 결과(tableFiltered) 안에 있어 필터를 바꾸지 않고 그 행이 있는 페이지로 넘긴다.
+// 상단 '환불'·'지출 계산 제외' 알약은 전역 필터 기준(filteredAll)이라 표의 검색·카테고리 칩·고급 필터에
+// 가려진 거래일 수 있다 — 그때는 표 단계 필터만 풀고 찾는다 (전역 기간·멤버 필터는 그대로).
 const focusedTxId = ref<string | null>(null)
 let focusTimer: ReturnType<typeof setTimeout> | null = null
 async function focusTx(t: Transaction) {
+  if (!tableFiltered.value.some((x) => x.id === t.id)) {
+    if (!filteredAll.value.some((x) => x.id === t.id)) return
+    clearTableSearch()
+    clearCategoryChips()
+    clearAdvanced()
+    // 필터 감시자가 page를 1로 되돌리므로 그 뒤에 페이지를 정한다
+    await nextTick()
+  }
   const idx = tableFiltered.value.findIndex((x) => x.id === t.id)
   if (idx < 0) return
   page.value = Math.floor(idx / pageSize.value) + 1
@@ -941,12 +950,12 @@ function saveMetaNote(v: string) {
         </p>
         <!-- 환불 · 지출 계산 제외 요약 알약 -->
         <div v-if="refundCount > 0 || excludedCount > 0" class="mt-2 flex flex-wrap gap-2">
-          <TxSummaryPop v-if="refundCount > 0" :items="refundItems" title="환불">
+          <TxSummaryPop v-if="refundCount > 0" pickable :items="refundItems" title="환불" @pick="focusTx">
             <span class="tx-pill bg-violet-100 text-violet-800 cursor-help">
               환불 {{ refundCount.toLocaleString('ko-KR') }}건 · {{ formatKRW(refundAmount) }}
             </span>
           </TxSummaryPop>
-          <TxSummaryPop v-if="excludedCount > 0" :items="excludedPillItems" title="지출 계산 제외">
+          <TxSummaryPop v-if="excludedCount > 0" pickable :items="excludedPillItems" title="지출 계산 제외" @pick="focusTx">
             <span class="tx-pill bg-amber-100 text-amber-900 cursor-help">
               지출 계산 제외 {{ excludedCount.toLocaleString('ko-KR') }}건 · {{ formatKRW(excludedAmount) }}
             </span>
