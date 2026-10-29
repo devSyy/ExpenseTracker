@@ -12,14 +12,23 @@
 import { computed, effectScope } from 'vue'
 import { useExpenses, flowKind, isSavingsFlow, isExcluded } from '~/composables/useExpenses'
 
-export interface FlowGroup { category: string; amount: number; share: number }
+/** 구성 상세 팝업에 보여 줄 거래 요약 */
+export interface FlowTx { id: string; date: Date; description: string; amount: number }
+/** count·top: 그 카테고리로 집계된 거래 건수와 금액 상위 거래 (구성 막대의 상세 팝업용) */
+export interface FlowGroup { category: string; amount: number; share: number; count?: number; top?: FlowTx[] }
 type Bucket = '수입' | '지출' | '저축'
+interface Acc { amount: number; txs: FlowTx[] }
 
-function toGroups(map: Map<string, number>): FlowGroup[] {
-  const entries = Array.from(map.entries()).filter(([, v]) => v > 0)
-  const total = entries.reduce((s, [, v]) => s + v, 0) || 1
+const TOP_TX = 3
+
+function toGroups(map: Map<string, Acc>): FlowGroup[] {
+  const entries = Array.from(map.entries()).filter(([, v]) => v.amount > 0)
+  const total = entries.reduce((s, [, v]) => s + v.amount, 0) || 1
   return entries
-    .map(([category, amount]) => ({ category, amount, share: amount / total }))
+    .map(([category, { amount, txs }]) => ({
+      category, amount, share: amount / total, count: txs.length,
+      top: [...txs].sort((a, b) => b.amount - a.amount).slice(0, TOP_TX)
+    }))
     .sort((a, b) => b.amount - a.amount)
 }
 
@@ -27,13 +36,17 @@ function build() {
 const { filteredAll, expenseTotal, incomeFiltered, filters } = useExpenses()
 
 const buckets = computed(() => {
-  const maps: Record<Bucket, Map<string, number>> = { 수입: new Map(), 지출: new Map(), 저축: new Map() }
+  const maps: Record<Bucket, Map<string, Acc>> = { 수입: new Map(), 지출: new Map(), 저축: new Map() }
   for (const t of filteredAll.value) {
     const k = flowKind(t)
     if (k === null) continue
     const eff: Bucket = isSavingsFlow(t) ? '저축' : k
     if (eff === '지출' && isExcluded(t)) continue
-    maps[eff].set(t.category, (maps[eff].get(t.category) ?? 0) + (Number(t.amount) || 0))
+    const amount = Number(t.amount) || 0
+    let acc = maps[eff].get(t.category)
+    if (!acc) { acc = { amount: 0, txs: [] }; maps[eff].set(t.category, acc) }
+    acc.amount += amount
+    acc.txs.push({ id: t.id, date: t.date, description: t.description, amount })
   }
   return { income: toGroups(maps.수입), expense: toGroups(maps.지출), savings: toGroups(maps.저축) }
 })

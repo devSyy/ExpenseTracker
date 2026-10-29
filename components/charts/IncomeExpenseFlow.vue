@@ -7,8 +7,11 @@
 import { computed, ref, onMounted, onBeforeUnmount, watch, shallowRef } from 'vue'
 import type { ECharts } from 'echarts/core'
 import { useExpenses } from '~/composables/useExpenses'
-import { useFlowSummary } from '~/composables/useFlowSummary'
+import { useFlowSummary, type FlowTx } from '~/composables/useFlowSummary'
 import { useTaxonomies } from '~/composables/useTaxonomies'
+
+// pick-tx: 구성 팝업의 상위 거래를 눌렀을 때 — 부모(대시보드)가 거래내역 표에서 그 행을 보여 준다
+const emit = defineEmits<{ (e: 'pick-tx', id: string): void }>()
 
 const { filteredAll, filters, expenseTotal } = useExpenses()
 const { categories } = useTaxonomies()
@@ -17,7 +20,8 @@ const flow = useFlowSummary()
 
 // 카테고리별 집계
 // detail: '기타'로 합쳐진 원래 카테고리들 (지출 구성의 기타에 마우스를 올리면 보여준다)
-interface Group { category: string; amount: number; share: number; detail?: Group[] }
+// count·top: 거래 건수와 금액 상위 거래 (구성 막대에 마우스를 올리거나 탭하면 보여준다)
+interface Group { category: string; amount: number; share: number; count?: number; top?: FlowTx[]; detail?: Group[] }
 
 // 집계 규칙(음수 = 지출, 이체·환불 상계 제외, 저축 분리, 지출 제외 플래그 존중)은 useFlowSummary 참고.
 const incomeGroups = computed<Group[]>(() => flow.incomeGroups.value)
@@ -38,7 +42,9 @@ const expenseGroups = computed<Group[]>(() => {
   const otherAmount = all.reduce((s, g) => s + g.amount, 0) - head.reduce((s, g) => s + g.amount, 0)
   const total = all.reduce((s, g) => s + g.amount, 0) || 1
   const merged = all.filter((g) => !head.includes(g)).map((g) => ({ ...g, share: g.amount / total }))
-  return [...head, { category: OTHER_LABEL, amount: otherAmount, share: otherAmount / total, detail: merged }]
+  const count = merged.reduce((s, g) => s + (g.count ?? 0), 0)
+  const top = merged.flatMap((g) => g.top ?? []).sort((a, b) => b.amount - a.amount).slice(0, 3)
+  return [...head, { category: OTHER_LABEL, amount: otherAmount, share: otherAmount / total, count, top, detail: merged }]
     .map((g) => ({ ...g, share: g.amount / total }))
 })
 
@@ -66,10 +72,13 @@ const kpiGap = computed(() => Math.abs(expenseTotal.value - totalExpense.value))
 const savingsPct = computed(() => (totalIncome.value > 0 ? (totalSavings.value / totalIncome.value) * 100 : null))
 
 // ── 구성 막대 (수입·지출·저축 구성 패널) ──
-interface Bar { name: string; amount: number; share: number; pct: number; detail?: Group[] }
+interface Bar { name: string; amount: number; share: number; pct: number; count: number; top: FlowTx[]; detail?: Group[] }
 function toBars(groups: Group[]): Bar[] {
   const max = Math.max(...groups.map((g) => g.amount), 1)
-  return groups.map((g) => ({ name: g.category, amount: g.amount, share: g.share, pct: (g.amount / max) * 100, detail: g.detail }))
+  return groups.map((g) => ({
+    name: g.category, amount: g.amount, share: g.share, pct: (g.amount / max) * 100,
+    count: g.count ?? 0, top: g.top ?? [], detail: g.detail
+  }))
 }
 // 저축 구성은 거래가 없는 달에도 저축 카테고리(저축·정기적금·비상금·여행비·경조사비 등)를 전부 보여준다.
 // 설정에서 유형이 '저축'인 (숨기지 않은) 카테고리는 지출제외 여부와 무관하게 금액이 0이어도 목록에 올린다.
@@ -285,6 +294,32 @@ function fmtKRW(n: number): string {
 function fmtPct(n: number): string {
   return (n * 100).toFixed(1) + '%'
 }
+// 10/29 형식 (상세 팝업의 상위 거래). 연도를 지정하지 않았으면 여러 해가 섞이므로 '25.10/29처럼 연도를 붙인다
+function fmtDate(d: Date): string {
+  const v = d instanceof Date ? d : new Date(d)
+  if (Number.isNaN(v.getTime())) return ''
+  const md = `${v.getMonth() + 1}/${v.getDate()}`
+  return filters.year === 'all' ? `'${String(v.getFullYear()).slice(2)}.${md}` : md
+}
+// ── 구성 막대 상세 팝업 ──
+// 마우스는 hover로 열린다. 터치 기기는 hover가 없으므로 탭하면 열고 다시 탭하면 닫는다
+// (다른 곳을 탭하면 blur로 닫힌다). 키보드는 Tab 포커스로 열린다.
+const openDetail = ref<string | null>(null)
+function toggleDetail(key: string) {
+  openDetail.value = openDetail.value === key ? null : key
+}
+// 팝업 안(상위 거래 버튼)으로 포커스가 옮겨 가는 경우는 닫지 않는다 — 닫으면 탭이 버튼에 닿기 전에 사라진다
+function onRowBlur(e: FocusEvent, key: string) {
+  const row = e.currentTarget as HTMLElement
+  if (e.relatedTarget instanceof Node && row.contains(e.relatedTarget)) return
+  if (openDetail.value === key) openDetail.value = null
+}
+// 상위 거래 → 거래내역 표로 이동. 팝업은 닫는다 (포커스도 풀어야 키보드·터치에서 다시 뜨지 않는다)
+function pickTx(id: string) {
+  openDetail.value = null
+  ;(document.activeElement as HTMLElement | null)?.blur()
+  emit('pick-tx', id)
+}
 </script>
 
 
@@ -370,8 +405,12 @@ function fmtPct(n: number): string {
         <h4 :class="['text-sm font-bold mb-3', p.head]">{{ p.title }} · {{ fmtKRW(p.total) }}</h4>
         <div class="space-y-3">
           <div v-for="b in p.bars" :key="b.name"
-               class="group relative grid grid-cols-[5.5rem_1fr_auto] items-center gap-2.5"
-               :tabindex="b.detail && b.detail.length ? 0 : undefined">
+               class="group relative grid grid-cols-[5.5rem_1fr_auto] items-center gap-2.5 rounded-md cursor-default outline-none focus-visible:ring-2 focus-visible:ring-slate-300"
+               tabindex="0"
+               :aria-label="`${b.name} ${fmtKRW(b.amount)} · ${p.title}의 ${fmtPct(b.share)} · ${b.count}건`"
+               @click="toggleDetail(p.key + ':' + b.name)"
+               @focusout="onRowBlur($event, p.key + ':' + b.name)"
+               @keydown.esc="openDetail = null; ($event.currentTarget as HTMLElement).blur()">
             <div class="min-w-0">
               <div class="text-sm font-medium text-slate-800 truncate">{{ b.name }}</div>
               <div class="text-[11px] text-slate-500">{{ fmtPct(b.share) }}</div>
@@ -383,17 +422,48 @@ function fmtPct(n: number): string {
               ></div>
             </div>
             <div class="text-sm font-bold text-slate-800 tabular-nums text-right">{{ fmtKRW(b.amount) }}</div>
-            <!-- 기타 상세 — 합쳐진 카테고리와 금액 (위쪽으로 띄워 카드의 overflow에 잘리지 않게 한다) -->
-            <div v-if="b.detail && b.detail.length"
-                 class="hidden group-hover:block group-focus:block absolute right-0 bottom-full z-30 pb-1">
-              <div class="w-64 max-h-64 overflow-y-auto rounded-lg bg-white shadow-lg ring-1 ring-slate-200 p-3">
-                <div class="text-xs font-bold text-slate-700 mb-2">{{ b.name }} 상세 · {{ b.detail.length }}개 카테고리</div>
-                <ul class="space-y-1">
-                  <li v-for="d in b.detail" :key="d.category" class="flex items-baseline justify-between gap-3 text-xs">
-                    <span class="truncate text-slate-600">{{ d.category }} <span class="text-slate-400">{{ fmtPct(d.share) }}</span></span>
-                    <span class="font-semibold text-slate-800 tabular-nums">{{ fmtKRW(d.amount) }}</span>
-                  </li>
-                </ul>
+            <!-- 항목 상세 — 금액·비중·건수·상위 거래, 기타는 합쳐진 카테고리까지
+                 (위쪽으로 띄워 카드의 overflow에 잘리지 않게 한다) -->
+            <div :class="['hidden [@media(hover:hover)]:group-hover:block group-focus-visible:block absolute right-0 bottom-full z-30 pb-1',
+                          openDetail === p.key + ':' + b.name ? '!block' : '']"
+                 role="tooltip">
+              <div class="w-72 max-w-[calc(100vw-2rem)] max-h-80 overflow-y-auto rounded-lg bg-white shadow-lg ring-1 ring-slate-200 p-3 text-left">
+                <div class="flex items-baseline justify-between gap-3">
+                  <span :class="['text-sm font-bold truncate', p.head]">{{ b.name }}</span>
+                  <span class="text-[11px] text-slate-500 shrink-0">{{ p.title }}의 {{ fmtPct(b.share) }}</span>
+                </div>
+                <div class="mt-1 flex items-baseline justify-between gap-3">
+                  <span class="text-base font-bold text-slate-900 tabular-nums">{{ fmtKRW(b.amount) }}</span>
+                  <span class="text-[11px] text-slate-500 tabular-nums shrink-0">
+                    {{ b.count }}건<template v-if="b.count > 1"> · 건당 {{ fmtKRW(b.amount / b.count) }}</template>
+                  </span>
+                </div>
+                <div v-if="b.detail && b.detail.length" class="mt-2.5 pt-2 border-t border-slate-100">
+                  <div class="text-[11px] font-semibold text-slate-500 mb-1">합쳐진 카테고리 · {{ b.detail.length }}개</div>
+                  <ul class="space-y-1">
+                    <li v-for="d in b.detail" :key="d.category" class="flex items-baseline justify-between gap-3 text-xs">
+                      <span class="truncate text-slate-600">{{ d.category }} <span class="text-slate-400">{{ fmtPct(d.share) }}</span></span>
+                      <span class="font-semibold text-slate-800 tabular-nums">{{ fmtKRW(d.amount) }}</span>
+                    </li>
+                  </ul>
+                </div>
+                <div v-if="b.top.length" class="mt-2.5 pt-2 border-t border-slate-100">
+                  <div class="text-[11px] font-semibold text-slate-500 mb-1">금액 상위 거래 <span class="font-normal text-slate-400">· 누르면 거래내역에서 보기</span></div>
+                  <ul class="-mx-1.5 space-y-0.5">
+                    <li v-for="t in b.top" :key="t.id">
+                      <button type="button"
+                              class="w-full flex items-baseline justify-between gap-3 rounded px-1.5 py-0.5 text-xs text-left hover:bg-slate-100 focus-visible:bg-slate-100 outline-none"
+                              :title="`거래내역에서 '${t.description || '(내용 없음)'}' 보기`"
+                              @click.stop="pickTx(t.id)">
+                        <span class="min-w-0 truncate text-slate-600">
+                          <span class="text-slate-400 tabular-nums mr-1">{{ fmtDate(t.date) }}</span>{{ t.description || '(내용 없음)' }}
+                        </span>
+                        <span class="font-semibold text-slate-800 tabular-nums shrink-0">{{ fmtKRW(t.amount) }}</span>
+                      </button>
+                    </li>
+                  </ul>
+                </div>
+                <div v-else class="mt-2 text-[11px] text-slate-400">이 기간에 집계된 거래가 없습니다.</div>
               </div>
             </div>
           </div>

@@ -422,6 +422,8 @@ async function focusTx(t: Transaction) {
   focusTimer = setTimeout(() => { focusedTxId.value = null }, 2400)
 }
 onBeforeUnmount(() => { if (focusTimer) clearTimeout(focusTimer) })
+// 대시보드의 다른 카드(수입·지출·저축 구성 팝업의 상위 거래 등)에서도 거래 행으로 이동할 수 있게 연다
+defineExpose({ focusTx })
 
 // 표시할 페이지 번호 윈도우 (현재 페이지 기준 ±2, 최대 5개)
 const pageWindow = computed<number[]>(() => {

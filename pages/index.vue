@@ -1,9 +1,17 @@
 <script setup lang="ts">
-import { computed, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useExpenses } from '~/composables/useExpenses'
 import { useFamily } from '~/composables/useFamily'
+import type TransactionsTable from '~/components/TransactionsTable.vue'
 
-const { transactions, warnings, reapplyDescriptionRules } = useExpenses()
+const { transactions, filteredAll, warnings, reapplyDescriptionRules } = useExpenses()
+
+// 구성 팝업의 상위 거래를 누르면 아래 거래내역 표에서 그 행으로 이동해 강조한다
+const txTable = ref<InstanceType<typeof TransactionsTable> | null>(null)
+function showTx(id: string) {
+  const t = filteredAll.value.find((x) => x.id === id)
+  if (t) txTable.value?.focusTx(t)
+}
 const { hasActiveMember, activeMembers, isMemberActive } = useFamily()
 
 // 선택(체크)된 가족들의 거래 건수 — 필터와 무관하게 "합산 대상 데이터가 있는지"만 본다.
@@ -61,7 +69,7 @@ watch(
       <KPICards />
 
       <!-- 수입지출 Sankey 흐름 -->
-      <ChartsIncomeExpenseFlow />
+      <ChartsIncomeExpenseFlow @pick-tx="showTx" />
 
       <!-- 저축 비율 (저축 ÷ 수입) -->
       <ChartsSavingsRateCard />
@@ -143,6 +151,6 @@ watch(
       두 분기 밖에 두어야 첫 거래가 추가되며 대시보드로 바뀔 때 다시 마운트되지 않는다(추가 완료 메시지 유지).
       표시할 가족이 없으면 추가한 거래도 보이지 않으므로 숨긴다.
      -->
-    <TransactionsTable v-if="hasActiveMember" />
+    <TransactionsTable v-if="hasActiveMember" ref="txTable" />
   </div>
 </template>
