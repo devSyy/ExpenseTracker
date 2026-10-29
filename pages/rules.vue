@@ -178,15 +178,40 @@ const sortMark = (key: ApplySortKey) => (applySort.value?.key === key ? (applySo
 const applyQ = ref('')
 const applyFrom = ref('')
 const applyTo = ref('')
-const applyFilterActive = computed(() => !!applyQ.value.trim() || !!applyFrom.value || !!applyTo.value)
+// 날짜 범위 (input[type=date] 값, 'YYYY-MM-DD') — 비어 있으면 그쪽 끝은 열려 있다. 양끝 날짜 포함
+const applyDateFrom = ref('')
+const applyDateTo = ref('')
+const applyDateError = computed(() =>
+  applyDateFrom.value && applyDateTo.value && applyDateFrom.value > applyDateTo.value ? '시작일이 종료일보다 늦습니다' : ''
+)
+const applyFilterActive = computed(() => !!applyQ.value.trim() || !!applyFrom.value || !!applyTo.value || !!applyDateFrom.value || !!applyDateTo.value)
 const fromOptions = computed(() => [...new Set(plan.value.map((c) => c.from))].sort((a, b) => a.localeCompare(b, 'ko')))
 const toOptions = computed(() => [...new Set(plan.value.map((c) => c.to))].sort((a, b) => a.localeCompare(b, 'ko')))
-function clearApplyFilter() { applyQ.value = ''; applyFrom.value = ''; applyTo.value = '' }
+function clearApplyFilter() { applyQ.value = ''; applyFrom.value = ''; applyTo.value = ''; applyDateFrom.value = ''; applyDateTo.value = '' }
+const ymdOf = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+/** 날짜 빠른 선택 — 이번 달 / 지난달 / 최근 3개월 (오늘 기준) */
+function setApplyRange(kind: 'thisMonth' | 'lastMonth' | 'last3') {
+  const now = new Date()
+  const y = now.getFullYear(), m = now.getMonth()
+  if (kind === 'thisMonth') { applyDateFrom.value = ymdOf(new Date(y, m, 1)); applyDateTo.value = ymdOf(new Date(y, m + 1, 0)) }
+  else if (kind === 'lastMonth') { applyDateFrom.value = ymdOf(new Date(y, m - 1, 1)); applyDateTo.value = ymdOf(new Date(y, m, 0)) }
+  else { applyDateFrom.value = ymdOf(new Date(y, m - 2, 1)); applyDateTo.value = ymdOf(new Date(y, m + 1, 0)) }
+}
 const filteredPlan = computed(() => {
   const kw = applyQ.value.trim().toLowerCase()
-  return plan.value.filter((c) => (!applyFrom.value || c.from === applyFrom.value)
-    && (!applyTo.value || c.to === applyTo.value)
-    && (!kw || descOf(c.id).toLowerCase().includes(kw) || c.rule.keyword.toLowerCase().includes(kw)))
+  const lo = applyDateFrom.value, hi = applyDateTo.value
+  return plan.value.filter((c) => {
+    if (applyFrom.value && c.from !== applyFrom.value) return false
+    if (applyTo.value && c.to !== applyTo.value) return false
+    if (lo || hi) {
+      const d = txById.value.get(c.id)?.date
+      if (!d) return false
+      const ymd = ymdOf(d)
+      if (lo && ymd < lo) return false
+      if (hi && ymd > hi) return false
+    }
+    return !kw || descOf(c.id).toLowerCase().includes(kw) || c.rule.keyword.toLowerCase().includes(kw)
+  })
 })
 const sortedPlan = computed(() => {
   const s = applySort.value
@@ -491,6 +516,16 @@ function onApply() {
           <select v-model="applyFrom" class="x-input !w-40" data-test="apply-from"><option value="">현재: 전체</option><option v-for="c in fromOptions" :key="c" :value="c">{{ c }}</option></select>
           <select v-model="applyTo" class="x-input !w-40" data-test="apply-to"><option value="">변경: 전체</option><option v-for="c in toOptions" :key="c" :value="c">{{ c }}</option></select>
           <button v-if="applyFilterActive" type="button" class="x-btn-sm" @click="clearApplyFilter">필터 해제</button>
+        </div>
+        <div class="mt-2 flex items-center gap-2 flex-wrap text-sm">
+          <span class="text-xs text-slate-500">날짜</span>
+          <input v-model="applyDateFrom" type="date" class="x-input !w-40" aria-label="시작일" data-test="apply-date-from" />
+          <span class="text-slate-400">~</span>
+          <input v-model="applyDateTo" type="date" class="x-input !w-40" aria-label="종료일" data-test="apply-date-to" />
+          <button type="button" class="x-btn-sm" @click="setApplyRange('thisMonth')">이번 달</button>
+          <button type="button" class="x-btn-sm" @click="setApplyRange('lastMonth')">지난달</button>
+          <button type="button" class="x-btn-sm" @click="setApplyRange('last3')">최근 3개월</button>
+          <span v-if="applyDateError" class="text-xs text-rose-600">{{ applyDateError }}</span>
         </div>
         <div class="mt-2 flex items-center gap-2 text-xs text-slate-500">
           <span>{{ selected.length }} / {{ filteredPlan.length }}건 선택<template v-if="applyFilterActive"> · 전체 {{ plan.length }}건 중 필터됨</template></span>
