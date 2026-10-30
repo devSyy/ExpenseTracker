@@ -20,7 +20,7 @@ import { useFamily } from '~/composables/useFamily'
 import { useAutoRules } from '~/composables/useAutoRules'
 import { useTxMeta } from '~/composables/useTxMeta'
 import { autoExcludeTargets } from '~/utils/txTable'
-import { linkLegacyRefundPeers, unlinkStaleRefunds } from '~/utils/refund'
+import { linkLegacyRefundPeers, reclassifyRefunds, unlinkStaleRefunds, type ReclassifyResult } from '~/utils/refund'
 import { REFUND_CATEGORY, DEFAULT_INCOME_CATEGORIES, type TxType } from '~/utils/types'
 import type {
   Category,
@@ -1358,6 +1358,19 @@ function updateCategoryMany(ids: readonly string[], category: Category): number 
   return count
 }
 
+/**
+ * 환불 판정을 지금 규칙으로 다시 했을 때의 결과 (데이터 점검 > 환불 다시 판정). 적용은 하지 않는다.
+ * 수입/지출 관리에서 미러링된 수기 거래는 대상이 아니다. transactions는 전체 거래 배열 기준이다.
+ */
+function planRefundReclassify(): ReclassifyResult {
+  const tax = useTaxonomies()
+  const own = transactions.value.filter((t) => !t.ieSourceId)
+  const r = reclassifyRefunds(own, { isExpenseCategory: (name) => tax.categoryType(name) === '지출' })
+  if (r.transactions === own) return { ...r, transactions: transactions.value }
+  const byId = new Map(r.transactions.map((t) => [t.id, t]))
+  return { ...r, transactions: transactions.value.map((t) => byId.get(t.id) ?? t) }
+}
+
 function remapCategory(from: Category, to: Category): number {
   if (from === to) return 0
   let count = 0
@@ -1649,6 +1662,7 @@ if (transactions.value.length > 0) registerDiscoveredTaxonomies(transactions.val
 export function useExpenses() {
   return {
     transactions,
+    planRefundReclassify,
     filtered,
     filteredAll,
     incomeFiltered,

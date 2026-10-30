@@ -4,6 +4,8 @@
 //  ①-2 계좌 간 이체 : A통장 출금 ↔ B통장 입금 짝(같은 금액·1일 이내)을 추천 → 두 행을 함께 계좌이체로
 //  ② 급여 탐지   : 매달 비슷한 날짜·금액의 입금을 급여 후보로 제안 → 급여 분류, 정기 거래 등록
 //  ③ 수집 공백   : 결제수단별 월 건수 급감 = 연동 누락 의심 (소비 감소로 오독하지 않게)
+//  ④ 환불 다시 판정 : 저장된 거래를 지금 환불 규칙(부호 규약 판별·이체 제외)으로 다시 판정 → 미리보기 후 적용
+//                     (예전 판정은 '음수 = 지출' 통장 내역에서 결제를 환불로, 송금을 환불로 바꾸곤 했다)
 // 판정은 utils/dataCheck.ts(순수 함수)에 있고, 여기서는 화면과 적용만 맡는다.
 import { computed, reactive, ref, watch } from 'vue'
 import { useExpenses } from '~/composables/useExpenses'
@@ -19,7 +21,7 @@ import { withBackupHint } from '~/utils/backupHint'
 
 useHead({ title: '데이터 점검 · 가계부' })
 
-const { transactions, updateCategoryMany, saveToStorage } = useExpenses()
+const { transactions, updateCategoryMany, saveToStorage, planRefundReclassify } = useExpenses()
 const tax = useTaxonomies()
 const autoRules = useAutoRules()
 const recurring = useRecurring()
@@ -34,7 +36,7 @@ function notify(kind: 'ok' | 'err', text: string, undo?: () => void) {
   tt = setTimeout(() => (toast.value = null), undo ? 8000 : 4200)
 }
 
-type Tab = 'triage' | 'pairs' | 'salary' | 'gaps'
+type Tab = 'triage' | 'pairs' | 'salary' | 'gaps' | 'refund'
 const tab = ref<Tab>('triage')
 
 // 수입/지출 관리에서 미러링된 수기 거래는 점검 대상이 아니다 (사용자가 직접 분류한 것)
@@ -229,6 +231,37 @@ const recentMonths = computed(() => {
 })
 const maxCount = computed(() => Math.max(1, ...recentMonths.value.map((r) => r.count)))
 const paymentGaps = computed(() => gaps.value.filter((g) => g.paymentMethod !== ''))
+
+// ── ④ 환불 다시 판정 ──
+const refundPlan = computed(() => planRefundReclassify())
+const refundChangeCount = computed(() => refundPlan.value.unrefunded.length + refundPlan.value.refunded.length + refundPlan.value.relinked.length)
+const refundTab = ref<'unrefunded' | 'refunded' | 'relinked'>('unrefunded')
+const showAllRefund = ref(false)
+const refundRows = computed(() => {
+  const before = new Map(transactions.value.map((t) => [t.id, t]))
+  const after = new Map(refundPlan.value.transactions.map((t) => [t.id, t]))
+  return refundPlan.value[refundTab.value]
+    .map((id) => ({ id, before: before.get(id)!, after: after.get(id)! }))
+    .filter((r) => r.before && r.after)
+    .sort((a, b) => b.before.date.getTime() - a.before.date.getTime())
+})
+const shownRefundRows = computed(() => (showAllRefund.value ? refundRows.value : refundRows.value.slice(0, 50)))
+const pairLabel = (p?: string) => (p === 'origin' ? '원래 결제' : p === 'deposit' ? '환불 입금' : '—')
+
+function applyRefundPlan() {
+  const plan = refundPlan.value
+  if (refundChangeCount.value === 0) return
+  if (!window.confirm(`환불 판정을 다시 합니다.\n· 환불 → 원래 카테고리 ${plan.unrefunded.length}건\n· 새로 환불 ${plan.refunded.length}건\n· 짝 표시 변경 ${plan.relinked.length}건\n바로 저장됩니다. 적용할까요?`)) return
+  const prev = transactions.value
+  transactions.value = plan.transactions
+  const r = saveToStorage()
+  if (!r.ok) { notify('err', r.reason ?? '저장에 실패했습니다 — 거래내역에서 저장을 눌러 주세요'); return }
+  notify('ok', withBackupHint(`환불 ${plan.unrefunded.length}건을 원래 카테고리로, ${plan.refunded.length}건을 환불로 다시 분류했습니다`), () => {
+    transactions.value = prev
+    saveToStorage()
+    notify('ok', '환불 판정을 적용 전으로 되돌렸습니다')
+  })
+}
 </script>
 
 <template>
@@ -250,7 +283,7 @@ const paymentGaps = computed(() => gaps.value.filter((g) => g.paymentMethod !== 
 
     <template v-else>
       <!-- 요약 -->
-      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
         <button type="button" class="x-kpi text-left hover:border-brand-300 transition-colors" :class="tab === 'triage' ? '!border-brand-500 ring-1 ring-brand-500/30' : ''" @click="tab = 'triage'">
           <div class="x-kpi-label">이체 미분류</div>
           <div class="x-kpi-num" :class="queueCount ? '!text-amber-600' : '!text-emerald-600'">{{ queueCount }}<span class="text-sm font-bold text-slate-400 ml-1">건</span></div>
@@ -271,6 +304,11 @@ const paymentGaps = computed(() => gaps.value.filter((g) => g.paymentMethod !== 
           <div class="x-kpi-num" :class="gaps.length ? '!text-rose-600' : '!text-emerald-600'">{{ gapMonths.size }}<span class="text-sm font-bold text-slate-400 ml-1">개월</span></div>
           <div class="text-[11px] text-slate-500 mt-0.5">결제수단별 {{ paymentGaps.length }}건</div>
         </button>
+        <button type="button" class="x-kpi text-left hover:border-brand-300 transition-colors" :class="tab === 'refund' ? '!border-brand-500 ring-1 ring-brand-500/30' : ''" @click="tab = 'refund'">
+          <div class="x-kpi-label">환불 다시 판정</div>
+          <div class="x-kpi-num" :class="refundChangeCount ? '!text-amber-600' : '!text-emerald-600'">{{ refundChangeCount }}<span class="text-sm font-bold text-slate-400 ml-1">건</span></div>
+          <div class="text-[11px] text-slate-500 mt-0.5">환불 해제 {{ refundPlan.unrefunded.length }} · 새 환불 {{ refundPlan.refunded.length }}</div>
+        </button>
       </div>
 
       <div class="x-seg self-start overflow-x-auto max-w-full" role="tablist">
@@ -278,7 +316,56 @@ const paymentGaps = computed(() => gaps.value.filter((g) => g.paymentMethod !== 
         <button type="button" role="tab" :class="{ on: tab === 'pairs' }" :aria-selected="tab === 'pairs'" @click="tab = 'pairs'">계좌 간 이체</button>
         <button type="button" role="tab" :class="{ on: tab === 'salary' }" :aria-selected="tab === 'salary'" @click="tab = 'salary'">급여 탐지</button>
         <button type="button" role="tab" :class="{ on: tab === 'gaps' }" :aria-selected="tab === 'gaps'" @click="tab = 'gaps'">수집 공백</button>
+        <button type="button" role="tab" :class="{ on: tab === 'refund' }" :aria-selected="tab === 'refund'" @click="tab = 'refund'">환불 다시 판정</button>
       </div>
+
+      <!-- ④ 환불 다시 판정 -->
+      <section v-show="tab === 'refund'" class="card">
+        <div class="flex flex-wrap items-end justify-between gap-3 mb-3">
+          <p class="text-[11px] text-slate-500 flex-1 min-w-[14rem]">
+            저장된 거래를 지금 환불 규칙으로 다시 판정합니다. 통장·카드마다 <b>음수가 지출인지 양수가 지출인지</b>를 이자·급여 같은 입금 표현과 부호 비율로 가려내고,
+            계좌이체·송금은 환불로 보지 않습니다. 환불에서 풀린 거래는 업로드 때의 원래 카테고리(비고의 '원본 카테고리')로 돌아갑니다.
+            직접 '환불'로 바꾼 거래는 그대로 둡니다. 적용하면 바로 저장되며 알림에서 되돌릴 수 있습니다.
+          </p>
+          <button type="button" class="x-btn-primary" :disabled="refundChangeCount === 0" @click="applyRefundPlan">다시 판정 적용 ({{ refundChangeCount }}건)</button>
+        </div>
+
+        <div v-if="refundChangeCount === 0" class="text-sm text-emerald-700 bg-emerald-50 rounded-lg px-3 py-2">지금 규칙과 다르게 판정된 거래가 없습니다.</div>
+
+        <template v-else>
+          <div class="x-seg self-start mb-2" role="tablist">
+            <button type="button" role="tab" :class="{ on: refundTab === 'unrefunded' }" :aria-selected="refundTab === 'unrefunded'" @click="refundTab = 'unrefunded'">환불 → 원래 카테고리 {{ refundPlan.unrefunded.length }}</button>
+            <button type="button" role="tab" :class="{ on: refundTab === 'refunded' }" :aria-selected="refundTab === 'refunded'" @click="refundTab = 'refunded'">새로 환불 {{ refundPlan.refunded.length }}</button>
+            <button type="button" role="tab" :class="{ on: refundTab === 'relinked' }" :aria-selected="refundTab === 'relinked'" @click="refundTab = 'relinked'">짝 표시 변경 {{ refundPlan.relinked.length }}</button>
+          </div>
+          <div class="overflow-x-auto">
+            <table class="w-full text-sm">
+              <thead>
+                <tr class="text-left text-xs text-slate-500 border-b border-slate-200">
+                  <th class="py-1.5 pr-3">날짜</th>
+                  <th class="py-1.5 pr-3">내용</th>
+                  <th class="py-1.5 pr-3">결제수단</th>
+                  <th class="py-1.5 pr-3 text-right">금액</th>
+                  <th class="py-1.5 pr-3">지금 → 다시 판정</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="r in shownRefundRows" :key="r.id" class="border-b border-slate-100">
+                  <td class="py-1.5 pr-3 tabular-nums text-slate-600 whitespace-nowrap">{{ formatDate(r.before.date) }}</td>
+                  <td class="py-1.5 pr-3">{{ r.before.description }}</td>
+                  <td class="py-1.5 pr-3 text-xs text-slate-500">{{ r.before.paymentMethod }}</td>
+                  <td class="py-1.5 pr-3 text-right tabular-nums font-semibold" :class="r.before.negativeAmount ? 'text-rose-600' : 'text-emerald-700'">{{ r.before.negativeAmount ? '-' : '+' }}{{ formatKRW(r.before.amount) }}</td>
+                  <td class="py-1.5 pr-3 text-xs whitespace-nowrap">
+                    <template v-if="refundTab === 'relinked'">{{ pairLabel(r.before.refundPair) }} → <b>{{ pairLabel(r.after.refundPair) }}</b> <span class="text-slate-400">({{ r.before.category }})</span></template>
+                    <template v-else>{{ r.before.category }} → <b>{{ r.after.category }}</b></template>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <button v-if="refundRows.length > 50" type="button" class="mt-2 text-xs text-brand-700 hover:underline" @click="showAllRefund = !showAllRefund">{{ showAllRefund ? '접기' : `나머지 ${refundRows.length - 50}건 더 보기` }}</button>
+        </template>
+      </section>
 
       <!-- ① 이체 미분류 -->
       <section v-show="tab === 'triage'" class="card">

@@ -11,8 +11,13 @@
 // 짝짓기는 한 번 쓴 양수 거래를 다시 쓰지 않는 1:1 매칭이며,
 // 같은 금액 후보가 여러 개면 환불일보다 앞선(또는 같은 날) 거래 중 가장 가까운 것을 고른다.
 // (환불은 결제 이후에 발생하므로) 앞선 거래가 없으면 남은 후보 중 가장 가까운 날짜를 쓴다.
-import { REFUND_CATEGORY } from './types'
+//
+// 계좌이체·송금은 환불이 아니다 — 이체 성격 거래(isTransferLike)는 환불 쪽으로도, 원래 결제 쪽으로도 쓰지 않는다.
+// 입출금 통장에서는 보낸 돈(음수)과 받은 돈(양수)의 금액이 같은 일이 흔해서, 이를 거르지 않으면
+// 송금·내 계좌 이체가 '환불'로 바뀐다. ('입출금'은 유형이 '지출'이고 미등록 카테고리도 '지출'로 보기 때문)
+import { REFUND_CATEGORY, TRANSFER_CATEGORY } from './types'
 import type { Transaction } from './types'
+import { isMaskedName } from './dataCheck'
 
 export interface RefundMatchResult {
   /** 환불로 분류된 건수 (짝이 맞은 음수 지출) */
@@ -29,29 +34,172 @@ export interface RefundMatchOptions {
   isExpenseCategory?: (category: string) => boolean
 }
 
+/** 이체 성격 카테고리 — 유형 설정과 무관하게 이름만으로 이체로 본다 (뱅크샐러드의 '이체'·'미분류' 포함) */
+const TRANSFER_CATEGORIES: ReadonlySet<string> = new Set(['입출금', '카드대금', '내계좌이체', '이체', TRANSFER_CATEGORY, '개인송금', '미분류'])
+/** 이체·송금 표기 — '자동이체'(공과금·보험료 납부)는 결제이므로 뺀다 */
+const TRANSFER_DESC = /(?<!자동)이체|송금|^\s*(입금|출금)\s*내역\s*$/
+
+/**
+ * 계좌이체·송금 성격의 거래인지 — 환불 짝짓기에서 제외한다.
+ *  - 파일 타입 열이 '이체'
+ *  - 카테고리가 이체 계열 (TRANSFER_CATEGORIES)
+ *  - 내용이 이체·송금 표기이거나 마스킹된 사람 이름(유*열)
+ */
+export function isTransferLike(t: Pick<Transaction, 'category' | 'description'> & { fileType?: string }): boolean {
+  if (t.fileType === '이체') return true
+  if (TRANSFER_CATEGORIES.has(t.category)) return true
+  const desc = (t.description ?? '').trim()
+  return TRANSFER_DESC.test(desc) || isMaskedName(desc)
+}
+
 /** 금액 비교용 키 — 소수점 오차를 피하기 위해 정수(원) 단위로 반올림 */
 function amountKey(n: number): number {
   return Math.round(Math.abs(Number(n) || 0))
 }
 
+const REFUND_WORDS = /환불|취소|반품|환급/
+
+// ───────── 부호 규약 판별 ─────────
+//
+// 파일마다 금액 부호의 뜻이 다르다.
+//  - 'positive' : 양수 = 지출, 음수 = 취소/환불 (카드사 명세서)
+//  - 'negative' : 음수 = 지출(출금), 양수 = 입금 (은행 입출금·뱅크샐러드류 내보내기 — 타입 열이 없어도 이 규약이 많다)
+// 반대 규약으로 짝을 지으면 실제 결제가 '환불'이 되고 진짜 환불금이 원래 결제로 표시된다.
+// 결제수단(계좌/카드)마다 판별하고, 판단이 안 서는 결제수단은 같은 파일의 다수 규약을 따른다.
+
+export type SignConvention = 'positive' | 'negative'
+
+/** 입금으로만 쓰이는 표현 — 이 표현이 양수 쪽에 있으면 양수 = 입금이다 */
+const INCOME_DESC = /이자|급여|월급|상여|성과금|캐시백|보험금|입금/
+
+/**
+ * 결제수단별 부호 규약.
+ *  1) 입금 표현(이자·급여·캐시백…)이 한쪽 부호에만 2건 이상 몰려 있으면 그 반대가 지출
+ *  2) 5건 이상에서 음수가 70% 이상이면 음수 = 지출, 20% 이하이고 입금 표현이 없으면 양수 = 지출
+ *  3) 판단이 안 서면 판정된 결제수단의 거래 수 다수결, 그것도 없으면 'positive'(종전 동작)
+ */
+export function detectSignConvention(txs: readonly Transaction[]): Map<string, SignConvention> {
+  const stats = new Map<string, { n: number; neg: number; incPos: number; incNeg: number }>()
+  for (const t of txs) {
+    const s = stats.get(t.paymentMethod) ?? { n: 0, neg: 0, incPos: 0, incNeg: 0 }
+    s.n++
+    const income = INCOME_DESC.test(t.description ?? '')
+    if (t.negativeAmount) { s.neg++; if (income) s.incNeg++ } else if (income) s.incPos++
+    stats.set(t.paymentMethod, s)
+  }
+  const decided = new Map<string, SignConvention>()
+  let negVotes = 0
+  let posVotes = 0
+  for (const [pm, s] of stats) {
+    let c: SignConvention | null = null
+    if (s.incPos >= 2 && s.incPos > s.incNeg * 3) c = 'negative'
+    else if (s.incNeg >= 2 && s.incNeg > s.incPos * 3) c = 'positive'
+    else if (s.n >= 5 && s.neg / s.n >= 0.7) c = 'negative'
+    else if (s.n >= 5 && s.neg / s.n <= 0.2 && s.incPos === 0) c = 'positive'
+    if (!c) continue
+    decided.set(pm, c)
+    if (c === 'negative') negVotes += s.n
+    else posVotes += s.n
+  }
+  const fallback: SignConvention = negVotes > posVotes ? 'negative' : 'positive'
+  const out = new Map<string, SignConvention>()
+  for (const pm of stats.keys()) out.set(pm, decided.get(pm) ?? fallback)
+  return out
+}
+
+/** 입출금 계좌 성격의 결제수단 — 양수가 결제 취소가 아니라 일반 입금일 수 있다 */
+const ACCOUNT_LIKE = /통장|계좌|입출금|예금|적금|예탁금|청약|머니|박스|저금통/
+/** 사업자 표기 — 계좌로 들어온 양수가 가맹점이 돌려준 돈인지 가르는 단서 */
+const BUSINESS_MARK = /\(주\)|㈜|주식회사|\(유\)|유한회사/
+
+/** 가맹점 비교용 키 — 사업자 표기·기호·숫자·공백을 뺀 앞 4글자 */
+function merchantKey(desc: string): string {
+  return (desc ?? '')
+    .replace(BUSINESS_MARK, '')
+    .replace(/[\s\d()[\]{}\-_.,·/]+/g, '')
+    .replace(REFUND_WORDS, '')
+    .slice(0, 4)
+}
+function sameMerchant(a: string, b: string): boolean {
+  const ka = merchantKey(a)
+  const kb = merchantKey(b)
+  if (ka.length < 2 || kb.length < 2) return false
+  const n = Math.min(ka.length, kb.length)
+  return ka.slice(0, n) === kb.slice(0, n)
+}
+
+/**
+ * 음수 = 지출 규약에서 양수 행이 환불금인지.
+ *  - 'always' : 카드·간편결제의 양수(= 결제 취소) 또는 계좌로 들어온 환불·취소 표현 — 짝이 없어도 환불
+ *  - 'paired' : 계좌로 들어온 사업자 이름의 양수 — 같은 가맹점·같은 금액의 이전 결제와 짝이 맞을 때만 환불
+ *  - null     : 일반 입금(급여·이자·송금 등) — 환불이 아니다
+ */
+type DepositKind = 'always' | 'paired' | null
+function negativeConventionDeposit(t: Transaction, isExpense: (t: Transaction) => boolean): DepositKind {
+  if (t.negativeAmount || !isExpense(t)) return null
+  const desc = t.description ?? ''
+  if (INCOME_DESC.test(desc)) return null
+  if (!ACCOUNT_LIKE.test(t.paymentMethod ?? '')) return 'always'
+  if (REFUND_WORDS.test(desc)) return 'always'
+  if (BUSINESS_MARK.test(desc)) return 'paired'
+  return null
+}
+
 /**
  * 거래 목록에서 환불 짝을 찾아 분류한다.
  * 입력 배열은 변경하지 않고, 분류가 반영된 **새 배열**을 돌려준다.
+ *
+ * 규약 결정 순서: 타입 열('지출'인 양수 행)이 있으면 타입 열 규약 → 없으면 결제수단별 부호 규약 판별.
  */
 export function classifyRefunds(
   txs: Transaction[],
   opts: RefundMatchOptions = {}
 ): { transactions: Transaction[]; result: RefundMatchResult } {
-  const isExpense = opts.isExpenseCategory ?? (() => true)
+  // 이체 성격 거래는 지출 유형 카테고리여도 환불 판정 대상이 아니다.
+  // 이미 '환불' 카테고리인 행(파일에 적혀 있었거나 사용자가 고른 것)도 다시 짝짓지 않는다.
+  const isExpenseOpt = opts.isExpenseCategory ?? (() => true)
+  const isExpense = (t: Transaction) => t.category !== REFUND_CATEGORY && isExpenseOpt(t.category) && !isTransferLike(t)
 
   // 타입 열이 있는 파일(지출=음수 규약)이면 그 규칙으로만 분류한다 — 아래 기존 규칙(음수=환불)은 정반대 전제라
   // 결제(음수)를 환불로 잘못 바꾸고 실제 환불금(양수 지출)을 그대로 두게 된다.
-  if (txs.some((t) => t.refundDeposit)) return classifyTypedRefunds(txs, isExpense)
+  if (txs.some((t) => t.refundDeposit)) {
+    return classifyTypedRefunds(txs, isExpense, (t) => (t.refundDeposit && !isTransferLike(t) ? 'always' : null))
+  }
+
+  // 타입 열이 없으면 결제수단별 부호 규약으로 나눠 각자의 규칙으로 분류한다
+  const conv = detectSignConvention(txs)
+  const negIdx: number[] = []
+  const posIdx: number[] = []
+  txs.forEach((t, i) => (conv.get(t.paymentMethod) === 'negative' ? negIdx : posIdx).push(i))
+  if (negIdx.length === 0) return classifyPositiveConvention(txs, isExpense)
+
+  const neg = classifyTypedRefunds(negIdx.map((i) => txs[i]!), isExpense, (t) => negativeConventionDeposit(t, isExpense))
+  const pos = posIdx.length > 0
+    ? classifyPositiveConvention(posIdx.map((i) => txs[i]!), isExpense)
+    : { transactions: [], result: { refundCount: 0, unmatchedNegativeCount: 0 } }
+  const out = txs.slice()
+  negIdx.forEach((i, k) => { out[i] = neg.transactions[k]! })
+  posIdx.forEach((i, k) => { out[i] = pos.transactions[k]! })
+  return {
+    transactions: out,
+    result: {
+      refundCount: neg.result.refundCount + pos.result.refundCount,
+      unmatchedNegativeCount: neg.result.unmatchedNegativeCount + pos.result.unmatchedNegativeCount
+    }
+  }
+}
+
+/**
+ * 양수 = 지출 규약(카드사 명세서)의 환불 분류 — 같은 금액의 양수 결제와 짝이 맞는 음수만 환불이다.
+ */
+function classifyPositiveConvention(
+  txs: Transaction[],
+  isExpense: (t: Transaction) => boolean
+): { transactions: Transaction[]; result: RefundMatchResult } {
   // 환불금이 들어온 '입금 행' 후보 — 내용에 환불·취소 표현이 있는 양수 거래만.
   // 금액만으로 짝을 맞추면 계좌이체·급여·'입금 내역' 같은 일반 입금이 같은 금액의 결제와
   // 우연히 맞아 멀쩡한 지출이 대량으로 환불 상계 처리된다(지출 합계가 비어 보이는 원인).
   // 그래서 입금 행에는 환불 표현을 반드시 요구한다. 이런 행은 결제의 짝 후보 풀에도 넣지 않는다.
-  const REFUND_WORDS = /환불|취소|반품|환급/
   const isDepositLike = (t: Transaction) =>
     !t.negativeAmount && REFUND_WORDS.test(t.description ?? '')
 
@@ -59,7 +207,7 @@ export function classifyRefunds(
   const positivePool = new Map<number, number[]>()   // 금액 → 원본 인덱스 목록
   txs.forEach((t, i) => {
     if (t.negativeAmount) return
-    if (!isExpense(t.category)) return
+    if (!isExpense(t)) return
     if (isDepositLike(t)) return
     const k = amountKey(t.amount)
     if (k <= 0) return
@@ -98,8 +246,8 @@ export function classifyRefunds(
   const out = txs.map((t, idx) => {
     if (!t.negativeAmount) return t
 
-    // 조건 1 — 수입 카테고리의 음수는 환불이 아니다 (분류 그대로 유지)
-    if (!isExpense(t.category)) {
+    // 조건 1 — 수입 카테고리·이체 성격의 음수는 환불이 아니다 (분류 그대로 유지)
+    if (!isExpense(t)) {
       unmatchedNegativeCount++
       return t
     }
@@ -126,7 +274,7 @@ export function classifyRefunds(
   // (카테고리·금액·집계는 그대로 — 수입 집계 규칙을 건드리지 않는다)
   out.forEach((t, i) => {
     if (t.refund || !isDepositLike(t)) return
-    if (!isExpense(t.category)) return   // 저축·수입·이체 카테고리 행에는 환불 배지를 붙이지 않는다
+    if (!isExpense(t)) return   // 저축·수입·이체 카테고리·이체 성격 행에는 환불 배지를 붙이지 않는다
     if (amountKey(t.amount) <= 0) return
     const pick = pickPartner(t.amount, t.date)
     if (pick === null) return
@@ -156,14 +304,19 @@ export function classifyRefunds(
  *  - 원래 결제 행: 같은 금액의 음수 지출 중 환불일 이전(같은 날 포함)에서 결제수단이 같은 것을 우선,
  *    그다음 가장 가까운 날짜를 1:1로 골라 refundPair='origin' (카테고리·금액은 그대로, 환불과 함께 상계).
  *  - 짝이 없어도 환불 행은 환불로 분류한다 (환불금은 지출이 아니므로 지출 합계에 넣으면 안 된다).
+ *  - 이체 성격 행(isTransferLike)은 타입이 '지출'이어도 환불·원래 결제 어느 쪽으로도 쓰지 않는다.
+ *
+ * 타입 열이 없는 '음수 = 지출' 규약 파일도 이 함수를 쓴다. 어떤 양수 행이 환불금인지는 depositKind가 정한다
+ * ('paired'는 같은 가맹점의 이전 결제와 짝이 맞을 때만 환불로 본다).
  */
 function classifyTypedRefunds(
   txs: Transaction[],
-  isExpense: (category: string) => boolean
+  isExpense: (t: Transaction) => boolean,
+  depositKind: (t: Transaction) => DepositKind
 ): { transactions: Transaction[]; result: RefundMatchResult } {
   const pool = new Map<number, number[]>()   // 금액 → 결제(음수 지출) 행 인덱스
   txs.forEach((t, i) => {
-    if (!t.negativeAmount || t.refundDeposit || !isExpense(t.category)) return
+    if (!t.negativeAmount || t.refundDeposit || !isExpense(t)) return
     const k = amountKey(t.amount)
     if (k <= 0) return
     const list = pool.get(k)
@@ -174,15 +327,17 @@ function classifyTypedRefunds(
   const consumed = new Set<number>()
   const origins = new Set<number>()
   const deposits = txs
-    .map((t, i) => ({ t, i }))
-    .filter(({ t }) => t.refundDeposit)
+    .map((t, i) => ({ t, i, kind: depositKind(t) }))
+    .filter(({ kind }) => kind !== null)
     .sort((a, b) => a.t.date.getTime() - b.t.date.getTime())
 
   const refunded = new Map<number, Transaction>()
   const originPeer = new Map<number, string>()   // 결제 행 인덱스 → 환불 행 id
-  for (const { t, i } of deposits) {
+  for (const { t, i, kind } of deposits) {
     const time = t.date.getTime()
-    const cands = (pool.get(amountKey(t.amount)) ?? []).filter((j) => !consumed.has(j) && txs[j]!.date.getTime() <= time)
+    const cands = (pool.get(amountKey(t.amount)) ?? []).filter((j) =>
+      !consumed.has(j) && txs[j]!.date.getTime() <= time && (kind !== 'paired' || sameMerchant(txs[j]!.description, t.description)))
+    if (kind === 'paired' && cands.length === 0) continue   // 짝 없는 일반 입금은 환불이 아니다
     let pick: number | null = null
     let best: [number, number] = [2, Infinity]   // [결제수단 불일치 여부, 날짜 간격]
     for (const j of cands) {
@@ -206,7 +361,7 @@ function classifyTypedRefunds(
     if (r) return r
     return origins.has(i) ? { ...t, refundPair: 'origin' as const, refundPeer: originPeer.get(i)! } : t
   })
-  return { transactions: out, result: { refundCount: deposits.length, unmatchedNegativeCount: 0 } }
+  return { transactions: out, result: { refundCount: refunded.size, unmatchedNegativeCount: 0 } }
 }
 
 // ───────── 짝 표시 정리 ─────────
@@ -259,6 +414,76 @@ export function linkLegacyRefundPeers(txs: Transaction[]): Transaction[] {
     const p = peerOf.get(i)
     return p === undefined ? t : { ...t, refundPeer: txs[p]!.id }
   })
+}
+
+/** 환불 분류 때 비고 끝에 붙인 '원본 카테고리: X' */
+const ORIGINAL_NOTE = /(?:^|\s\/\s)원본 카테고리: (.+?)\s*$/
+
+/** 환불 분류를 되돌린 행 — 카테고리는 비고의 원본 카테고리로, 비고의 표시는 지운다 */
+function unclassified(t: Transaction): Transaction {
+  const { refund: _r, refundPair: _p, refundPeer: _q, ...rest } = t
+  const out = rest as Transaction
+  if (t.refund !== true || t.category !== REFUND_CATEGORY) return out
+  const m = ORIGINAL_NOTE.exec(t.note ?? '')
+  if (!m) return out   // 원본 카테고리 기록이 없다 = 파일에 처음부터 '환불'로 적혀 있었다
+  out.category = m[1]!.trim()
+  const note = (t.note ?? '').slice(0, m.index).trim()
+  if (note) out.note = note
+  else delete out.note
+  return out
+}
+
+export interface ReclassifyResult {
+  transactions: Transaction[]
+  /** 환불에서 원래 카테고리로 돌아간 거래 id */
+  unrefunded: string[]
+  /** 새로 환불이 된 거래 id */
+  refunded: string[]
+  /** 짝 표시(원래 결제·환불 입금)만 바뀐 거래 id */
+  relinked: string[]
+}
+
+/**
+ * 저장된 거래의 환불 판정을 지금 규칙으로 다시 한다 (데이터 점검 > 환불 다시 판정).
+ * 업로드 때 남긴 표시(refund·refundPair·refundPeer, '환불' 카테고리와 비고의 원본 카테고리)를 모두 되돌린 뒤
+ * 소유자(가족 멤버)별로 classifyRefunds를 다시 돌린다. 파일 경계는 남아 있지 않으므로 멤버의 거래 전체가 한 묶음이다.
+ * 사용자가 직접 '환불'로 옮긴 행(refund 플래그 없음)은 그대로 두고 짝짓기에도 쓰지 않는다.
+ */
+export function reclassifyRefunds(txs: Transaction[], opts: RefundMatchOptions = {}): ReclassifyResult {
+  const base = txs.map(unclassified)
+  const byOwner = new Map<string, number[]>()
+  base.forEach((t, i) => {
+    const k = ownerKey(t)
+    const list = byOwner.get(k)
+    if (list) list.push(i)
+    else byOwner.set(k, [i])
+  })
+  const out = base.slice()
+  for (const idx of byOwner.values()) {
+    const { transactions } = classifyRefunds(idx.map((i) => base[i]!), opts)
+    idx.forEach((i, k) => { out[i] = transactions[k]! })
+  }
+
+  const unrefunded: string[] = []
+  const refunded: string[] = []
+  const relinked: string[] = []
+  txs.forEach((t, i) => {
+    const n = out[i]!
+    const was = t.refund === true && t.category === REFUND_CATEGORY
+    const now = n.refund === true && n.category === REFUND_CATEGORY
+    if (was && !now) unrefunded.push(t.id)
+    else if (!was && now) refunded.push(t.id)
+    else if (t.refundPair !== n.refundPair) relinked.push(t.id)
+  })
+  // 판정 결과가 같은 행은 원래 객체를 그대로 쓴다 (짝 상대 id가 새로 정해진 행만 바꾼다)
+  const sig = (t: Transaction) => [t.category, t.note ?? '', t.refund === true, t.refundPair ?? '', t.refundPeer ?? ''].join('\u0001')
+  let any = false
+  const transactions = txs.map((t, i) => {
+    if (sig(t) === sig(out[i]!)) return t
+    any = true
+    return out[i]!
+  })
+  return { transactions: any ? transactions : txs, unrefunded, refunded, relinked }
 }
 
 /**
