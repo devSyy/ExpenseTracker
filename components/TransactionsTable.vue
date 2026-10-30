@@ -300,17 +300,25 @@ function setVisibleRows(n: VisibleRows) {
 // 표 영역 높이 = 헤더 + 행 × 표시 행 수. CSS의 --tx-row-h·--tx-head-h는 화면 폭별 추정값이라
 // 루트 글꼴·배지·select 높이에 따라 실제 행과 몇 px씩 어긋나고, 행 수를 30으로 늘리면 그 오차가 2행 가까이 쌓인다.
 // 그래서 실제로 그려진 헤더·행 높이를 재서 인라인 변수로 덮어쓴다 (측정 전에는 CSS 값이 그대로 쓰인다).
+//
+// 행에는 이 변수로 height가 걸려 있으므로 그대로 재면 "강제한 높이"를 다시 읽게 된다. 예전에는 그 값의 최댓값을 써서
+// 한 행이라도 높아지면(긴 내용·배지 줄바꿈 등) 모든 행이 그 높이로 늘고, 그 행이 원래대로 돌아와도 줄어들지 않았다.
+// 그래서 잴 때만 강제 높이를 풀고(tx-measuring) 거래 행의 **자연 높이 중앙값**을 쓴다 — 유독 높은 행은 자기 높이대로 그려진다.
 const tableEl = ref<HTMLTableElement | null>(null)
 const measuredRowH = ref<number | null>(null)
 const measuredHeadH = ref<number | null>(null)
 function measureTableRows() {
   const table = tableEl.value
   if (!table) return
+  table.classList.add('tx-measuring')
   const head = table.tHead?.getBoundingClientRect().height ?? 0
-  let row = 0
+  const rows: number[] = []
   for (const tr of table.tBodies[0]?.rows ?? []) {
-    if (!tr.classList.contains('scope-row')) row = Math.max(row, tr.getBoundingClientRect().height)
+    if (tr.dataset.txId) rows.push(tr.getBoundingClientRect().height)
   }
+  table.classList.remove('tx-measuring')
+  rows.sort((a, b) => a - b)
+  const row = rows.length > 0 ? rows[Math.floor(rows.length / 2)]! : 0
   if (head > 0) measuredHeadH.value = Math.ceil(head)
   if (row > 0) measuredRowH.value = Math.ceil(row)
 }
@@ -2558,6 +2566,10 @@ function saveMetaNote(v: string) {
 }
 .tx-table tbody > tr:not(.scope-row) {
   height: var(--tx-row-h);
+}
+/* 행 높이 측정 중(measureTableRows)에는 강제 높이를 풀어 자연 높이를 읽는다 — 같은 프레임 안에서 붙였다 떼므로 화면엔 안 보인다 */
+.tx-table.tx-measuring tbody > tr {
+  height: auto !important;
 }
 
 /* 헤더·검색·칩·페이지네이션 등은 자기 높이를 유지 (줄어들지 않음) */
