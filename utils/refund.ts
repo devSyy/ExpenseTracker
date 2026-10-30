@@ -107,6 +107,26 @@ export function detectSignConvention(txs: readonly Transaction[]): Map<string, S
   return out
 }
 
+/**
+ * '음수 = 지출' 규약 결제수단에 양수(입금)로 들어온 거래 id — 소유자(멤버)별로 규약을 판별한다.
+ * 이 행들은 카테고리가 지출 유형이어도 쓴 돈이 아니다 (집계의 flowKind가 지출에서 뺀다).
+ */
+export function negativeConventionInflowIds(txs: readonly Transaction[]): Set<string> {
+  const byOwner = new Map<string, Transaction[]>()
+  for (const t of txs) {
+    const k = ownerKey(t)
+    const list = byOwner.get(k)
+    if (list) list.push(t)
+    else byOwner.set(k, [t])
+  }
+  const out = new Set<string>()
+  for (const list of byOwner.values()) {
+    const conv = detectSignConvention(list)
+    for (const t of list) if (!t.negativeAmount && conv.get(t.paymentMethod) === 'negative') out.add(t.id)
+  }
+  return out
+}
+
 /** 입출금 계좌 성격의 결제수단 — 양수가 결제 취소가 아니라 일반 입금일 수 있다 */
 const ACCOUNT_LIKE = /통장|계좌|입출금|예금|적금|예탁금|청약|머니|박스|저금통/
 /** 사업자 표기 — 계좌로 들어온 양수가 가맹점이 돌려준 돈인지 가르는 단서 */

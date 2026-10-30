@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { classifyRefunds, detectSignConvention, isTransferLike, linkLegacyRefundPeers, reclassifyRefunds, unlinkStaleRefunds } from '../utils/refund.ts'
+import { classifyRefunds, detectSignConvention, isTransferLike, linkLegacyRefundPeers, negativeConventionInflowIds, reclassifyRefunds, unlinkStaleRefunds } from '../utils/refund.ts'
 import type { Transaction } from '../utils/types.ts'
 
 let seq = 0
@@ -150,6 +150,24 @@ test('detectSignConvention: 입금 표현·음수 비율로 결제수단별 규�
   assert.equal(c.get('카드B'), 'positive')
   assert.equal(c.get('통장C'), 'negative')
   assert.equal(c.get('페이D'), 'negative')                 // 판정된 거래 수: negative 8 > positive 5
+})
+
+test('negativeConventionInflowIds: 음수 = 지출 계좌의 양수 입금만 고르고, 양수 = 지출 명세서와 멤버는 따로 본다', () => {
+  const bank = '토스뱅크 통장'
+  const txs = [
+    T('2026-01-01', '통장 이자', 100, { id: 'i1', paymentMethod: bank }),
+    T('2026-01-02', '통장 이자', 120, { id: 'i2', paymentMethod: bank }),
+    T('2026-01-03', '가스,전기요금', 110000, { id: 'memo', paymentMethod: bank, category: '주거/통신' }),   // 메모가 붙은 입금
+    T('2026-01-04', '서울도시가스', -50000, { id: 'gas', paymentMethod: bank, category: '주거/통신' }),
+    ...[1, 2, 3, 4, 5].map((k) => T(`2026-01-0${k}`, `상점${k}`, 1000 * k, { id: `c${k}`, paymentMethod: '카드B' })),   // 양수 = 지출 명세서
+    T('2026-01-05', '가스,전기요금', 110000, { id: 'other', paymentMethod: bank, memberId: 'm2' } as Partial<Transaction>)  // 다른 멤버 — 판별 근거 없음
+  ]
+  const ids = negativeConventionInflowIds(txs)
+  assert.ok(ids.has('memo'))
+  assert.ok(ids.has('i1'))
+  assert.ok(!ids.has('gas'))
+  assert.ok(!ids.has('c1'))
+  assert.ok(!ids.has('other'))
 })
 
 test('음수 = 지출 규약(타입 열 없음): 카드의 양수가 환불이고 음수 결제가 원래 결제다 — 반대로 짝짓지 않는다', () => {

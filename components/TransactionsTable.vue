@@ -38,6 +38,7 @@ const {
   isCategoryExcluded,
   isRefundCategory,
   isRefundOffset,
+  isAccountInflow,
   isNegativeAmount,
   refundCount,
   refundAmount,
@@ -465,6 +466,8 @@ function footBucket(t: Transaction): FootBucket | null {
   if (isUserExcluded(t)) return 'excluded'
   // 취소된 원래 결제·환불 입금은 서로 지워지므로 지출에 넣지 않고 상계분으로 따로 센다 (KPI와 동일)
   if (isRefundOffset(t)) return 'offset'
+  // '음수 = 지출' 계좌에 들어온 입금(양수)은 메모 때문에 지출 카테고리여도 쓴 돈이 아니다 (KPI와 동일)
+  if (isAccountInflow(t)) return null
   // 그 외 지출은 모두 합산 (음수 금액 행도 절대값으로 더한다)
   return 'expense'
 }

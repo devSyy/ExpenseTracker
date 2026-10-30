@@ -20,7 +20,7 @@ import { useFamily } from '~/composables/useFamily'
 import { useAutoRules } from '~/composables/useAutoRules'
 import { useTxMeta } from '~/composables/useTxMeta'
 import { autoExcludeTargets } from '~/utils/txTable'
-import { linkLegacyRefundPeers, reclassifyRefunds, unlinkStaleRefunds, type ReclassifyResult } from '~/utils/refund'
+import { linkLegacyRefundPeers, negativeConventionInflowIds, reclassifyRefunds, unlinkStaleRefunds, type ReclassifyResult } from '~/utils/refund'
 import { REFUND_CATEGORY, DEFAULT_INCOME_CATEGORIES, type TxType } from '~/utils/types'
 import type {
   Category,
@@ -327,9 +327,26 @@ const savingsMirrorIds = computed<Set<string>>(() => {
   return out
 })
 
+/**
+ * '음수 = 지출' 규약 결제수단에 **양수(입금)로 들어온** 업로드 거래 id.
+ * 은행 입출금·뱅크샐러드류 내보내기에서 양수는 들어온 돈이다 — '가스,전기요금 +110,000'처럼 메모 때문에
+ * 지출 카테고리가 붙어 있어도 쓴 돈이 아니다. 규약은 환불 판정과 같은 detectSignConvention으로
+ * 소유자(멤버)·결제수단별로 판별한다. 수기 입력(양수 = 지출)과 수입/지출 관리 미러 행은 판별·대상 모두에서 뺀다.
+ */
+const accountInflowIds = computed<Set<string>>(() =>
+  negativeConventionInflowIds(transactions.value.filter((t) => !t.ieSourceId && !t.id.startsWith('manual-')))
+)
+
+/** 지출 유형 카테고리지만 '음수 = 지출' 계좌에 들어온 입금이라 지출로 세지 않는 거래인지 */
+export function isAccountInflow(t: Transaction): boolean {
+  return accountInflowIds.value.has(t.id) && useTaxonomies().categoryType(t.category) === '지출'
+}
+
 export function flowKind(t: Transaction): FlowKind | null {
   const type = useTaxonomies().categoryType(t.category)
   if (type === '이체' || type === '충전' || isRefundOffset(t)) return null
+  // '음수 = 지출' 계좌의 입금(양수)은 지출 카테고리여도 쓴 돈이 아니다 (수입·저축 카테고리는 아래 규칙대로)
+  if (type === '지출' && accountInflowIds.value.has(t.id)) return null
   // 설정에서 '지출제외'를 켠 수입 카테고리는 수입 합계에서 뺀다 (지출은 filtered 쪽에서 isExcluded로 거른다).
   // 저축은 지출제외를 켜도 저축 집계(저축 구성)에 그대로 들어간다 — 지출제외는 '지출 계산'에서만 뺀다는 뜻이다.
   if (type === '수입' && isCategoryExcluded(t)) return null
@@ -1682,6 +1699,7 @@ export function useExpenses() {
     isRefundCategory,
     refundLinkOf,
     isRefundOffset,
+    isAccountInflow,
     isNegativeAmount,
     flowKind,
     isSavingsFlow,
