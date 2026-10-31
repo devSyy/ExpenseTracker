@@ -187,7 +187,14 @@ const pairOff = reactive<Record<string, boolean>>({})
 const pairChecked = (key: string, ambiguous: boolean) => pairOff[key] === undefined ? !ambiguous : !pairOff[key]
 const selectedPairs = computed(() => pairs.value.filter((p) => pairChecked(p.key, p.ambiguous)))
 const showAllPairs = ref(false)
-const shownPairs = computed(() => (showAllPairs.value ? pairs.value : pairs.value.slice(0, 50)))
+// 출금일 정렬 — 누를 때마다 최신순 → 오래된순 → 기본 순서
+const pairSort = ref<1 | -1 | null>(null)
+const togglePairSort = () => { pairSort.value = pairSort.value === null ? -1 : pairSort.value === -1 ? 1 : null }
+const sortedPairs = computed(() => {
+  const dir = pairSort.value
+  return dir === null ? pairs.value : [...pairs.value].sort((a, b) => dir * (a.date.getTime() - b.date.getTime()))
+})
+const shownPairs = computed(() => (showAllPairs.value ? sortedPairs.value : sortedPairs.value.slice(0, 50)))
 const allPairsChecked = computed(() => pairs.value.length > 0 && selectedPairs.value.length === pairs.value.length)
 function setAllPairs(on: boolean) {
   for (const p of pairs.value) pairOff[p.key] = !on
@@ -448,7 +455,9 @@ function applyRefundPlan() {
             <thead>
               <tr class="text-left text-xs text-slate-500 border-b border-slate-200">
                 <th class="py-1.5 pr-2 w-8"><input type="checkbox" class="rounded border-slate-300 text-brand-600" :checked="allPairsChecked" aria-label="전체 선택" @change="setAllPairs(($event.target as HTMLInputElement).checked)" /></th>
-                <th class="py-1.5 pr-3">출금일</th>
+                <th class="py-1.5 pr-3" :aria-sort="pairSort === null ? 'none' : pairSort === 1 ? 'ascending' : 'descending'">
+                  <button type="button" class="inline-flex items-center gap-1 hover:text-slate-900" :class="pairSort !== null ? 'text-brand-700' : ''" :title="pairSort === null ? '출금일로 정렬' : pairSort === -1 ? '최신순 (누르면 오래된순)' : '오래된순 (누르면 기본 순서)'" @click="togglePairSort">출금일<span class="text-[10px] w-2">{{ pairSort === null ? '' : pairSort === 1 ? '▲' : '▼' }}</span></button>
+                </th>
                 <th class="py-1.5 pr-3">보낸 통장 → 받은 통장</th>
                 <th class="py-1.5 pr-3 text-right">금액</th>
                 <th class="py-1.5 pr-3">내용 (출금 / 입금)</th>
