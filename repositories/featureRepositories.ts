@@ -1,4 +1,4 @@
-// 신규 기능용 리포지토리 모음 — 정기 거래, 자동 분류 규칙, 순자산 스냅샷, 저축 목표, 거래 태그·영수증, 리포트 메모.
+// 신규 기능용 리포지토리 모음 — 정기 거래, 자동 분류 규칙, 순자산 스냅샷, 저축 목표, 거래 태그, 리포트 메모.
 // 모두 자동 저장(autoPersist) 방식이다. 키는 utils/storage.ts의 APP_STORAGE_KEYS에도 등록되어 있어 백업에 포함된다.
 import { createRepository } from './createRepository'
 import type { RecurringRule } from '~/utils/recurring'
@@ -45,13 +45,6 @@ export const monthlySavingsGoalRepo = createRepository<number>({
 /** 거래 id → 태그 목록 */
 export const txTagsRepo = createRepository<Record<string, string[]>>({
   key: 'txmeta:tags:v1',
-  default: () => ({}),
-  validator: (x): x is Record<string, string[]> => isObj(x) && Object.values(x).every((v) => Array.isArray(v))
-})
-
-/** 거래 id → 영수증 이미지(data URL) 목록 */
-export const txReceiptsRepo = createRepository<Record<string, string[]>>({
-  key: 'txmeta:receipts:v1',
   default: () => ({}),
   validator: (x): x is Record<string, string[]> => isObj(x) && Object.values(x).every((v) => Array.isArray(v))
 })

@@ -97,11 +97,11 @@ function doDelete(name: string) {
 }
 const orphanCount = computed(() => {
   const valid = keyed.value
-  return Object.keys(meta.tags.value).filter((k) => !valid.has(k)).length + Object.keys(meta.receipts.value).filter((k) => !valid.has(k)).length
+  return Object.keys(meta.tags.value).filter((k) => !valid.has(k)).length
 })
 function doPrune() {
   const n = meta.pruneOrphans(new Set(keyed.value.keys()))
-  notify('ok', `${n}건의 연결 끊긴 태그·영수증을 정리했습니다`)
+  notify('ok', `${n}건의 연결 끊긴 태그를 정리했습니다`)
 }
 </script>
 
@@ -112,11 +112,10 @@ function doPrune() {
     <div class="flex items-end justify-between flex-wrap gap-3">
       <div>
         <div class="text-xs text-slate-500">수입/지출 › 태그</div>
-        <h2 class="text-2xl font-extrabold text-slate-900 tracking-tight">태그 · 영수증</h2>
+        <h2 class="text-2xl font-extrabold text-slate-900 tracking-tight">태그</h2>
         <p class="text-sm text-slate-500 mt-0.5">거래내역과 수입/지출의 <b>🏷 버튼</b>으로 태그를 붙이면 여기서 태그별 합계를 봅니다. 분류 규칙에 태그를 넣으면 자동으로 붙습니다.</p>
       </div>
       <div class="flex items-center gap-3 text-sm text-slate-500">
-        <span>영수증 저장 약 {{ meta.receiptKB.value.toLocaleString('ko-KR') }}KB</span>
         <button v-if="orphanCount > 0" type="button" class="x-btn-sm" @click="doPrune">연결 끊긴 {{ orphanCount }}건 정리</button>
       </div>
     </div>

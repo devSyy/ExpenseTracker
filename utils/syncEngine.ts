@@ -10,7 +10,7 @@
 // - pull: seq 커서로 변경분을 받아 복호화 → shadow보다 새로운 것만 저장소에 반영 → 해당 리포지토리 다시 읽기.
 // - 410 RESYNC_REQUIRED(epoch 변경·GC 경과·커서 역전)면 전체 재동기화.
 import { nextTick, reactive, ref } from 'vue'
-import { storage, onStorageWrite } from './storage'
+import { storage, onStorageWrite, onExternalWrite } from './storage'
 import { normalizeForSync, reloadRepository } from '~/repositories/createRepository'
 import {
   applyChanges, clearSynced, configFor, extract, hashOf, isSyncedKey, syncedKeys, type Change, type KeyConfig
@@ -27,6 +27,7 @@ const K_OUTBOX = 'sync:outbox:v1'
 const K_CLOCK = 'sync:clock:v1'
 const K_APPLIED = 'sync:applied:v1'
 const K_HELD = 'sync:held:v1'
+const K_DIAG = 'sync:diag:v1'
 
 interface SyncConfig { syncId: string; authToken: string; deviceId: string; api: string }
 interface Cursor { seq: number; epoch: number; lastSyncAt: number | null }
@@ -36,6 +37,19 @@ interface Cursor { seq: number; epoch: number; lastSyncAt: number | null }
  */
 interface ShadowEntry { k: string; id: string | null; h: string; n?: string; u: number; dv: string; d?: 1 }
 type Shadow = Record<string, ShadowEntry>
+
+/** 진단용 누적 기록 — 설정 > 동기화 진단에 표시한다 */
+interface DiagLog {
+  /** 마지막 수신 때 서버의 head (마지막으로 발급된 seq) */
+  serverHead: number | null
+  /** 복호화하지 못하고 건너뛴 레코드 수와 최근 rid */
+  decryptFailed: number
+  decryptFailedRids: string[]
+  /** 이 앱 버전이 모르는 저장 키라 건너뛴 레코드 수 (키별) */
+  unknownKeys: Record<string, number>
+  /** 최근 오류 (시각순, 최대 10건) */
+  errors: Array<{ at: number; code: string; message: string }>
+}
 
 /** 암호화되는 평문 레코드 */
 interface PlainRecord { v: 1; k: string; id: string | null; d: unknown | null; u: number; dv: string; del: boolean }
@@ -117,12 +131,13 @@ export async function initSync(api: string): Promise<void> {
     enqueueDiff([key]).then((queued) => { if (queued) schedulePush() })
   })
   // 다른 탭이 원격 변경을 적용하면 이 탭도 화면 상태를 다시 읽는다
-  window.addEventListener('storage', (e) => {
-    if (e.key === K_APPLIED && e.newValue) {
-      try { reloadKeys(JSON.parse(e.newValue).keys as string[]) } catch { /* ignore */ }
+  onExternalWrite((key) => {
+    if (key === K_APPLIED) {
+      const v = storage.getRaw<{ keys: string[] }>(K_APPLIED)
+      if (v?.keys) reloadKeys(v.keys)
     }
-    if (e.key === K_CONFIG) void loadConfig()
-    if (e.key === K_HELD) syncStatus.held = e.newValue ? JSON.parse(e.newValue) : []
+    if (key === K_CONFIG) void loadConfig()
+    if (key === K_HELD) syncStatus.held = [...heldKeys()]
   })
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') void syncNow()
@@ -252,7 +267,7 @@ export async function leaveSpace(): Promise<void> {
   cfg = null
   keys = null
   ridCache.clear()
-  for (const k of [K_CONFIG, K_CURSOR, K_SHADOW, K_OUTBOX, K_CLOCK, K_HELD]) storage.remove(k)
+  for (const k of [K_CONFIG, K_CURSOR, K_SHADOW, K_OUTBOX, K_CLOCK, K_HELD, K_DIAG]) storage.remove(k)
   await keyStore.clear().catch(() => undefined)
   Object.assign(syncStatus, {
     configured: false, syncId: '', phase: 'idle', lastSyncAt: null, pending: 0, held: [],
@@ -280,6 +295,7 @@ async function activate(
   storage.set(K_SHADOW, {})
   storage.set(K_OUTBOX, [])
   storage.remove(K_HELD)
+  storage.remove(K_DIAG)
   Object.assign(syncStatus, { configured: true, syncId: id, error: null, resync: null, phase: 'idle', held: [] })
 }
 
@@ -355,6 +371,7 @@ async function handleError(e: unknown): Promise<void> {
 function setError(code: string, message: string, phase: 'error' | 'blocked', retryAfter?: number): void {
   syncStatus.error = { code, message, retryAfter }
   syncStatus.phase = phase
+  updateDiag((d) => { d.errors = [...d.errors, { at: Date.now(), code, message }].slice(-10) })
 }
 
 function nextBackoff(): number {
@@ -561,9 +578,13 @@ async function pullAll(): Promise<void> {
         rec = await open<PlainRecord>(keys.encKey, c.rid, c.blob)
       } catch {
         console.warn('[sync] 복호화 실패 — 건너뜀', c.rid)   // 변조되었거나 다른 키로 쓰인 레코드
+        updateDiag((d) => { d.decryptFailed++; d.decryptFailedRids = [...d.decryptFailedRids, c.rid].slice(-5) })
         continue
       }
-      if (!isSyncedKey(rec.k)) continue   // 이 앱 버전이 모르는 저장 키
+      if (!isSyncedKey(rec.k)) {   // 이 앱 버전이 모르는 저장 키
+        updateDiag((d) => { d.unknownKeys[rec.k] = (d.unknownKeys[rec.k] ?? 0) + 1 })
+        continue
+      }
       tick(rec.u)
       const s = shadow[c.rid]
       const newer = !s || rec.u > s.u || (rec.u === s.u && rec.dv > s.dv)
@@ -597,6 +618,7 @@ async function pullAll(): Promise<void> {
     saveShadow(shadow)
     saveOutbox(box)
     storage.set(K_CURSOR, { seq: page.lastSeq, epoch: page.epoch, lastSyncAt: Date.now() } satisfies Cursor)
+    updateDiag((d) => { d.serverHead = page.head })
     if (!page.more) break
   }
 
@@ -705,6 +727,114 @@ function clearLocalSyncedData(): void {
   storage.set(K_SHADOW, {})
   storage.set(K_OUTBOX, [])
   ridCache.clear()
+}
+
+// ─────────────────────────────────────────── 진단 (설정 > 동기화 진단)
+
+export interface PendingItem {
+  rid: string
+  key: string
+  /** 항목 식별자 (doc 모드는 null) */
+  id: string | null
+  /** 화면 표시용 짧은 설명 */
+  title: string
+  deleted: boolean
+  updatedAt: number
+}
+
+export interface SyncDiagnostics {
+  syncId: string
+  deviceId: string
+  cursor: Cursor
+  serverHead: number | null
+  pending: PendingItem[]
+  held: string[]
+  /** 저장 키별 동기화된 항목 수 (삭제 표시 제외) */
+  recordsByKey: Record<string, number>
+  decryptFailed: number
+  decryptFailedRids: string[]
+  unknownKeys: Record<string, number>
+  errors: DiagLog['errors']
+}
+
+/** 진단 정보를 모은다. 접속키·암호 키는 넣지 않는다. 동기화를 쓰지 않으면 null */
+export function syncDiagnostics(): SyncDiagnostics | null {
+  if (!cfg) return null
+  const shadow = loadShadow()
+  const pending: PendingItem[] = []
+  for (const rid of outbox()) {
+    const s = shadow[rid]
+    if (!s) continue
+    let data: unknown = null
+    if (!s.d) {
+      const value = storage.getRaw(s.k) ?? undefined
+      data = extract(configFor(s.k, value), value).get(s.id) ?? null
+    }
+    pending.push({ rid, key: s.k, id: s.id, title: describeItem(s.k, s.id, data), deleted: !!s.d, updatedAt: s.u })
+  }
+  pending.sort((a, b) => b.updatedAt - a.updatedAt)
+  const recordsByKey: Record<string, number> = {}
+  for (const s of Object.values(shadow)) if (!s.d) recordsByKey[s.k] = (recordsByKey[s.k] ?? 0) + 1
+  const d = loadDiag()
+  return {
+    syncId: cfg.syncId, deviceId: cfg.deviceId, cursor: cursor(), serverHead: d.serverHead,
+    pending, held: [...heldKeys()], recordsByKey,
+    decryptFailed: d.decryptFailed, decryptFailedRids: d.decryptFailedRids, unknownKeys: d.unknownKeys, errors: d.errors
+  }
+}
+
+/** 항목 한 건을 사람이 알아볼 수 있게 줄인다 (거래: 날짜·내용·금액, 그 밖: 이름·제목) */
+export function describeItem(key: string, id: string | null, data: unknown): string {
+  if (data && typeof data === 'object') {
+    const o = data as Record<string, unknown>
+    if (typeof o.description === 'string' && typeof o.amount === 'number') {
+      const date = typeof o.date === 'string' ? o.date.slice(0, 10) : ''
+      return [date, o.description, `${o.amount.toLocaleString('ko-KR')}원`].filter(Boolean).join(' · ')
+    }
+    for (const f of ['name', 'title', 'label', 'keyword', 'memo']) {
+      const v = o[f]
+      if (typeof v === 'string' && v.trim()) return v.trim().slice(0, 60)
+    }
+  }
+  if (id == null) return '전체'
+  return id
+}
+
+/** 진단 기록(복호화 실패·모르는 키·오류 목록)을 비운다. 서버 head는 기록이 아니라 상태라 남긴다 */
+export function clearDiagnostics(): void {
+  updateDiag((d) => Object.assign(d, emptyDiag(), { serverHead: d.serverHead }))
+}
+
+/**
+ * 서버에서 전체 다시 받기 — 커서를 처음으로 돌리고 서버 데이터로 다시 채운다.
+ * 보내지 않은 이 기기의 변경은 보관했다가 다시 올린다 (재동기화 GC_PASSED와 같은 경로).
+ */
+export async function forceFullResync(): Promise<void> {
+  if (!cfg || !keys) return
+  await withLock(async () => {
+    syncStatus.phase = 'syncing'
+    try {
+      await diffQueue
+      await fullResync(cursor().epoch, true)
+    } catch (e) {
+      await handleError(e)
+    } finally {
+      syncStatus.pending = outbox().size
+    }
+  })
+}
+
+function emptyDiag(): DiagLog {
+  return { serverHead: null, decryptFailed: 0, decryptFailedRids: [], unknownKeys: {}, errors: [] }
+}
+function loadDiag(): DiagLog {
+  return { ...emptyDiag(), ...(storage.getRaw<Partial<DiagLog>>(K_DIAG) ?? {}) }
+}
+function updateDiag(fn: (d: DiagLog) => void): void {
+  if (!cfg) return
+  const d = loadDiag()
+  fn(d)
+  storage.set(K_DIAG, d)
 }
 
 // ─────────────────────────────────────────── 저장 헬퍼

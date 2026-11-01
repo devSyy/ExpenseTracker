@@ -9,6 +9,7 @@ import { useTaxonomies } from '~/composables/useTaxonomies'
 import { useLocalCurrency } from '~/composables/useLocalCurrency'
 import { useMenuVisibility } from '~/composables/useMenuVisibility'
 import { downloadBackup, importFromJSON, type ImportStrategy } from '~/utils/backup'
+import { flushStorage } from '~/utils/storage'
 import {
   REFUND_CATEGORY, PAYMENT_KINDS, PAYMENT_KIND_COLORS, PAYMENT_EXTRA_COLORS,
   PAYMENT_TAGS, DEFAULT_PAYMENT_TAG,
@@ -425,8 +426,8 @@ async function onBackupFileChange(e: Event) {
       detail: `${result.imported}개 항목 복원 (${importStrategy.value}) · 잠시 후 페이지가 새로고침됩니다`
     }
     notify('ok', `복원 완료 · ${result.imported}개 항목 (${importStrategy.value})`)
-    // 완료 피드백을 사용자에게 보여주고 새로고침
-    setTimeout(() => window.location.reload(), 1400)
+    // 완료 피드백을 사용자에게 보여주고, 복원한 값이 디스크(IndexedDB)에 다 쓰인 뒤 새로고침
+    setTimeout(() => { void flushStorage().then(() => window.location.reload()) }, 1400)
   } catch (err) {
     importOverlay.value = {
       status: 'error',
@@ -1277,6 +1278,9 @@ const consumptionPaymentCount = computed(() => payments.value.filter((p) => p.ta
     <!-- 기기 동기화 -->
     <SyncPanel @notify="notify" />
 
+    <!-- 저장소 · 동기화 진단 -->
+    <SyncDiagnostics @notify="notify" />
+
     <!-- 백업 / 복원 -->
     <section class="card">
       <div class="flex items-center justify-between mb-3 flex-wrap gap-2">
@@ -1358,7 +1362,7 @@ const consumptionPaymentCount = computed(() => payments.value.filter((p) => p.ta
         <li><b>카테고리 매핑</b>을 지정하면 그 결제수단이 선택된 거래에 매핑 카테고리가 자동 배정됩니다. 적용 시점은 ① 매핑을 지정하거나 태그를 바꿔 매핑이 달라질 때 — 그 결제수단의 기존 거래에 바로 반영 ② 거래내역에서 결제수단을 바꿀 때 ③ 거래를 수기로 추가할 때 ④ 엑셀·CSV를 업로드할 때입니다. 매핑을 지정하지 않으면 아무 것도 자동으로 바뀌지 않습니다.</li>
         <li>매핑은 <b>태그별로 따로</b> 보관됩니다. 태그를 바꾸면 그 태그에 저장된 매핑이 적용되며, 반대쪽 매핑 값은 그대로 남아 있습니다.</li>
         <li>자동 배정은 거래의 기존 카테고리를 덮어씁니다. 단 <b>'{{ REFUND_CATEGORY_LABEL }}' 거래는 제외</b>되며, 기존 거래에 반영할 때는 <b>수입·이체·충전 거래도 그대로</b> 둡니다(같은 계좌로 들어온 급여 등). 반영된 변경은 거래내역에서 <b>저장</b>해야 남고, 매핑을 해제해도 이미 바뀐 거래는 되돌리지 않습니다.</li>
-        <li>이 페이지에서 변경한 목록은 브라우저(localStorage)에 저장되어 새로고침 후에도 유지됩니다.</li>
+        <li>이 페이지에서 변경한 목록은 브라우저 저장소에 저장되어 새로고침 후에도 유지됩니다.</li>
       </ul>
     </section>
   </div>

@@ -13,4 +13,5 @@ useHead({
     <NuxtPage />
   </NuxtLayout>
   <SyncHeldNotice />
+  <StorageNotice />
 </template>

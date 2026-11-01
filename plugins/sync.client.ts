@@ -1,14 +1,15 @@
 // 동기화 엔진 기동 + 거래 리포지토리 연결 + QR 참여 링크 처리
 import { watch } from 'vue'
-import { useExpenses } from '~/composables/useExpenses'
 import { configFor, extract, hashOf } from '~/utils/syncSchema'
 import { initSync, pendingJoin, registerReloader } from '~/utils/syncEngine'
 import { parseJoinHash } from '~/utils/syncCodec'
 
 const TX_KEY = 'expense:transactions:v1'
 
-export default defineNuxtPlugin((nuxtApp) => {
+export default defineNuxtPlugin(async (nuxtApp) => {
   const api = String(useRuntimeConfig().public.syncApi ?? '')
+  // 데이터 모듈은 저장소를 불러온 뒤(plugins/00.storage.client.ts)에 읽어야 하므로 동적으로 불러온다
+  const { useExpenses } = await import('~/composables/useExpenses')
   const expenses = useExpenses()
 
   // 대시보드 거래는 명시 저장 방식이라, 저장하지 않은 편집이 있으면 수신을 미룬다.

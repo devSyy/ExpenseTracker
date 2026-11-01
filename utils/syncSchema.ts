@@ -196,7 +196,16 @@ const KEY_LABELS: Record<string, string> = {
   'family:state:v1': '가족 구성원',
   'contracts:state:v1': '계약',
   'anniversaries:state:v1': '기념일',
-  'prepaid:assets:v1': '지역화폐·선불'
+  'prepaid:assets:v1': '지역화폐·선불',
+  'carplan:state:v1': '차량 구매 시뮬레이터',
+  'carpurchase:state:v1': '차량 구매 비교',
+  'recurring:rules:v1': '정기 거래',
+  'rules:auto:v1': '분류 규칙',
+  'networth:snapshots:v1': '순자산 기록',
+  'savings:goals:v1': '저축 목표',
+  'savings:monthlyGoal:v1': '월 저축 목표',
+  'txmeta:tags:v1': '거래 태그',
+  'report:memos:v1': '월 마감 메모'
 }
 
 export function keyLabel(key: string): string {
