@@ -18,7 +18,7 @@ export default defineNuxtPlugin(async (nuxtApp) => {
   // 미러 행(수입/지출 관리에서 자동 생성)만 바뀐 경우는 편집으로 보지 않는다.
   const liveSig = () => {
     const v = expenses.exportSnapshot()[TX_KEY]
-    return hashOf([...extract(configFor(TX_KEY, v), v)].sort(([a], [b]) => String(a).localeCompare(String(b))))
+    return hashOf([...extract(configFor(TX_KEY), v)].sort(([a], [b]) => String(a).localeCompare(String(b))))
   }
   let baseline = liveSig()
   watch(expenses.unsavedChanges, (dirty) => { if (!dirty) baseline = liveSig() }, { flush: 'sync' })

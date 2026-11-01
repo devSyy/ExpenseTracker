@@ -167,8 +167,12 @@ class IdbAdapter implements StorageAdapter {
   private flushing: Promise<void> = Promise.resolve()
   private scheduled = false
   private channel: BroadcastChannel | null = null
+  private db: IDBDatabase
 
-  constructor(private db: IDBDatabase) {}
+  // 매개변수 속성(private db)은 쓰지 않는다 — node --test의 타입 제거 모드가 지원하지 않는다
+  constructor(db: IDBDatabase) {
+    this.db = db
+  }
 
   async load(): Promise<void> {
     await new Promise<void>((resolve, reject) => {

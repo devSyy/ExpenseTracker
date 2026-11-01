@@ -5,7 +5,8 @@
 //   collection : 배열의 항목 하나 = 레코드 하나 (idField로 식별). 거래·카테고리·결제수단 등
 //   doc        : 키 전체 = 레코드 하나. 객체 하나로 저장되는 상태(자산, 대출 등)
 //   local      : 동기화하지 않음 (기기별 보기 설정 등)
-// 여기에 없는 앱 키는 값 모양을 보고 자동 판정한다: 모든 항목이 string id를 가진 배열이면 collection, 아니면 doc.
+// 모든 앱 키를 여기에 명시한다(tests/syncSchema.test.ts가 확인). 예전에는 등록하지 않은 키를 현재 값 모양으로
+// 판정했는데, 값이 없는 기기에서는 배열 키가 doc으로 보여 받은 레코드 하나가 키 전체를 덮어썼다(S-1).
 import { APP_STORAGE_KEYS } from './storage'
 
 export type SyncMode = 'collection' | 'doc' | 'local'
@@ -41,6 +42,23 @@ const EXPLICIT: Record<string, Omit<KeyConfig, 'key'>> = {
   'prepaid:assets:v1': { mode: 'collection', idField: 'id' },
   'savings:products:v1': { mode: 'collection', idField: 'id' },
   'savings:history:v1': { mode: 'collection', idField: 'id' },
+  'recurring:rules:v1': { mode: 'collection', idField: 'id' },
+  'rules:auto:v1': { mode: 'collection', idField: 'id' },
+  'savings:goals:v1': { mode: 'collection', idField: 'id' },
+  // 객체 하나(또는 id 없는 배열·숫자)로 저장되는 상태 — 키 전체가 레코드 하나
+  'expense:txMeta:v1': { mode: 'doc' },
+  'expense:spendingGoals:v1': { mode: 'doc' },
+  'assets:state:v1': { mode: 'doc' },
+  'loans:state:v1': { mode: 'doc' },
+  'carplan:state:v1': { mode: 'doc' },
+  'carpurchase:state:v1': { mode: 'doc' },
+  'savings:info:v1': { mode: 'doc' },
+  'cards:state:v1': { mode: 'doc' },
+  'family:state:v1': { mode: 'doc' },
+  'networth:snapshots:v1': { mode: 'doc' },
+  'savings:monthlyGoal:v1': { mode: 'doc' },
+  'txmeta:tags:v1': { mode: 'doc' },
+  'report:memos:v1': { mode: 'doc' },
   // 기기별 보기 설정 — 동기화하지 않음
   'expense:txTableView:v1': { mode: 'local' },
   'expense:menuVisibility:v1': { mode: 'local' }
@@ -54,13 +72,14 @@ export function syncedKeys(): string[] {
   return (APP_STORAGE_KEYS as readonly string[]).filter(isSyncedKey)
 }
 
-export function configFor(key: string, value: unknown): KeyConfig {
-  const explicit = EXPLICIT[key]
-  if (explicit) return { key, ...explicit }
-  if (Array.isArray(value) && value.every((x) => x && typeof x === 'object' && typeof (x as any).id === 'string')) {
-    return { key, mode: 'collection', idField: 'id' }
-  }
-  return { key, mode: 'doc' }
+/** 동기화 단위가 명시된 키인지 (테스트용) */
+export function isRegisteredKey(key: string): boolean {
+  return key in EXPLICIT
+}
+
+/** 키의 동기화 단위. 값 모양과 무관하게 항상 같은 결과를 돌려준다(등록되지 않은 키는 doc). */
+export function configFor(key: string): KeyConfig {
+  return { key, ...(EXPLICIT[key] ?? { mode: 'doc' }) }
 }
 
 /** 동기화 대상 항목. doc 모드는 id = null 한 건. */
@@ -113,7 +132,10 @@ export interface Change {
  */
 export function applyChanges(cfg: KeyConfig, current: unknown, changes: Change[]): unknown | undefined {
   if (cfg.mode === 'doc') {
-    const last = changes[changes.length - 1]
+    // doc 레코드는 id가 없다. id가 있는 변경은 다른 단위로 쓰인 레코드라 키 전체를 덮어쓰지 않게 버린다
+    const docChanges = changes.filter((c) => c.id == null)
+    if (docChanges.length === 0) return current
+    const last = docChanges[docChanges.length - 1]
     return last.data == null ? undefined : last.data
   }
 

@@ -13,7 +13,7 @@ import { nextTick, reactive, ref } from 'vue'
 import { storage, onStorageWrite, onExternalWrite } from './storage'
 import { normalizeForSync, reloadRepository } from '~/repositories/createRepository'
 import {
-  applyChanges, clearSynced, configFor, extract, hashOf, isSyncedKey, syncedKeys, type Change, type KeyConfig
+  applyChanges, clearSynced, configFor, extract, hashOf, isSyncedKey, syncedKeys, type Change
 } from './syncSchema'
 import { deriveAll, keyStore, open, recordId, seal, sha256Hex } from './syncCrypto'
 import { buildJoinLink, generateAccessId, generateAccessKey } from './syncCodec'
@@ -107,11 +107,21 @@ export function registerReloader(key: string, r: Reloader): void {
   reloaders.set(key, r)
 }
 
+// 매개변수 속성(public x)은 쓰지 않는다 — node --test의 타입 제거 모드가 지원하지 않는다
 class SyncHttpError extends Error {
-  constructor(
-    public status: number, public code: string, message: string,
-    public reason?: ResyncReason, public epoch?: number, public retryAfter?: number
-  ) { super(message) }
+  status: number
+  code: string
+  reason?: ResyncReason
+  epoch?: number
+  retryAfter?: number
+  constructor(status: number, code: string, message: string, reason?: ResyncReason, epoch?: number, retryAfter?: number) {
+    super(message)
+    this.status = status
+    this.code = code
+    this.reason = reason
+    this.epoch = epoch
+    this.retryAfter = retryAfter
+  }
 }
 
 // ─────────────────────────────────────────── 초기화
@@ -150,6 +160,7 @@ export async function initSync(api: string): Promise<void> {
   await loadConfig()
   syncStatus.ready = true
   if (cfg && keys) {
+    repairBrokenCollections()          // 변경 감지보다 먼저 — 깨진 값을 그대로 비교하면 모든 항목이 삭제로 전파된다
     await enqueueDiff(syncedKeys())   // 엔진이 꺼져 있던 동안의 쓰기를 반영
     await syncNow()
   }
@@ -404,6 +415,21 @@ function enqueueDiff(keysToScan: string[]): Promise<boolean> {
  */
 async function diffKeys(keysToScan: string[]): Promise<boolean> {
   if (!cfg || !keys) return false
+  // rid 계산(비동기)을 먼저 끝낸다. 아래 비교·기록은 await 없이 한 번에 실행해야
+  // 그 사이 끝난 pull/push의 shadow·outbox 기록을 덮어쓰지 않는다(S-2)
+  // 기다리는 동안 값이 또 바뀔 수 있으므로, 기다림 없이 한 바퀴를 돌 때까지 반복한다
+  for (let fetched = true; fetched;) {
+    fetched = false
+    for (const key of keysToScan) {
+      for (const id of extract(configFor(key), storage.getRaw(key) ?? undefined).keys()) {
+        if (ridCache.has(ridCacheKey(key, id))) continue
+        await ridFor(key, id)
+        fetched = true
+      }
+    }
+    if (!cfg || !keys) return false
+  }
+
   const shadow = loadShadow()
   const box = outbox()
   const held = heldKeys()
@@ -413,15 +439,14 @@ async function diffKeys(keysToScan: string[]): Promise<boolean> {
   for (const key of keysToScan) {
     if (held.has(key)) continue
     const value = storage.getRaw(key) ?? undefined
-    const conf = configFor(key, value)
-    const items = extract(conf, value)
+    const items = extract(configFor(key), value)
     const seen = new Set<string>()
     // 정규화는 비용이 있어 필요할 때 키당 한 번만 계산한다
     let norm: Map<string | null, string> | null = null
     const normOf = (id: string | null, h: string) => (norm ??= normalizedHashes(key, value)).get(id) ?? h
 
     for (const [id, data] of items) {
-      const rid = await ridFor(key, id)
+      const rid = ridCache.get(ridCacheKey(key, id))!
       seen.add(rid)
       const h = hashOf(data)
       const s = shadow[rid]
@@ -466,22 +491,22 @@ function normalizedHashes(key: string, value: unknown): Map<string | null, strin
   const out = new Map<string | null, string>()
   const norm = normalizeForSync(key, value)
   if (norm === undefined) return out
-  for (const [id, data] of extract(configFor(key, norm), norm)) out.set(id, hashOf(data))
+  for (const [id, data] of extract(configFor(key), norm)) out.set(id, hashOf(data))
   return out
 }
 
 /** 원격 레코드 한 건의 정규화 해시 */
-function normalizedHashOf(key: string, id: string | null, data: unknown, confs: Map<string, KeyConfig>): string {
-  let base = confs.get(key)
-  if (!base) { base = configFor(key, storage.getRaw(key) ?? undefined); confs.set(key, base) }
-  // 저장소가 비어 있으면 자동 판정 키는 doc으로 보이므로, id가 있으면 collection으로 본다
-  const conf: KeyConfig = id != null && base.mode === 'doc' ? { key, mode: 'collection', idField: 'id' } : base
-  const value = applyChanges(conf, undefined, [{ id, data }])
+function normalizedHashOf(key: string, id: string | null, data: unknown): string {
+  const value = applyChanges(configFor(key), undefined, [{ id, data }])
   return normalizedHashes(key, value).get(id) ?? hashOf(data)
 }
 
+function ridCacheKey(key: string, id: string | null): string {
+  return `${key}\u0000${id ?? ''}`
+}
+
 async function ridFor(key: string, id: string | null): Promise<string> {
-  const ck = `${key}\u0000${id ?? ''}`
+  const ck = ridCacheKey(key, id)
   let rid = ridCache.get(ck)
   if (!rid) {
     rid = await recordId(keys!.ridKey, key, id)
@@ -501,41 +526,53 @@ function tick(remote?: number): number {
 
 async function pushAll(): Promise<void> {
   if (!cfg || !keys) return
-  const box = outbox()
-  if (box.size === 0) return
-  const shadow = loadShadow()
-  const rids = [...box]
+  const rids = [...outbox()]
 
+  // shadow·outbox는 await 없이 다시 읽고 → 고치고 → 저장한다. 보내는 동안 diff가 넣은 레코드를 지우지 않도록(S-2)
   for (let i = 0; i < rids.length; i += PUSH_BATCH) {
+    if (!cfg || !keys) return
     const batch = rids.slice(i, i + PUSH_BATCH)
-    const records: Array<{ rid: string; updatedAt: number; device: string; deleted: boolean; blob: string }> = []
-    const sentAt = new Map<string, number>()
-
-    for (const rid of batch) {
-      const s = shadow[rid]
-      if (!s) { box.delete(rid); continue }
-      let data: unknown | null = null
-      if (!s.d) {
-        const value = storage.getRaw(s.k) ?? undefined
-        data = extract(configFor(s.k, value), value).get(s.id) ?? null
-        if (data == null) {
-          // 기록 이후 사라졌다 → 삭제로 보낸다 (다음 diff도 같은 결론)
-          shadow[rid] = { ...s, h: '', d: 1 }
+    const plains: PlainRecord[] = []
+    const sending: string[] = []
+    {
+      const shadow = loadShadow()
+      const box = outbox()
+      let shadowChanged = false
+      let boxChanged = false
+      for (const rid of batch) {
+        if (!box.has(rid)) continue   // 그사이 pull에서 LWW로 빠졌다
+        const s = shadow[rid]
+        if (!s) { box.delete(rid); boxChanged = true; continue }
+        let data: unknown | null = null
+        if (!s.d) {
+          const value = storage.getRaw(s.k) ?? undefined
+          data = extract(configFor(s.k), value).get(s.id) ?? null
+          if (data == null) {
+            // 기록 이후 사라졌다 → 삭제로 보낸다 (다음 diff도 같은 결론)
+            shadow[rid] = { ...s, h: '', d: 1 }
+            shadowChanged = true
+          }
         }
+        const e = shadow[rid]
+        plains.push({ v: 1, k: e.k, id: e.id, d: e.d ? null : data, u: e.u, dv: e.dv, del: !!e.d })
+        sending.push(rid)
       }
-      const e = shadow[rid]
-      const plain: PlainRecord = { v: 1, k: e.k, id: e.id, d: e.d ? null : data, u: e.u, dv: e.dv, del: !!e.d }
-      records.push({ rid, updatedAt: e.u, device: e.dv, deleted: !!e.d, blob: await seal(keys.encKey, rid, plain) })
-      sentAt.set(rid, e.u)
+      if (shadowChanged) saveShadow(shadow)
+      if (boxChanged) saveOutbox(box)
     }
-    if (records.length === 0) continue
+    if (sending.length === 0) continue
 
+    const records = await Promise.all(sending.map(async (rid, j) => {
+      const p = plains[j]
+      return { rid, updatedAt: p.u, device: p.dv, deleted: p.del, blob: await seal(keys!.encKey, rid, p) }
+    }))
     await request('POST', `/v1/spaces/${cfg.syncId}/push`, { epoch: cursor().epoch, records }, cfg.authToken)
 
-    // 보내는 동안 다시 바뀐 레코드는 outbox에 남긴다
+    // 보낸 버전 그대로인 레코드만 뺀다. 보내는 동안 다시 바뀐 레코드는 outbox에 남긴다
     const latest = loadShadow()
-    for (const [rid, u] of sentAt) {
-      if (latest[rid]?.u === u) box.delete(rid)
+    const box = outbox()
+    for (const r of records) {
+      if (latest[r.rid]?.u === r.updatedAt) box.delete(r.rid)
     }
     saveOutbox(box)
   }
@@ -566,17 +603,22 @@ async function pullAll(): Promise<void> {
       changes: Array<{ rid: string; seq: number; updatedAt: number; device: string; deleted: boolean; blob: string }>
     }>('GET', `/v1/spaces/${cfg.syncId}/changes?since=${cur.seq}&epoch=${cur.epoch}&limit=500`, undefined, cfg.authToken)
 
+    // 복호화(비동기)를 먼저 끝낸다. 아래 반영은 await 없이 한 번에 실행해
+    // 그 사이 diff가 기록한 shadow·outbox를 덮어쓰지 않는다(S-2)
+    const encKey = keys.encKey
+    const opened = await Promise.all(page.changes.map((c) =>
+      open<PlainRecord>(encKey, c.rid, c.blob).catch(() => null)
+    ))
+    if (!cfg || !keys) return
+
     const shadow = loadShadow()
     const box = outbox()
     const held = heldKeys()
     const groups = new Map<string, Change[]>()
-    const confs = new Map<string, KeyConfig>()
 
-    for (const c of page.changes) {
-      let rec: PlainRecord
-      try {
-        rec = await open<PlainRecord>(keys.encKey, c.rid, c.blob)
-      } catch {
+    for (const [i, c] of page.changes.entries()) {
+      const rec = opened[i]
+      if (!rec) {
         console.warn('[sync] 복호화 실패 — 건너뜀', c.rid)   // 변조되었거나 다른 키로 쓰인 레코드
         updateDiag((d) => { d.decryptFailed++; d.decryptFailedRids = [...d.decryptFailedRids, c.rid].slice(-5) })
         continue
@@ -598,7 +640,7 @@ async function pullAll(): Promise<void> {
       }
       shadow[c.rid] = rec.del
         ? { k: rec.k, id: rec.id, h: '', u: rec.u, dv: rec.dv, d: 1 }
-        : { k: rec.k, id: rec.id, h: hashOf(rec.d), n: normalizedHashOf(rec.k, rec.id, rec.d, confs), u: rec.u, dv: rec.dv }
+        : { k: rec.k, id: rec.id, h: hashOf(rec.d), n: normalizedHashOf(rec.k, rec.id, rec.d), u: rec.u, dv: rec.dv }
       box.delete(c.rid)   // 원격이 더 새롭다 → 보류 중인 로컬 변경은 LWW에서 진다
     }
 
@@ -606,7 +648,7 @@ async function pullAll(): Promise<void> {
       const failed = applyingWrites(() => {
         for (const [key, changes] of groups) {
           const current = storage.getRaw(key) ?? undefined
-          const next = applyChanges(configFor(key, current), current, changes)
+          const next = applyChanges(configFor(key), current, changes)
           if (next === undefined) storage.remove(key)
           else if (!storage.set(key, next)) return key
           touched.add(key)
@@ -684,7 +726,7 @@ async function fullResync(epoch: number, keepPending: boolean): Promise<void> {
       const s = shadow[rid]
       if (!s) continue
       const value = storage.getRaw(s.k) ?? undefined
-      saved.push({ k: s.k, id: s.id, data: s.d ? null : (extract(configFor(s.k, value), value).get(s.id) ?? null) })
+      saved.push({ k: s.k, id: s.id, data: s.d ? null : (extract(configFor(s.k), value).get(s.id) ?? null) })
     }
   }
 
@@ -699,7 +741,7 @@ async function fullResync(epoch: number, keepPending: boolean): Promise<void> {
     for (const s of saved) byKey.set(s.k, [...(byKey.get(s.k) ?? []), { id: s.id, data: s.data }])
     for (const [key, changes] of byKey) {
       const current = storage.getRaw(key) ?? undefined
-      const next = applyChanges(configFor(key, current), current, changes)
+      const next = applyChanges(configFor(key), current, changes)
       if (next === undefined) storage.remove(key)
       else storage.set(key, next)
     }
@@ -719,7 +761,7 @@ function clearLocalSyncedData(): void {
       if (held.has(key)) continue
       const current = storage.getRaw(key) ?? undefined
       if (current === undefined) continue
-      const next = clearSynced(configFor(key, current), current)
+      const next = clearSynced(configFor(key), current)
       if (next === undefined) storage.remove(key)
       else storage.set(key, next)
     }
@@ -727,6 +769,37 @@ function clearLocalSyncedData(): void {
   storage.set(K_SHADOW, {})
   storage.set(K_OUTBOX, [])
   ridCache.clear()
+}
+
+/**
+ * S-1 복구 — 예전 버전은 값이 없는 기기에서 배열 키(정기 거래·분류 규칙·저축 목표)를 doc으로 잘못 판정해
+ * 받은 레코드 하나(객체)로 키 전체를 덮어썼다. 배열이어야 할 키에 배열이 아닌 값이 있으면 비우고,
+ * 그 키의 shadow·outbox를 지운 뒤 커서를 처음으로 돌려 서버에서 다시 받는다.
+ * 다른 키의 레코드는 shadow보다 새롭지 않아 건너뛰므로 다시 반영되지 않는다.
+ */
+function repairBrokenCollections(): string[] {
+  const held = heldKeys()
+  const broken = syncedKeys().filter((key) => {
+    const conf = configFor(key)
+    const value = storage.getRaw(key)
+    return conf.mode === 'collection' && !conf.path && !held.has(key) && value != null && !Array.isArray(value)
+  })
+  if (broken.length === 0) return broken
+
+  console.warn('[sync] 손상된 저장 키를 서버에서 다시 받습니다', broken)
+  const shadow = loadShadow()
+  const box = outbox()
+  for (const [rid, s] of Object.entries(shadow)) {
+    if (!broken.includes(s.k)) continue
+    delete shadow[rid]
+    box.delete(rid)
+  }
+  applyingWrites(() => { for (const key of broken) storage.set(key, []) })
+  saveShadow(shadow)
+  saveOutbox(box)
+  storage.set(K_CURSOR, { ...cursor(), seq: 0 } satisfies Cursor)
+  reloadKeys(broken)
+  return broken
 }
 
 // ─────────────────────────────────────────── 진단 (설정 > 동기화 진단)
@@ -768,7 +841,7 @@ export function syncDiagnostics(): SyncDiagnostics | null {
     let data: unknown = null
     if (!s.d) {
       const value = storage.getRaw(s.k) ?? undefined
-      data = extract(configFor(s.k, value), value).get(s.id) ?? null
+      data = extract(configFor(s.k), value).get(s.id) ?? null
     }
     pending.push({ rid, key: s.k, id: s.id, title: describeItem(s.k, s.id, data), deleted: !!s.d, updatedAt: s.u })
   }
@@ -884,3 +957,21 @@ async function request<T = unknown>(method: string, path: string, body: unknown,
 }
 
 export { SyncHttpError }
+
+/** 단위 테스트 전용 — 브라우저 키 저장소(IndexedDB) 없이 엔진 상태를 직접 채우고 내부 단계를 부른다 */
+export const __testing = {
+  setRuntime(api: string, c: SyncConfig, k: { encKey: CryptoKey; ridKey: CryptoKey; accessKey: string }): void {
+    apiBase = api
+    cfg = c
+    keys = k
+    ridCache.clear()
+    storage.set(K_CONFIG, c)
+  },
+  diff: (list: string[]) => enqueueDiff(list),
+  pushAll,
+  pullAll,
+  repairBrokenCollections,
+  outbox: () => [...outbox()],
+  shadow: () => loadShadow(),
+  ridFor
+}
