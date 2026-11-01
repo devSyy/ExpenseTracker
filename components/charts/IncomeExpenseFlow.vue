@@ -105,6 +105,11 @@ const panels = computed(() => [
 // 라벨은 1줄(이름 · 금액 · 비율) ≈ 20px. 노드 중심 간 거리는 항상 nodeGap 이상이므로 gap ≥ 라벨 높이면 겹치지 않는다.
 const LABEL_H = 22
 const NODE_GAP = LABEL_H + 6
+// 좁은 화면(모바일)은 라벨을 2줄(이름 / 만 단위 금액)로 줄여 좌우 여백을 아끼는 대신 노드 간격을 넓힌다
+const NARROW_W = 560
+const NODE_GAP_NARROW = 36
+const ROW_BAND_NARROW = 22 // 범주 하나당 띠에 돌아가는 평균 높이(px)
+const SIDE_NARROW = 74 // 좌·우 라벨 칸 폭(px)
 const TOTAL_IN = '__total_in__'
 const TOTAL_OUT = '__total_out__'
 const TOTAL_SAV = '__total_sav__'
@@ -141,13 +146,14 @@ const sankeyData = computed(() => {
     nodes.push({ name: 'in:' + g.category, depth: 0, itemStyle: { color } })
     links.push({ source: 'in:' + g.category, target: TOTAL_IN, value: g.amount, lineStyle: { color, opacity: 0.45 } })
   })
-  nodes.push({ name: TOTAL_IN, depth: 1, itemStyle: { color: '#3b82f6' } })
+  const al = flow.allocation.value
+  const hasIncome = totalIncome.value > 0
+  // 수입이 없으면 총수입 노드(₩0)는 띠 없이 라벨만 남아 총지출 라벨과 겹치므로 그리지 않는다
+  if (hasIncome) nodes.push({ name: TOTAL_IN, depth: 1, itemStyle: { color: '#3b82f6' } })
   nodes.push({ name: TOTAL_OUT, depth: 2, itemStyle: { color: '#ef4444' } })
   // 총수입 → 지출 / 저축 / 남은 금액. 지출 → 저축 순으로 수입을 채우고, 남은 몫이 '남은 금액'이다.
   // 수입이 모자라 못 채운 지출·저축은 회색 '수입 초과 지출' 노드가 대신 이어 주므로
   // 모든 노드에서 들어오는 양 = 나가는 양이 유지된다.
-  const al = flow.allocation.value
-  const hasIncome = totalIncome.value > 0
   if (hasIncome && al.outFromIn > 0) {
     links.push({ source: TOTAL_IN, target: TOTAL_OUT, value: al.outFromIn, lineStyle: { color: '#fb7185', opacity: 0.35 } })
   }
@@ -177,16 +183,45 @@ const sankeyData = computed(() => {
     nodes.push({ name: 'sav:' + g.category, depth: 3, itemStyle: { color } })
     links.push({ source: TOTAL_SAV, target: 'sav:' + g.category, value: g.amount, lineStyle: { color, opacity: 0.5 } })
   })
-  return { nodes, links }
+  // 수입이 없으면 왼쪽 두 열(수입 카테고리·총수입)이 비어 차트가 오른쪽 절반에 몰리므로 열을 당겨 쓴다
+  const shift = inG.length === 0 ? 2 : 0
+  if (shift) nodes.forEach((n) => { n.depth = (n.depth as number) - shift })
+  return { nodes, links, shift }
 })
 
 const chartEl = ref<HTMLDivElement | null>(null)
 const chart = shallowRef<ECharts | null>(null)
 let ro: ResizeObserver | null = null
+// 차트 폭이 NARROW_W 미만이면 모바일 배치(2줄 라벨·만 단위 금액·좌우 고정 폭)로 그린다
+const narrow = ref(false)
+
+// 1줄 라벨: [이름 금액 비율] — 높이를 낮춰 작은 노드끼리도 겹치지 않게 하면서 차트 전체 높이를 줄인다
+// (비율의 기준은 툴팁에 '수입의/총지출의/총저축의 N%'로 표시된다)
+function wideLabel(n: NodeMeta): string {
+  if (n.kind === 'def') return `{c|${n.label}}  {ad|${fmtKRW(n.amount)}}`
+  if (n.kind === 'total') return `{t|${n.label}} {a|${fmtKRW(n.amount)}}`
+  const pct = n.share !== null ? `  {p|${fmtPct(n.share)}}` : ''
+  return `{c|${n.label}}  {${amountStyle(n)}|${fmtKRW(n.amount)}}${pct}`
+}
+// 2줄 라벨: 이름 / 만 단위 금액. 비율은 툴팁과 아래 구성 패널에서 본다
+function narrowLabel(n: NodeMeta): string {
+  if (n.kind === 'total') return `{t|${n.label}}\n{a|${fmtKRWShort(n.amount)}}`
+  return `{c|${n.label}}\n{${amountStyle(n)}|${fmtKRWShort(n.amount)}}`
+}
+function amountStyle(n: NodeMeta): string {
+  return n.kind === 'in' ? 'ai' : n.kind === 'sav' ? 'as' : n.kind === 'rem' || n.kind === 'def' ? 'ad' : 'ao'
+}
 
 function buildOption() {
   const m = meta.value
   const labelOf = (name: string) => m[name]?.label ?? name
+  const sm = narrow.value
+  // 모바일: 좌측 수입 라벨 칸은 수입이 있을 때만 둔다. 이름은 칸 폭에 맞춰 말줄임
+  const side = { width: SIDE_NARROW - 8, overflow: 'truncate', ellipsis: '…' }
+  // 가운데 열 라벨은 좁은 폭에서 띠 위에 얹히므로 반투명 바탕을 깔아 읽히게 한다
+  const mid = { backgroundColor: 'rgba(255,255,255,0.85)', padding: [2, 4], borderRadius: 4 }
+  const hasIn = incomeGroups.value.length > 0
+  const shift = sankeyData.value.shift
   return {
     animation: true,
     tooltip: {
@@ -204,9 +239,10 @@ function buildOption() {
     },
     series: [{
       type: 'sankey',
-      left: '20%', right: '20%', top: 32, bottom: 12,
-      nodeWidth: 14,
-      nodeGap: NODE_GAP, // 라벨 높이(LABEL_H) 이상이어야 이웃 노드 라벨이 겹치지 않는다
+      ...(sm
+        ? { left: hasIn ? SIDE_NARROW : 4, right: SIDE_NARROW, top: 48, bottom: 20, nodeWidth: 10, nodeGap: NODE_GAP_NARROW }
+        // 라벨 높이(LABEL_H) 이상이어야 이웃 노드 라벨이 겹치지 않는다
+        : { left: '20%', right: '20%', top: 32, bottom: 12, nodeWidth: 14, nodeGap: NODE_GAP }),
       nodeAlign: 'justify',
       draggable: false,
       layoutIterations: 0,   // 입력(금액 내림차순) 순서를 유지
@@ -218,30 +254,45 @@ function buildOption() {
         formatter: (p: { name: string }) => {
           const n = m[p.name]
           if (!n) return ''
-          if (n.kind === 'def') return `{c|${n.label}}  {ad|${fmtKRW(n.amount)}}`
-          if (n.kind === 'total') return `{t|${n.label}} {a|${fmtKRW(n.amount)}}`
-          const pct = n.share !== null ? `  {p|${fmtPct(n.share)}}` : ''
-          // 1줄: [이름 금액 비율] — 높이를 낮춰 작은 노드끼리도 겹치지 않게 하면서 차트 전체 높이를 줄인다
-          // (비율의 기준은 툴팁에 '수입의/총지출의/총저축의 N%'로 표시된다)
-          return `{c|${n.label}}  {${n.kind === 'in' ? 'ai' : n.kind === 'sav' ? 'as' : n.kind === 'rem' ? 'ad' : 'ao'}|${fmtKRW(n.amount)}}${pct}`
+          return sm ? narrowLabel(n) : wideLabel(n)
         },
-        rich: {
-          c: { fontSize: 14, fontWeight: 600, color: '#334155', lineHeight: 20 },
-          ai: { fontSize: 13, fontWeight: 700, color: '#2563eb', lineHeight: 18 },
-          as: { fontSize: 13, fontWeight: 700, color: '#0f766e', lineHeight: 18 },
-          ad: { fontSize: 13, fontWeight: 700, color: '#64748b', lineHeight: 18 },
-          ao: { fontSize: 13, fontWeight: 700, color: '#dc2626', lineHeight: 18 },
-          p: { fontSize: 11, color: '#94a3b8', lineHeight: 16 },
-          t: { fontSize: 13, fontWeight: 700, color: '#334155', lineHeight: 18 },
-          a: { fontSize: 14, fontWeight: 700, color: '#1e293b', lineHeight: 18 }
-        }
+        rich: sm
+          ? {
+              c: { fontSize: 12, fontWeight: 600, color: '#334155', lineHeight: 15 },
+              ai: { fontSize: 12, fontWeight: 700, color: '#2563eb', lineHeight: 15 },
+              as: { fontSize: 12, fontWeight: 700, color: '#0f766e', lineHeight: 15 },
+              ad: { fontSize: 12, fontWeight: 700, color: '#64748b', lineHeight: 15 },
+              ao: { fontSize: 12, fontWeight: 700, color: '#dc2626', lineHeight: 15 },
+              t: { fontSize: 11, fontWeight: 600, color: '#64748b', lineHeight: 14 },
+              a: { fontSize: 13, fontWeight: 700, color: '#1e293b', lineHeight: 16 }
+            }
+          : {
+              c: { fontSize: 14, fontWeight: 600, color: '#334155', lineHeight: 20 },
+              ai: { fontSize: 13, fontWeight: 700, color: '#2563eb', lineHeight: 18 },
+              as: { fontSize: 13, fontWeight: 700, color: '#0f766e', lineHeight: 18 },
+              ad: { fontSize: 13, fontWeight: 700, color: '#64748b', lineHeight: 18 },
+              ao: { fontSize: 13, fontWeight: 700, color: '#dc2626', lineHeight: 18 },
+              p: { fontSize: 11, color: '#94a3b8', lineHeight: 16 },
+              t: { fontSize: 13, fontWeight: 700, color: '#334155', lineHeight: 18 },
+              a: { fontSize: 14, fontWeight: 700, color: '#1e293b', lineHeight: 18 }
+            }
       },
-      levels: [
-        { depth: 0, label: { position: 'left' } },
-        { depth: 1, label: { position: 'top', distance: 6 } },
-        { depth: 2, label: { position: 'top', distance: 6 } },
-        { depth: 3, label: { position: 'right' } }
-      ],
+      // 모바일에서는 가운데 두 열(총수입 | 총지출·총저축·남은 금액)의 위쪽 라벨이 서로 붙으므로
+      // 총수입은 노드에서 왼쪽으로, 오른쪽 열은 노드에서 오른쪽으로 펼쳐 겹치지 않게 한다
+      // (sankeyData에서 열을 당겼으면 같은 만큼 깊이를 당긴다)
+      levels: (sm
+        ? [
+            { depth: 0, label: { position: 'left', align: 'right', ...side } },
+            { depth: 1, label: { position: 'top', distance: 4, align: 'right', ...mid } },
+            { depth: 2, label: { position: 'top', distance: 4, align: 'left', ...mid } },
+            { depth: 3, label: { position: 'right', ...side } }
+          ]
+        : [
+            { depth: 0, label: { position: 'left' } },
+            { depth: 1, label: { position: 'top', distance: 6 } },
+            { depth: 2, label: { position: 'top', distance: 6 } },
+            { depth: 3, label: { position: 'right' } }
+          ]).filter((l) => l.depth >= shift).map((l) => ({ ...l, depth: l.depth - shift })),
       data: sankeyData.value.nodes,
       links: sankeyData.value.links
     }]
@@ -253,6 +304,9 @@ const hasChart = computed(() => periodHasData.value && (incomeGroups.value.lengt
 // 상·하한을 두어 데이터가 많아도 화면을 과하게 차지하지 않는다.
 const chartHeight = computed(() => {
   const rows = Math.max(incomeGroups.value.length, expenseGroups.value.length + savingsGroups.value.length)
+  // 모바일은 폭 대신 세로로 늘린다 — 오른쪽(지출·저축) 범주가 많으면 범주마다 띠 두께가 보이도록
+  // 간격(NODE_GAP_NARROW)에 띠 몫(ROW_BAND_NARROW)을 더한 만큼 키운다
+  if (narrow.value) return Math.min(900, Math.max(360, rows * (NODE_GAP_NARROW + ROW_BAND_NARROW) + 140))
   return Math.min(520, Math.max(300, rows * NODE_GAP + 150))
 })
 
@@ -268,15 +322,20 @@ async function render() {
     echarts.use([SankeyChart, TooltipComponent, CanvasRenderer])
     if (!chartEl.value) return
     chart.value = echarts.init(chartEl.value)
-    ro = new ResizeObserver(() => chart.value?.resize())
+    ro = new ResizeObserver(() => {
+      // 배치가 바뀌는 경계를 넘으면 watch가 옵션을 다시 그린다
+      if (chartEl.value) narrow.value = chartEl.value.clientWidth < NARROW_W
+      chart.value?.resize()
+    })
     ro.observe(chartEl.value)
   }
+  narrow.value = chartEl.value.clientWidth < NARROW_W
   chart.value.setOption(buildOption(), true)
   chart.value.resize()
 }
 
 onMounted(render)
-watch([sankeyData, meta, chartHeight, hasChart], async () => {
+watch([sankeyData, meta, chartHeight, hasChart, narrow], async () => {
   // v-if 로 DOM이 새로 만들어지면 이전 인스턴스는 죽은 요소를 보고 있으므로 폐기 후 재생성
   if (chart.value && chart.value.getDom() !== chartEl.value) {
     ro?.disconnect(); chart.value.dispose(); chart.value = null
@@ -290,6 +349,13 @@ onBeforeUnmount(() => { ro?.disconnect(); chart.value?.dispose(); chart.value = 
 // ₩1,000,000 형식
 function fmtKRW(n: number): string {
   return '₩' + Math.round(n).toLocaleString('ko-KR')
+}
+// 모바일 샌키 라벨용 짧은 금액: ₩8,500 / ₩1,907.8만 / ₩1.23억
+function fmtKRWShort(n: number): string {
+  const a = Math.abs(n)
+  if (a >= 1e8) return '₩' + (n / 1e8).toLocaleString('ko-KR', { maximumFractionDigits: 2 }) + '억'
+  if (a >= 1e4) return '₩' + (n / 1e4).toLocaleString('ko-KR', { maximumFractionDigits: 1 }) + '만'
+  return fmtKRW(n)
 }
 function fmtPct(n: number): string {
   return (n * 100).toFixed(1) + '%'
