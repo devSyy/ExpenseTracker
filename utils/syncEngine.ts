@@ -28,6 +28,8 @@ const K_CLOCK = 'sync:clock:v1'
 const K_APPLIED = 'sync:applied:v1'
 const K_HELD = 'sync:held:v1'
 const K_DIAG = 'sync:diag:v1'
+/** 이 앱 버전이 모르는 저장 키의 수신 레코드 (rid → 레코드). 앱이 업데이트되면 반영한다 */
+const K_PARKED = 'sync:parked:v1'
 
 interface SyncConfig { syncId: string; authToken: string; deviceId: string; api: string }
 interface Cursor { seq: number; epoch: number; lastSyncAt: number | null }
@@ -57,6 +59,8 @@ interface PlainRecord { v: 1; k: string; id: string | null; d: unknown | null; u
 const PUSH_BATCH = 50
 const DEBOUNCE_MS = 2000
 const MAX_BACKOFF_MS = 60_000
+/** 기록된 시계가 지금보다 이만큼 넘게 앞서 있으면 시계가 잘못돼 있던 것으로 본다 */
+const CLOCK_REBASE_MS = 10 * 60 * 1000
 
 export type ResyncReason = 'EPOCH_CHANGED' | 'GC_PASSED' | 'CURSOR_AHEAD'
 
@@ -90,6 +94,8 @@ let debounceTimer: ReturnType<typeof setTimeout> | null = null
 let retryTimer: ReturnType<typeof setTimeout> | null = null
 let backoff = 2000
 let running = false
+/** 동기화 중에 다시 요청됐다 — 끝나면 한 번 더 돈다 */
+let rerun = false
 let capturing = 0
 /** 엔진이 원격 변경을 저장소에 쓰는 중 — 자기 쓰기를 로컬 변경으로 오인하지 않게 한다 */
 let applying = 0
@@ -161,6 +167,7 @@ export async function initSync(api: string): Promise<void> {
   syncStatus.ready = true
   if (cfg && keys) {
     repairBrokenCollections()          // 변경 감지보다 먼저 — 깨진 값을 그대로 비교하면 모든 항목이 삭제로 전파된다
+    applyParked()                      // 앱 업데이트로 알게 된 키의 보관 레코드 반영 — 역시 변경 감지보다 먼저
     await enqueueDiff(syncedKeys())   // 엔진이 꺼져 있던 동안의 쓰기를 반영
     await syncNow()
   }
@@ -261,11 +268,25 @@ export async function joinSpace(id: string, key: string, mode: 'replace' | 'merg
 
   await activate(id, key, d.authToken, d.encKey, d.ridKey, probe.epoch)
   syncStatus.phase = 'syncing'   // 첫 수신이 끝날 때까지 '동기화 중'으로 표시
-  if (mode === 'replace') clearLocalSyncedData()
-  await pullAll()
-  if (mode === 'replace') reloadKeys(syncedKeys())   // 서버에 없는 키도 비워진 상태로 다시 읽는다
-  if (mode === 'merge') await enqueueDiff(syncedKeys())
+  if (mode === 'replace') {
+    // 다 받은 뒤에 이 기기 데이터를 바꾼다(S-6). 받다가 실패하면 참여를 취소한다 —
+    // 참여 상태로 남으면 다음 시작 때 변경 감지가 이 기기 데이터를 모두 올려 '병합'이 되어 버린다
+    try {
+      await replaceFromServer(probe.epoch, false)
+    } catch (e) {
+      await leaveSpace()
+      throw e
+    }
+  } else {
+    await pullAll()
+    await enqueueDiff(syncedKeys())
+  }
   await syncNow()
+}
+
+/** 이 기기에 동기화 대상 데이터가 하나라도 있는지 — '바꾸기' 참여 전 확인용(S-6) */
+export function hasLocalSyncedData(): boolean {
+  return syncedKeys().some((key) => extract(configFor(key), storage.getRaw(key) ?? undefined).size > 0)
 }
 
 export async function revealAccess(baseUrl: string): Promise<{ id: string; key: string; link: string } | null> {
@@ -278,7 +299,7 @@ export async function leaveSpace(): Promise<void> {
   cfg = null
   keys = null
   ridCache.clear()
-  for (const k of [K_CONFIG, K_CURSOR, K_SHADOW, K_OUTBOX, K_CLOCK, K_HELD, K_DIAG]) storage.remove(k)
+  for (const k of [K_CONFIG, K_CURSOR, K_SHADOW, K_OUTBOX, K_CLOCK, K_HELD, K_DIAG, K_PARKED]) storage.remove(k)
   await keyStore.clear().catch(() => undefined)
   Object.assign(syncStatus, {
     configured: false, syncId: '', phase: 'idle', lastSyncAt: null, pending: 0, held: [],
@@ -307,6 +328,7 @@ async function activate(
   storage.set(K_OUTBOX, [])
   storage.remove(K_HELD)
   storage.remove(K_DIAG)
+  storage.remove(K_PARKED)
   Object.assign(syncStatus, { configured: true, syncId: id, error: null, resync: null, phase: 'idle', held: [] })
 }
 
@@ -317,27 +339,61 @@ async function activate(
  * 순서: 대기 중인 변경 감지 마무리 → pull(원격 변경 수신) → 저장소 반영 → outbox flush(push).
  * 받은 원격 변경이 더 새로우면 같은 레코드의 미전송 로컬 변경은 LWW로 outbox에서 빠진다.
  */
-export async function syncNow(): Promise<void> {
+export async function syncNow(opts: { manual?: boolean } = {}): Promise<void> {
   if (!cfg || !keys || syncStatus.resync) return
-  if (syncStatus.phase === 'blocked' && syncStatus.error?.code !== 'TOO_MANY_ATTEMPTS') return
-  await withLock(async () => {
-    if (running) return
+  // 차단 상태라도 사용자가 직접 누르면 다시 시도한다(S-5) — 시계를 고쳤거나 다시 참여했을 수 있다
+  if (syncStatus.phase === 'blocked' && !opts.manual && syncStatus.error?.code !== 'TOO_MANY_ATTEMPTS') return
+  if (running) { rerun = true; return }   // 이 탭에서 동기화 중 — 끝난 뒤 한 번 더 돈다(S-4)
+  const acquired = await withLock(async () => {
+    if (running) { rerun = true; return }
     running = true
-    syncStatus.phase = 'syncing'
     try {
-      await diffQueue
-      await pullAll()
-      await pushAll()
-      backoff = 2000
-      syncStatus.error = null
-      syncStatus.phase = 'idle'
-    } catch (e) {
-      await handleError(e)
+      do {
+        rerun = false
+        syncStatus.phase = 'syncing'
+        try {
+          await diffQueue
+          rebaseFutureStamps()
+          await pullAll()
+          await pushAll()
+          backoff = 2000
+          syncStatus.error = null
+          syncStatus.phase = 'idle'
+        } catch (e) {
+          rerun = false   // 실패했으면 오류 처리의 재시도 일정에 맡긴다
+          await handleError(e)
+        }
+      } while (rerun && cfg && keys)
     } finally {
       running = false
       syncStatus.pending = outbox().size
     }
   })
+  // 다른 탭이 동기화 중이었다 — 그 탭이 끝난 뒤 이 탭의 변경도 보내도록 잠시 뒤 다시 시도한다(S-4)
+  if (!acquired) {
+    if (debounceTimer) clearTimeout(debounceTimer)
+    debounceTimer = setTimeout(() => void syncNow(), DEBOUNCE_MS)
+  }
+}
+
+/**
+ * S-5 — 기기 시계가 앞서 있던 동안 찍은 updatedAt은 시계를 고친 뒤에도 미래라서 서버가 계속 거부한다.
+ * 기록된 시계가 지금보다 크게 앞서 있으면, 아직 보내지 못한 이 기기의 변경을 지금 시각으로 다시 찍는다.
+ */
+function rebaseFutureStamps(): void {
+  if (!cfg) return
+  const now = Date.now()
+  if ((storage.getRaw<number>(K_CLOCK) ?? 0) <= now + CLOCK_REBASE_MS) return
+  storage.set(K_CLOCK, now)
+  const shadow = loadShadow()
+  let changed = false
+  for (const rid of outbox()) {
+    const s = shadow[rid]
+    if (!s || s.dv !== cfg.deviceId || s.u <= now + CLOCK_REBASE_MS) continue
+    shadow[rid] = { ...s, u: tick() }
+    changed = true
+  }
+  if (changed) saveShadow(shadow)
 }
 
 function schedulePush(): void {
@@ -346,12 +402,14 @@ function schedulePush(): void {
   debounceTimer = setTimeout(() => void syncNow(), DEBOUNCE_MS)
 }
 
-async function withLock(fn: () => Promise<void>): Promise<void> {
-  // 같은 기기의 여러 탭 중 하나만 동기화한다 (R-05)
-  const locks = (navigator as Navigator & { locks?: LockManager }).locks
-  if (!locks) return fn()
-  await locks.request('et-sync', { ifAvailable: true }, async (lock) => {
-    if (lock) await fn()
+/** 같은 기기의 여러 탭 중 하나만 동기화한다 (R-05). 결과: 잠금을 얻어 fn을 실행했는지 */
+async function withLock(fn: () => Promise<void>): Promise<boolean> {
+  const locks = (globalThis.navigator as Navigator & { locks?: LockManager } | undefined)?.locks
+  if (!locks) { await fn(); return true }
+  return locks.request('et-sync', { ifAvailable: true }, async (lock) => {
+    if (!lock) return false
+    await fn()
+    return true
   })
 }
 
@@ -362,7 +420,7 @@ async function handleError(e: unknown): Promise<void> {
       return setError('UNAUTHORIZED', '공간이 폐기되었거나 접속키가 바뀌었습니다. 이 기기를 해제한 뒤 다시 참여하세요.', 'blocked')
     }
     if (e.code === 'CLOCK_SKEW') {
-      return setError('CLOCK_SKEW', '기기 시계가 실제 시각보다 크게 앞서 있습니다. 시계를 맞춘 뒤 동기화를 누르세요.', 'blocked')
+      return setError('CLOCK_SKEW', '기기 시계가 실제 시각보다 크게 앞서 있습니다. 시계를 맞춘 뒤 동기화 버튼을 누르세요.', 'blocked')
     }
     if (e.code === 'TOO_MANY_ATTEMPTS') {
       setError(e.code, e.message, 'blocked', e.retryAfter)
@@ -585,6 +643,93 @@ function anyDirty(): boolean {
   return false
 }
 
+interface ServerChange { rid: string; seq: number; updatedAt: number; device: string; deleted: boolean; blob: string }
+interface ChangesPage { head: number; epoch: number; lastSeq: number; more: boolean; changes: ServerChange[] }
+/** 복호화한 수신 레코드 (실패하면 rec = null) */
+interface Received { rid: string; rec: PlainRecord | null }
+
+/** 변경분 한 페이지를 받아 복호화한다 */
+async function fetchPage(since: number, epoch: number): Promise<{ page: ChangesPage; received: Received[] }> {
+  const page = await request<ChangesPage>(
+    'GET', `/v1/spaces/${cfg!.syncId}/changes?since=${since}&epoch=${epoch}&limit=500`, undefined, cfg!.authToken
+  )
+  const encKey = keys!.encKey
+  const received = await Promise.all(page.changes.map(async (c) => ({
+    rid: c.rid,
+    rec: await open<PlainRecord>(encKey, c.rid, c.blob).catch(() => null)
+  })))
+  return { page, received }
+}
+
+/**
+ * 받은 레코드를 shadow보다 새로운 것만 저장소에 반영한다. await 없이 한 번에 실행해
+ * 그 사이 diff가 기록한 shadow·outbox를 덮어쓰지 않는다(S-2).
+ */
+function applyReceived(received: Received[], touched: Set<string>): void {
+  const shadow = loadShadow()
+  const box = outbox()
+  const held = heldKeys()
+  const parked = loadParked()
+  let parkedChanged = false
+  const groups = new Map<string, Change[]>()
+
+  for (const { rid, rec } of received) {
+    if (!rec) {
+      console.warn('[sync] 복호화 실패 — 건너뜀', rid)   // 변조되었거나 다른 키로 쓰인 레코드
+      updateDiag((d) => { d.decryptFailed++; d.decryptFailedRids = [...d.decryptFailedRids, rid].slice(-5) })
+      continue
+    }
+    if (!isSyncedKey(rec.k)) {
+      // 이 앱 버전이 모르는 저장 키 — 커서는 앞으로 가므로 버리지 않고 보관했다가 앱이 업데이트되면 반영한다(S-7)
+      const p = parked[rid]
+      if (!p || rec.u > p.u || (rec.u === p.u && rec.dv > p.dv)) { parked[rid] = rec; parkedChanged = true }
+      updateDiag((d) => { d.unknownKeys[rec.k] = (d.unknownKeys[rec.k] ?? 0) + 1 })
+      continue
+    }
+    tick(rec.u)
+    const s = shadow[rid]
+    const newer = !s || rec.u > s.u || (rec.u === s.u && rec.dv > s.dv)
+    if (!newer) continue
+
+    // 보류 중인 키는 저장소에 쓰지 않고 shadow만 갱신한다 → '동기화 저장' 때 이 기기 상태가 기준이 된다
+    if (!held.has(rec.k)) {
+      const list = groups.get(rec.k) ?? []
+      list.push({ id: rec.id, data: rec.del ? null : rec.d })
+      groups.set(rec.k, list)
+    }
+    shadow[rid] = rec.del
+      ? { k: rec.k, id: rec.id, h: '', u: rec.u, dv: rec.dv, d: 1 }
+      : { k: rec.k, id: rec.id, h: hashOf(rec.d), n: normalizedHashOf(rec.k, rec.id, rec.d), u: rec.u, dv: rec.dv }
+    box.delete(rid)   // 원격이 더 새롭다 → 보류 중인 로컬 변경은 LWW에서 진다
+  }
+
+  if (groups.size) {
+    const failed = applyingWrites(() => {
+      for (const [key, changes] of groups) {
+        const current = storage.getRaw(key) ?? undefined
+        const next = applyChanges(configFor(key), current, changes)
+        if (next === undefined) storage.remove(key)
+        else if (!storage.set(key, next)) return key
+        touched.add(key)
+      }
+      return null
+    })
+    if (failed) throw new SyncHttpError(0, 'QUOTA', `브라우저 저장 공간이 부족해 '${failed}'를 저장하지 못했습니다.`)
+  }
+  saveShadow(shadow)
+  saveOutbox(box)
+  if (parkedChanged) storage.set(K_PARKED, parked)
+}
+
+function finishPull(touched: Set<string>): void {
+  syncStatus.lastSyncAt = Date.now()
+  if (touched.size) {
+    const list = [...touched]
+    reloadKeys(list)
+    storage.set(K_APPLIED, { keys: list, at: Date.now() })
+  }
+}
+
 async function pullAll(): Promise<void> {
   if (!cfg || !keys) return
   if (anyDirty()) {
@@ -598,78 +743,83 @@ async function pullAll(): Promise<void> {
   const touched = new Set<string>()
   for (;;) {
     const cur = cursor()
-    const page = await request<{
-      head: number; epoch: number; lastSeq: number; more: boolean
-      changes: Array<{ rid: string; seq: number; updatedAt: number; device: string; deleted: boolean; blob: string }>
-    }>('GET', `/v1/spaces/${cfg.syncId}/changes?since=${cur.seq}&epoch=${cur.epoch}&limit=500`, undefined, cfg.authToken)
-
-    // 복호화(비동기)를 먼저 끝낸다. 아래 반영은 await 없이 한 번에 실행해
-    // 그 사이 diff가 기록한 shadow·outbox를 덮어쓰지 않는다(S-2)
-    const encKey = keys.encKey
-    const opened = await Promise.all(page.changes.map((c) =>
-      open<PlainRecord>(encKey, c.rid, c.blob).catch(() => null)
-    ))
+    const { page, received } = await fetchPage(cur.seq, cur.epoch)
     if (!cfg || !keys) return
-
-    const shadow = loadShadow()
-    const box = outbox()
-    const held = heldKeys()
-    const groups = new Map<string, Change[]>()
-
-    for (const [i, c] of page.changes.entries()) {
-      const rec = opened[i]
-      if (!rec) {
-        console.warn('[sync] 복호화 실패 — 건너뜀', c.rid)   // 변조되었거나 다른 키로 쓰인 레코드
-        updateDiag((d) => { d.decryptFailed++; d.decryptFailedRids = [...d.decryptFailedRids, c.rid].slice(-5) })
-        continue
-      }
-      if (!isSyncedKey(rec.k)) {   // 이 앱 버전이 모르는 저장 키
-        updateDiag((d) => { d.unknownKeys[rec.k] = (d.unknownKeys[rec.k] ?? 0) + 1 })
-        continue
-      }
-      tick(rec.u)
-      const s = shadow[c.rid]
-      const newer = !s || rec.u > s.u || (rec.u === s.u && rec.dv > s.dv)
-      if (!newer) continue
-
-      // 보류 중인 키는 저장소에 쓰지 않고 shadow만 갱신한다 → '동기화 저장' 때 이 기기 상태가 기준이 된다
-      if (!held.has(rec.k)) {
-        const list = groups.get(rec.k) ?? []
-        list.push({ id: rec.id, data: rec.del ? null : rec.d })
-        groups.set(rec.k, list)
-      }
-      shadow[c.rid] = rec.del
-        ? { k: rec.k, id: rec.id, h: '', u: rec.u, dv: rec.dv, d: 1 }
-        : { k: rec.k, id: rec.id, h: hashOf(rec.d), n: normalizedHashOf(rec.k, rec.id, rec.d), u: rec.u, dv: rec.dv }
-      box.delete(c.rid)   // 원격이 더 새롭다 → 보류 중인 로컬 변경은 LWW에서 진다
-    }
-
-    if (groups.size) {
-      const failed = applyingWrites(() => {
-        for (const [key, changes] of groups) {
-          const current = storage.getRaw(key) ?? undefined
-          const next = applyChanges(configFor(key), current, changes)
-          if (next === undefined) storage.remove(key)
-          else if (!storage.set(key, next)) return key
-          touched.add(key)
-        }
-        return null
-      })
-      if (failed) throw new SyncHttpError(0, 'QUOTA', `브라우저 저장 공간이 부족해 '${failed}'를 저장하지 못했습니다.`)
-    }
-    saveShadow(shadow)
-    saveOutbox(box)
+    applyReceived(received, touched)
     storage.set(K_CURSOR, { seq: page.lastSeq, epoch: page.epoch, lastSyncAt: Date.now() } satisfies Cursor)
     updateDiag((d) => { d.serverHead = page.head })
     if (!page.more) break
   }
+  finishPull(touched)
+}
 
-  syncStatus.lastSyncAt = Date.now()
-  if (touched.size) {
-    const list = [...touched]
-    reloadKeys(list)
-    storage.set(K_APPLIED, { keys: list, at: Date.now() })
+/**
+ * 서버 데이터로 이 기기를 바꾼다 ('바꾸기' 참여·전체 재동기화).
+ * 서버 데이터를 끝까지 받은 뒤에야 로컬을 지우고 한 번에 채운다 — 받는 도중 실패하면 로컬은 그대로다(S-6).
+ * keepPending이면 보내지 못한 변경을 교체 직전에 읽어 두었다가 교체 뒤 일반 쓰기로 되돌려 놓는다
+ * (같은 동기 구간이라 그 사이 잃을 틈이 없다). 결과: 되돌려 놓은 저장 키
+ */
+async function replaceFromServer(epoch: number, keepPending: boolean): Promise<string[]> {
+  const received: Received[] = []
+  let since = 0
+  let last: ChangesPage | null = null
+  for (;;) {
+    const r = await fetchPage(since, epoch)
+    if (!cfg || !keys) return []
+    received.push(...r.received)
+    last = r.page
+    since = r.page.lastSeq
+    if (!r.page.more) break
   }
+
+  const page = last!
+  const saved = keepPending ? pendingValues() : []
+  clearLocalSyncedData()
+  const touched = new Set<string>()
+  applyReceived(received, touched)
+  storage.set(K_CURSOR, { seq: page.lastSeq, epoch: page.epoch, lastSyncAt: Date.now() } satisfies Cursor)
+  updateDiag((d) => { d.serverHead = page.head })
+
+  // 일반 쓰기로 되돌려 놓으면 쓰기 감시가 updatedAt을 새로 찍어 outbox에 넣는다
+  const byKey = new Map<string, Change[]>()
+  for (const s of saved) byKey.set(s.k, [...(byKey.get(s.k) ?? []), { id: s.id, data: s.data }])
+  for (const [key, changes] of byKey) {
+    const current = storage.getRaw(key) ?? undefined
+    const next = applyChanges(configFor(key), current, changes)
+    if (next === undefined) storage.remove(key)
+    else storage.set(key, next)
+  }
+
+  syncStatus.deferred = false
+  finishPull(touched)
+  reloadKeys(syncedKeys())   // 서버에 없는 키도 비워진 상태로 다시 읽는다
+  return [...byKey.keys()]
+}
+
+/** 보내지 못한 변경의 지금 값 (삭제는 data = null) */
+function pendingValues(): Array<{ k: string; id: string | null; data: unknown | null }> {
+  const shadow = loadShadow()
+  const out: Array<{ k: string; id: string | null; data: unknown | null }> = []
+  for (const rid of outbox()) {
+    const s = shadow[rid]
+    if (!s) continue
+    const value = storage.getRaw(s.k) ?? undefined
+    out.push({ k: s.k, id: s.id, data: s.d ? null : (extract(configFor(s.k), value).get(s.id) ?? null) })
+  }
+  return out
+}
+
+/** 보관해 둔 모르는 키의 레코드 중 이제 아는 키가 된 것을 반영한다 (앱 업데이트 뒤 시작할 때) */
+function applyParked(): void {
+  const parked = loadParked()
+  const ready = Object.entries(parked).filter(([, rec]) => isSyncedKey(rec.k))
+  if (ready.length === 0) return
+  const touched = new Set<string>()
+  applyReceived(ready.map(([rid, rec]) => ({ rid, rec })), touched)
+  const rest = loadParked()
+  for (const [rid] of ready) delete rest[rid]
+  storage.set(K_PARKED, rest)
+  finishPull(touched)
 }
 
 function reloadKeys(list: string[]): void {
@@ -718,35 +868,10 @@ async function fullResync(epoch: number, keepPending: boolean): Promise<void> {
     setError('RESYNC_DEFERRED', '서버와 다시 맞춰야 합니다. 저장하지 않은 거래 편집을 먼저 저장하세요.', 'error')
     return
   }
-  // 보관할 미반영 변경 (GC 경과·커서 역전일 때만)
-  const saved: Array<{ k: string; id: string | null; data: unknown | null }> = []
-  if (keepPending) {
-    const shadow = loadShadow()
-    for (const rid of outbox()) {
-      const s = shadow[rid]
-      if (!s) continue
-      const value = storage.getRaw(s.k) ?? undefined
-      saved.push({ k: s.k, id: s.id, data: s.d ? null : (extract(configFor(s.k), value).get(s.id) ?? null) })
-    }
-  }
-
-  clearLocalSyncedData()
-  storage.set(K_CURSOR, { seq: 0, epoch, lastSyncAt: null } satisfies Cursor)
-  await pullAll()
-  reloadKeys(syncedKeys())
-
-  if (saved.length) {
-    // 일반 쓰기로 되돌려 놓으면 쓰기 감시가 updatedAt을 새로 찍어 outbox에 넣는다
-    const byKey = new Map<string, Change[]>()
-    for (const s of saved) byKey.set(s.k, [...(byKey.get(s.k) ?? []), { id: s.id, data: s.data }])
-    for (const [key, changes] of byKey) {
-      const current = storage.getRaw(key) ?? undefined
-      const next = applyChanges(configFor(key), current, changes)
-      if (next === undefined) storage.remove(key)
-      else storage.set(key, next)
-    }
-    reloadKeys([...byKey.keys()])
-    await diffQueue
+  await diffQueue
+  const restored = await replaceFromServer(epoch, keepPending)
+  if (restored.length) {
+    await enqueueDiff(restored)
     await pushAll()
   }
   syncStatus.phase = 'idle'
@@ -915,6 +1040,9 @@ function updateDiag(fn: (d: DiagLog) => void): void {
 function cursor(): Cursor {
   return storage.getRaw<Cursor>(K_CURSOR) ?? { seq: 0, epoch: 1, lastSyncAt: null }
 }
+function loadParked(): Record<string, PlainRecord> {
+  return storage.getRaw<Record<string, PlainRecord>>(K_PARKED) ?? {}
+}
 function loadShadow(): Shadow {
   return storage.getRaw<Shadow>(K_SHADOW) ?? {}
 }
@@ -971,6 +1099,11 @@ export const __testing = {
   pushAll,
   pullAll,
   repairBrokenCollections,
+  applyParked,
+  replaceFromServer,
+  fullResync,
+  syncNow,
+  parked: () => loadParked(),
   outbox: () => [...outbox()],
   shadow: () => loadShadow(),
   ridFor

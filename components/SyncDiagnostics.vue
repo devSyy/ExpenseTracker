@@ -53,7 +53,7 @@ const hasProblem = computed(() => {
 
 async function onSyncNow() {
   busy.value = true
-  try { await syncNow() } finally { busy.value = false; await refresh() }
+  try { await syncNow({ manual: true }) } finally { busy.value = false; await refresh() }
   emit('notify', syncStatus.error ? 'err' : 'ok', syncStatus.error ? syncStatus.error.message : '동기화했습니다')
 }
 

@@ -5,7 +5,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import QRCode from 'qrcode'
 import {
-  commitHeld, createSpace, destroySpace, discardHeld, joinSpace, leaveSpace, pendingJoin, resolveResync,
+  commitHeld, createSpace, destroySpace, discardHeld, hasLocalSyncedData, joinSpace, leaveSpace, pendingJoin, resolveResync,
   revealAccess, syncNow, syncStatus, SyncHttpError
 } from '~/utils/syncEngine'
 import { keyLabel } from '~/utils/syncSchema'
@@ -169,7 +169,7 @@ async function onJoin() {
     return
   }
   if (joinMode.value === 'replace' && hasLocalData() &&
-      !window.confirm('이 기기의 거래·설정이 서버 데이터로 바뀝니다. 계속할까요?')) return
+      !window.confirm('이 기기의 거래·카테고리·자산 등 동기화 대상 데이터가 모두 서버 데이터로 바뀝니다. 계속할까요?')) return
 
   busy.value = true
   joining.value = true
@@ -187,14 +187,15 @@ async function onJoin() {
   }
 }
 
+// 거래뿐 아니라 자산·카드·대출 등 동기화 대상 키 중 하나라도 데이터가 있으면 확인한다(S-6)
 function hasLocalData(): boolean {
-  return useExpenses().transactions.value.length > 0
+  return useExpenses().transactions.value.length > 0 || hasLocalSyncedData()
 }
 
 // ── 연결된 상태 ──
 // 동기화 버튼 하나로 받기(pull) → 반영 → 보내기(outbox flush)를 모두 한다
 async function onSync() {
-  await syncNow()
+  await syncNow({ manual: true })
   if (!syncStatus.error) emit('notify', 'ok', '동기화했습니다')
 }
 
