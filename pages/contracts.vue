@@ -37,8 +37,9 @@ function notify(kind: 'ok' | 'err', text: string) {
 }
 
 // ── 필터 ──
-const STATUS_FILTERS = ['전체', '임박', '진행중', '예정', '만료', '해지'] as const
-type StatusFilter = typeof STATUS_FILTERS[number]
+// utils/txTable.ts의 STATUS_FILTERS(자동 import)와 이름이 겹치지 않게 한다
+const CONTRACT_STATUS_FILTERS = ['전체', '임박', '진행중', '예정', '만료', '해지'] as const
+type StatusFilter = typeof CONTRACT_STATUS_FILTERS[number]
 
 const statusFilter = ref<StatusFilter>('전체')
 const kindFilter = ref<string>('전체')
@@ -339,7 +340,7 @@ function pct(v: ContractView): number {
         <!-- 상태 칩 -->
         <div class="flex flex-wrap gap-2">
           <button
-            v-for="s in STATUS_FILTERS"
+            v-for="s in CONTRACT_STATUS_FILTERS"
             :key="s"
             type="button"
             :class="['status-chip', statusFilter === s ? 'is-active' : '']"
@@ -493,7 +494,7 @@ function pct(v: ContractView): number {
         <li>월 환산 금액은 주기가 다른 계약을 나란히 비교하기 위한 값입니다. '일시' 결제는 반복 지출이 아니므로 합계에서 빠집니다.</li>
         <li>종료일을 비워두면 무기한 계약으로 처리되어 남은 기간·경과율을 계산하지 않습니다.</li>
         <li>해지는 날짜와 무관하게 종료로 취급합니다. 잘못 눌렀다면 '복구'로 되돌릴 수 있습니다.</li>
-        <li>이 페이지의 데이터는 브라우저(localStorage)에 저장되며, 설정 화면의 백업·복원에 함께 포함됩니다.</li>
+        <li>이 페이지의 데이터는 브라우저 저장소에 저장되며, 설정 화면의 백업·복원에 함께 포함됩니다.</li>
       </ol>
     </details>
   </div>

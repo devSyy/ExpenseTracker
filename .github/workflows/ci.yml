@@ -1,0 +1,61 @@
+name: CI
+
+# 품질 게이트 — 앱 단위 테스트·타입 검사·정적 빌드, 동기화 서버 타입 검사·API 시나리오 테스트.
+# master 푸시는 deploy.yml이 이 워크플로를 먼저 불러(workflow_call) 통과해야 배포한다.
+on:
+  pull_request:
+  push:
+    branches-ignore: [master]
+  workflow_call:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  app:
+    name: 앱 테스트 · 타입 검사 · 빌드
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - name: 단위 테스트
+        run: npm test
+      - name: 타입 검사
+        run: npx nuxi typecheck
+      - name: 정적 빌드
+        run: npm run generate
+
+  sync-api:
+    name: 동기화 서버 타입 검사 · API 테스트
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: sync
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: sync/package-lock.json
+      - run: npm ci
+      - name: 타입 검사
+        run: npx tsc --noEmit -p .
+      - name: 로컬 D1 스키마
+        run: npm run db:init:local
+      - name: API 시나리오 테스트
+        run: |
+          npx wrangler dev --local --test-scheduled --port 8787 > wrangler.log 2>&1 &
+          for i in $(seq 1 60); do
+            if curl -s -o /dev/null http://127.0.0.1:8787/v1/spaces; then break; fi
+            sleep 1
+          done
+          node test/api.test.mjs http://127.0.0.1:8787
+      - name: Worker 로그
+        if: failure()
+        run: cat wrangler.log || true
