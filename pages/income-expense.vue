@@ -401,6 +401,8 @@ interface DetailRow {
   amount: number
   /** 수입/지출 관리의 항목(수정·삭제 가능). 대시보드 원본 거래면 null — 수정은 거래내역 메뉴에서 */
   entry: IncomeExpenseTx | null
+  /** 대시보드 거래내역에서 이 행에 해당하는 거래 id — 원본 거래, 개별 가져오기의 원본, 수기 입력의 미러 */
+  dashTxId: string
 }
 
 function detailsOf(g: CategoryGroup): DetailRow[] {
@@ -416,14 +418,26 @@ function detailsOf(g: CategoryGroup): DetailRow[] {
           paymentMethod: d.paymentMethod ?? '',
           note: d.note ?? '',
           amount: Math.abs(Number(d.amount) || 0),
-          entry: null
+          entry: null,
+          dashTxId: d.id
         })
       }
     } else {
-      rows.push({ id: t.id, date: t.date, description: t.description, paymentMethod: t.paymentMethod, note: t.note, amount: t.amount, entry: t })
+      // 사용내역에서 1건씩 가져온 항목은 sourceId가 원본 거래 id, 수기 입력은 대시보드 미러(ie::<id>)로 찾는다
+      const dashTxId = t.source === 'dashboard' && t.sourceId && !t.sourceId.startsWith('agg::') ? t.sourceId : `ie::${t.id}`
+      rows.push({ id: t.id, date: t.date, description: t.description, paymentMethod: t.paymentMethod, note: t.note, amount: t.amount, entry: t, dashTxId })
     }
   }
   return rows.sort((a, b) => b.date.localeCompare(a.date))
+}
+
+/** 카테고리 합산의 펼친 거래 행 클릭 → 대시보드 거래내역 표에서 그 거래를 보여 준다 */
+function showInDashboard(r: DetailRow) {
+  if (!allDashboardTxs.value.some((t) => t.id === r.dashTxId)) {
+    notify('err', '대시보드 거래내역에서 이 거래를 찾지 못했습니다')
+    return
+  }
+  navigateTo({ path: '/', query: { tx: r.dashTxId } })
 }
 
 // 펼친 그룹 키 추적 — 클릭하면 그 카테고리의 개별 거래 보기
@@ -946,7 +960,15 @@ function fmtNet(n: number): string {
               </tr>
               <!-- 펼친 개별 거래 -->
               <template v-if="expandedKeys.has(g.key)">
-                <tr v-for="r in detailsOf(g)" :key="r.id" class="border-t border-slate-50 bg-slate-50/40">
+                <tr
+                  v-for="r in detailsOf(g)"
+                  :key="r.id"
+                  class="border-t border-slate-50 bg-slate-50/40 hover:bg-brand-50/60 cursor-pointer"
+                  tabindex="0"
+                  title="대시보드 거래내역에서 보기"
+                  @click="showInDashboard(r)"
+                  @keydown.enter.self="showInDashboard(r)"
+                >
                   <td class="py-1.5 px-3"></td>
                   <td class="py-1.5 px-3 tabular-nums text-slate-500 text-xs">{{ r.date }}</td>
                   <td class="py-1.5 px-3 text-slate-600 text-xs cell-ellipsis" colspan="2" :title="r.description || ''">{{ r.description || '–' }}</td>
@@ -957,7 +979,7 @@ function fmtNet(n: number): string {
                       g.kind === '수입' ? 'text-blue-600' : g.excluded ? 'text-slate-400' : 'text-rose-600'
                     ]"
                   >{{ g.kind === '수입' ? '+' : '-' }}{{ fmtKRW(r.amount) }}원
-                    <template v-if="r.entry">
+                    <span v-if="r.entry" @click.stop>
                       <TxMetaButton :id="r.entry.id" class="ml-1" @open="openMeta(r.entry)" />
                       <button type="button" class="icon-btn icon-edit ml-1" title="수정" aria-label="수정" @click.stop="startEditFromGroup(r.entry)">
                         <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
@@ -965,7 +987,7 @@ function fmtNet(n: number): string {
                       <button type="button" class="icon-btn icon-del" title="삭제" aria-label="삭제" @click.stop="onRemove(r.entry.id)">
                         <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-2 14a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2L5 6"/></svg>
                       </button>
-                    </template>
+                    </span>
                   </td>
                 </tr>
               </template>

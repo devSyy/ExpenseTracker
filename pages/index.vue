@@ -1,10 +1,10 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { useExpenses } from '~/composables/useExpenses'
 import { useFamily } from '~/composables/useFamily'
 import type TransactionsTable from '~/components/TransactionsTable.vue'
 
-const { transactions, filteredAll, warnings, reapplyDescriptionRules } = useExpenses()
+const { transactions, filteredAll, filters, warnings, reapplyDescriptionRules } = useExpenses()
 
 // 구성 팝업의 상위 거래를 누르면 아래 거래내역 표에서 그 행으로 이동해 강조한다
 const txTable = ref<InstanceType<typeof TransactionsTable> | null>(null)
@@ -12,6 +12,32 @@ function showTx(id: string) {
   const t = filteredAll.value.find((x) => x.id === id)
   if (t) txTable.value?.focusTx(t)
 }
+
+// 다른 화면(수입/지출의 카테고리 합산 등)에서 `/?tx=<거래 id>`로 넘어오면 거래내역 표에서 그 거래를 보여 준다.
+// 기간·카테고리 등 전역 필터에 가려 있을 수 있으므로 그 거래의 연·월로 맞추고 나머지 필터는 푼다.
+// 새로고침 직후엔 거래가 아직 로드되지 않았을 수 있어, 거래·표가 준비될 때까지 기다렸다가 한 번만 처리한다.
+const route = useRoute()
+const router = useRouter()
+watch(
+  [() => route.query.tx, () => transactions.value.length, txTable],
+  async ([q]) => {
+    const id = Array.isArray(q) ? q[0] : q
+    if (!id || !txTable.value) return
+    const t = transactions.value.find((x) => x.id === id)
+    if (!t) return
+    const { tx: _, ...rest } = route.query
+    router.replace({ query: rest })
+    filters.year = t.year
+    filters.month = t.month
+    filters.category = 'all'
+    filters.payment = 'all'
+    filters.costType = 'all'
+    filters.search = ''
+    await nextTick()
+    txTable.value?.focusTx(t)
+  },
+  { immediate: true }
+)
 const { hasActiveMember, activeMembers, isMemberActive } = useFamily()
 
 // 선택(체크)된 가족들의 거래 건수 — 필터와 무관하게 "합산 대상 데이터가 있는지"만 본다.
