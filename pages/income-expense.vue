@@ -1211,24 +1211,22 @@ function fmtNet(n: number): string {
 }
 
 /*
- * 카테고리 합산 — 고정분 852px + 합계(auto)
+ * 카테고리 합산 — 펼침 토글만 36px 고정, 나머지는 표 폭에 대한 비율(합계는 나머지 약 16%)
  *
- * 남는 폭을 가져가는 auto 컬럼은 '합계'다. 처음엔 '카테고리'를 auto로 뒀는데,
- * 이 표에서 auto 컬럼이 하나뿐이라 넓은 화면에서 남는 폭을 전부 흡수해
- * 카테고리 한 컬럼만 800px 넘게 늘어났다. 카테고리 이름은 길어야 열 글자 남짓이므로
- * 240px로 고정하고, 남는 폭은 우측 정렬 숫자인 '합계'가 받도록 바꿨다
- * (숫자 컬럼은 여백이 늘어도 어색하지 않다).
- * '비중'(막대 + 퍼센트)은 160px — 막대 80px + 숫자 52px가 들어가는 최소 폭.
+ * 예전엔 모든 컬럼을 px로 고정하고 남는 폭을 '합계' 하나가 받았는데, 넓은 화면에서
+ * '비중'과 '합계' 사이만 크게 벌어졌다. 비율로 나누면 화면이 넓어질수록 모든 컬럼 간격이 고르게 늘어난다.
+ * 비율은 min-width(1020px)에서 예전 px 폭과 거의 같게 잡았다 —
+ * 이보다 좁은 화면은 바깥 래퍼가 가로 스크롤하므로 '비중'(막대 80px + 숫자 52px + 여백)이 잘리지 않는다.
  */
 .ie-cat-table { min-width: 1020px; }
 .cat-col-toggle { width: 36px; }
-.cat-col-kind   { width: 88px; }
-.cat-col-name   { width: 240px; }
-.cat-col-count  { width: 88px; }
-.cat-col-avg    { width: 128px; }
-.cat-col-latest { width: 112px; }
-.cat-col-share  { width: 160px; }
-.cat-col-total  { width: auto; min-width: 168px; }
+.cat-col-kind   { width: 9%; }
+.cat-col-name   { width: 23%; }
+.cat-col-count  { width: 9%; }
+.cat-col-avg    { width: 12.5%; }
+.cat-col-latest { width: 11%; }
+.cat-col-share  { width: 15.5%; }
+.cat-col-total  { width: auto; }
 
 /*
  * 거래별 상세 — 고정분 720px + 내용·비고(auto)
