@@ -179,3 +179,16 @@ export function upgradeDefaultRules(existing: AutoRule[]): { rules: AutoRule[]; 
   }
   return { rules: upgraded ? out : existing, upgraded }
 }
+
+/** 이 id의 지금 기본 규칙 정의 (기본 규칙이 아니거나 정의에서 빠졌으면 null) */
+export function defaultRuleOf(id: string): AutoRule | null {
+  if (!isDefaultRuleId(id)) return null
+  return buildDefaultRules().find((r) => r.id === id) ?? null
+}
+
+/** 기본 규칙을 사용자가 고쳤는지 — 키워드·방식·카테고리·결제수단·태그 중 하나라도 지금 정의와 다르면 true */
+export function isModifiedDefault(r: AutoRule): boolean {
+  const d = defaultRuleOf(r.id)
+  if (!d) return false
+  return d.keyword !== r.keyword || d.mode !== r.mode || d.category !== r.category || d.paymentMethod !== r.paymentMethod || d.tags.join('\u0000') !== r.tags.join('\u0000')
+}

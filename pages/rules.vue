@@ -1,19 +1,25 @@
 <script setup lang="ts">
 // 분류 규칙 — 가맹점/내용에 키워드가 들어 있으면 카테고리(와 결제수단·태그)를 자동으로 정한다.
 // 업로드·수기 추가 때 자동으로 쓰이고, 이미 있는 거래에도 미리보기를 거쳐 일괄 적용할 수 있다.
-import { computed, reactive, ref } from 'vue'
-import { useAutoRules } from '~/composables/useAutoRules'
+import { computed, nextTick, reactive, ref } from 'vue'
+import { useAutoRules, type RemovedRules } from '~/composables/useAutoRules'
 import { useExpenses } from '~/composables/useExpenses'
 import { useTaxonomies } from '~/composables/useTaxonomies'
 import { useTxMeta, normalizeTag } from '~/composables/useTxMeta'
-import { MODE_LABEL, matchingRules, planChanges, previewRuleImpact, auditRules, unclassifiedMerchants, compileRegex, planConflictResolution, type RuleMode, type AutoRule, type RuleConflict, type UnclassifiedMerchant } from '~/utils/autoRules'
-import { isDefaultRuleId } from '~/utils/defaultAutoRules'
+import { MODE_LABEL, matches, matchingRules, planChanges, previewRuleImpact, auditRules, unclassifiedMerchants, compileRegex, planConflictResolution, normalizeForSearch, ruleMatches, exportRulesJson, parseRulesImport, type AutoRule, type RuleConflict, type UnclassifiedMerchant } from '~/utils/autoRules'
+import { isDefaultRuleId, isModifiedDefault } from '~/utils/defaultAutoRules'
 import { REFUND_CATEGORY, type TxType } from '~/utils/types'
 import { withBackupHint } from '~/utils/backupHint'
+import { createId } from '~/utils/id'
+import { downloadBytes } from '~/utils/download'
+import type { RuleDraft } from '~/components/AutoRuleForm.vue'
 
 useHead({ title: '분류 규칙 · 가계부' })
 
-const { rules, addRule, updateRule, removeRule, replaceRules, move, addHits, missingDefaultCount, restoreDefaults } = useAutoRules()
+const {
+  rules, addRule, updateRule, removeRule, removeRules, undoRemove, replaceRules, move, moveTo, duplicateRule,
+  setEnabled, setCategory, resetToDefault, importRules, addHits, missingDefaultCount, restoreDefaults
+} = useAutoRules()
 const { transactions, updateTransaction, saveToStorage } = useExpenses()
 const tax = useTaxonomies()
 const meta = useTxMeta()
@@ -28,12 +34,17 @@ const categoryGroups = computed(() =>
 )
 const paymentOptions = computed(() => tax.visiblePaymentNames.value)
 
-const toast = ref<{ kind: 'ok' | 'err'; text: string } | null>(null)
+const toast = ref<{ kind: 'ok' | 'err'; text: string; action?: { label: string; run: () => void } } | null>(null)
 let tt: ReturnType<typeof setTimeout> | undefined
-function notify(kind: 'ok' | 'err', text: string) {
-  toast.value = { kind, text }
+function notify(kind: 'ok' | 'err', text: string, action?: { label: string; run: () => void }) {
+  toast.value = { kind, text, action }
   if (tt) clearTimeout(tt)
-  tt = setTimeout(() => (toast.value = null), 3600)
+  tt = setTimeout(() => (toast.value = null), action ? 7000 : 3600)
+}
+function runToastAction() {
+  const a = toast.value?.action
+  toast.value = null
+  a?.run()
 }
 
 // ── 탭 ──
@@ -41,32 +52,95 @@ type Tab = 'rules' | 'audit' | 'unclassified' | 'apply'
 const tab = ref<Tab>('rules')
 
 // ── 폼 ──
-const blank = () => ({ keyword: '', mode: 'contains' as RuleMode, category: '', paymentMethod: '', tagText: '', enabled: true })
-const draft = reactive(blank())
+// 새 규칙은 기본으로 맨 위에 넣는다 — 직접 만든 규칙이 넓은 기본 규칙(커피·마트…)에 가려지지 않게
+const blank = (): RuleDraft => ({ keyword: '', mode: 'contains', category: '', paymentMethod: '', tagText: '', enabled: true, position: 'top' })
+const draft = reactive<RuleDraft>(blank())
 const editingId = ref<string | null>(null)
 const tagsOf = (text: string) => [...new Set(text.split(/[,\s]+/).map(normalizeTag).filter(Boolean))]
 
+/** 새 규칙 폼(목록 위)이 열렸는지. 수정 폼은 editingId가 있을 때 그 규칙 행 바로 아래에 열린다 */
 const formOpen = ref(false)
 function reset() { Object.assign(draft, blank()); draft.category = categoryOptions.value[0] ?? ''; editingId.value = null; formOpen.value = false }
 reset()
 function openNew() { Object.assign(draft, blank()); draft.category = categoryOptions.value[0] ?? ''; editingId.value = null; formOpen.value = true }
+const extraCategoryLabel = computed(() =>
+  draft.category && !categoryOptions.value.includes(draft.category)
+    ? `${draft.category} (${tax.categoryNames.value.includes(draft.category) ? '숨김' : '카테고리 목록에 없음'})`
+    : null
+)
+
+/** 규칙 행으로 스크롤하고 잠깐 강조한다 (수정 폼이 그 아래에 열리므로 화면 밖에서 열리지 않게) */
+const flashId = ref<string | null>(null)
+let ft: ReturnType<typeof setTimeout> | undefined
+async function revealRule(id: string, flash = true) {
+  // 필터에 가려 있으면 필터를 푼다 — 고치는 규칙이 안 보이면 폼도 안 보인다
+  if (!rows.value.some((x) => x.r.id === id)) clearListFilter()
+  await nextTick()
+  // 표(넓은 화면)와 카드(좁은 화면) 중 지금 보이는 쪽
+  const el = [...document.querySelectorAll<HTMLElement>(`[data-rule-id="${id}"]`)].find((e) => e.offsetParent !== null)
+  el?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+  if (flash) {
+    flashId.value = id
+    if (ft) clearTimeout(ft)
+    ft = setTimeout(() => (flashId.value = null), 1800)
+  }
+}
 function startEdit(r: AutoRule) {
   editingId.value = r.id
-  formOpen.value = true
+  formOpen.value = false
   tab.value = 'rules'
   Object.assign(draft, { keyword: r.keyword, mode: r.mode, category: r.category, paymentMethod: r.paymentMethod, tagText: r.tags.join(' '), enabled: r.enabled })
+  revealRule(r.id, false)
 }
 function submit() {
   const body = { keyword: draft.keyword, mode: draft.mode, category: draft.category, paymentMethod: draft.paymentMethod, tags: tagsOf(draft.tagText), enabled: draft.enabled }
-  const r = editingId.value ? updateRule(editingId.value, body) : addRule(body)
+  const id = editingId.value
+  const r: { ok: boolean; error?: string; id?: string } = id ? updateRule(id, body) : addRule(body, draft.position)
   if (!r.ok) { notify('err', r.error ?? '저장하지 못했습니다'); return }
-  notify('ok', withBackupHint(editingId.value ? '규칙을 수정했습니다' : '규칙을 추가했습니다'))
+  notify('ok', withBackupHint(id ? '규칙을 수정했습니다' : draft.position === 'top' ? '규칙을 맨 위에 추가했습니다' : '규칙을 맨 아래에 추가했습니다'))
+  const newId = id ?? r.id
   reset()
+  if (newId) revealRule(newId)
+}
+/** 삭제 후 되돌리기 토스트 */
+function notifyRemoved(token: RemovedRules | null, label: string) {
+  if (!token) return
+  if (editingId.value && token.removed.some((x) => x.rule.id === editingId.value)) reset()
+  notify('ok', withBackupHint(`${label} 삭제했습니다`), {
+    label: '되돌리기',
+    run: () => {
+      const n = undoRemove(token)
+      notify(n ? 'ok' : 'err', n ? `규칙 ${n}개를 되살렸습니다` : '되살릴 규칙이 없습니다')
+    }
+  })
 }
 function onRemove(r: AutoRule) {
   if (!window.confirm(`'${r.keyword}' 규칙을 삭제할까요?\n이미 분류된 거래는 그대로 남습니다.`)) return
-  removeRule(r.id)
+  notifyRemoved(removeRule(r.id), `'${r.keyword}' 규칙을`)
+}
+function onToggle(r: AutoRule, ev: Event) {
+  const el = ev.target as HTMLInputElement
+  const res = updateRule(r.id, { enabled: el.checked })
+  // 실패하면 체크 표시를 실제 값으로 되돌린다 — 화면과 저장값이 어긋나지 않게
+  if (!res.ok) { el.checked = r.enabled; notify('err', res.error ?? '바꾸지 못했습니다') }
+}
+function onDuplicate(r: AutoRule) {
+  const id = duplicateRule(r.id)
+  if (!id) return
+  const copy = rules.value.find((x) => x.id === id)
+  if (copy) startEdit(copy)
+  notify('ok', '바로 아래에 복제했습니다 — 키워드를 고쳐 저장하세요')
+}
+function onResetDefault(r: AutoRule) {
+  if (!window.confirm(`'${r.keyword}' 기본 규칙을 처음 정의로 되돌릴까요?\n키워드·방식·카테고리·결제수단·태그가 바뀌고, 순서·사용 여부·적용 횟수는 그대로입니다.`)) return
+  const res = resetToDefault(r.id)
+  if (!res.ok) { notify('err', res.error ?? '되돌리지 못했습니다'); return }
   if (editingId.value === r.id) reset()
+  notify('ok', withBackupHint('기본값으로 되돌렸습니다'))
+}
+function onMoveTo(r: AutoRule, index: number) {
+  moveTo(r.id, index)
+  revealRule(r.id)
 }
 
 function onRestoreDefaults() {
@@ -90,13 +164,13 @@ const impact = computed(() => {
   const kw = draft.keyword.trim()
   if (!kw || !draft.category) return null
   if (draft.mode === 'regex' && !compileRegex(kw)) return null
-  return previewRuleImpact(rules.value, { id: editingId.value ?? undefined, keyword: kw, mode: draft.mode, category: draft.category }, targets.value, { ...baseOpts, overwrite: overwrite.value })
+  return previewRuleImpact(rules.value, { id: editingId.value ?? undefined, keyword: kw, mode: draft.mode, category: draft.category, position: draft.position }, targets.value, { ...baseOpts, overwrite: overwrite.value })
 })
 
 // ── 규칙 점검 (가려진 규칙 · 충돌 · 미사용 · 중복) ──
 const audit = computed(() => auditRules(rules.value, targets.value, baseOpts))
 const auditIssueCount = computed(() => audit.value.shadowed.length + audit.value.conflicts.length + audit.value.duplicates.length)
-function editRule(r: AutoRule) { startEdit(r); window.scrollTo({ top: 0, behavior: 'smooth' }) }
+function editRule(r: AutoRule) { startEdit(r) }
 const shadowedIds = computed(() => new Set(audit.value.shadowed.map((x) => x.rule.id)))
 const unusedIds = computed(() => new Set(audit.value.unused.map((r) => r.id)))
 const dupIds = computed(() => new Set(audit.value.duplicates.flat().map((r) => r.id)))
@@ -117,32 +191,209 @@ function resolveConflict(c: RuleConflict, keep: AutoRule) {
       : `지금처럼 '${keep.category}' 카테고리로 분류하도록 확정했습니다`
   notify('ok', withBackupHint(`${msg}. 이미 있는 거래는 '기존 거래에 적용'에서 반영하세요`))
 }
-function issuesOf(r: AutoRule): { key: string; label: string; cls: string; title: string }[] {
-  const out: { key: string; label: string; cls: string; title: string }[] = []
-  if (shadowedIds.value.has(r.id)) out.push({ key: 's', label: '가려짐', cls: 'bg-amber-100 text-amber-800', title: '맞는 거래가 있지만 위쪽 규칙이 항상 먼저 잡습니다' })
-  if (conflictIds.value.has(r.id)) out.push({ key: 'c', label: '충돌', cls: 'bg-rose-100 text-rose-700', title: '같은 거래에 카테고리가 다른 규칙이 함께 맞습니다' })
-  if (dupIds.value.has(r.id)) out.push({ key: 'd', label: '중복', cls: 'bg-amber-100 text-amber-800', title: '같은 키워드·방식의 규칙이 더 있습니다' })
-  if (r.enabled && unusedIds.value.has(r.id)) out.push({ key: 'u', label: '미사용', cls: 'bg-slate-100 text-slate-500', title: '현재 거래 중 맞는 것이 없습니다' })
-  return out
-}
+type Issue = { key: string; label: string; cls: string; title: string }
+/** 규칙별 점검 배지 — 행마다 여러 번 계산하지 않게 한 번에 만든다 */
+const issuesById = computed(() => {
+  const m = new Map<string, Issue[]>()
+  for (const r of rules.value) {
+    const out: Issue[] = []
+    if (shadowedIds.value.has(r.id)) out.push({ key: 's', label: '가려짐', cls: 'bg-amber-100 text-amber-800', title: '맞는 거래가 있지만 위쪽 규칙이 항상 먼저 잡습니다' })
+    if (conflictIds.value.has(r.id)) out.push({ key: 'c', label: '충돌', cls: 'bg-rose-100 text-rose-700', title: '같은 거래에 카테고리가 다른 규칙이 함께 맞습니다' })
+    if (dupIds.value.has(r.id)) out.push({ key: 'd', label: '중복', cls: 'bg-amber-100 text-amber-800', title: '같은 키워드·방식의 규칙이 더 있습니다' })
+    if (r.enabled && unusedIds.value.has(r.id)) out.push({ key: 'u', label: '미사용', cls: 'bg-slate-100 text-slate-500', title: '현재 거래 중 맞는 것이 없습니다' })
+    if (out.length) m.set(r.id, out)
+  }
+  return m
+})
+const NO_ISSUES: Issue[] = []
+const issuesOf = (r: AutoRule) => issuesById.value.get(r.id) ?? NO_ISSUES
+/** 규칙별 "지금 거래 기준" 통계 — 맞는 거래 / 실제로 분류하는 거래 (환불 제외) */
+const statOf = computed(() => new Map(audit.value.stats.map((s) => [s.rule.id, s])))
+const winsOf = (r: AutoRule) => statOf.value.get(r.id)?.wins ?? 0
+const matchedOf = (r: AutoRule) => statOf.value.get(r.id)?.matched ?? 0
 
-// ── 목록 필터 ──
+// ── 목록 필터 · 정렬 ──
 const q = ref('')
 const catFilter = ref('')
+const kindFilter = ref<'' | 'user' | 'default'>('')
+const stateFilter = ref<'' | 'on' | 'off'>('')
 const onlyIssues = ref(false)
-const filterActive = computed(() => !!q.value.trim() || !!catFilter.value || onlyIssues.value)
+type ListSort = 'priority' | 'wins' | 'hits' | 'category' | 'keyword'
+const LIST_SORT_LABEL: Record<ListSort, string> = { priority: '우선순위 순', wins: '지금 분류하는 거래 많은 순', hits: '누적 적용 많은 순', category: '카테고리 이름 순', keyword: '키워드 이름 순' }
+const listSort = ref<ListSort>('priority')
+const filterActive = computed(() => !!q.value.trim() || !!catFilter.value || !!kindFilter.value || !!stateFilter.value || onlyIssues.value)
+/** 순서를 바꿀 수 있는지 — 일부만 보이거나 다른 기준으로 정렬하면 화면 순서가 우선순위와 달라 헷갈린다 */
+const reorderable = computed(() => !filterActive.value && listSort.value === 'priority')
+function clearListFilter() { q.value = ''; catFilter.value = ''; kindFilter.value = ''; stateFilter.value = ''; onlyIssues.value = false }
 const rows = computed(() => {
-  const kw = q.value.trim().toLowerCase()
-  return rules.value
+  // 분류 시험과 같은 기준(공백·대소문자 무시)으로 찾는다
+  const kw = normalizeForSearch(q.value)
+  const list = rules.value
     .map((r, i) => ({ r, no: i + 1 }))
     .filter(({ r }) => (!catFilter.value || r.category === catFilter.value)
-      && (!kw || r.keyword.toLowerCase().includes(kw) || r.category.toLowerCase().includes(kw) || r.tags.some((t) => t.toLowerCase().includes(kw)))
+      && (!kindFilter.value || (kindFilter.value === 'default') === isDefaultRuleId(r.id))
+      && (!stateFilter.value || (stateFilter.value === 'on') === r.enabled)
+      // 검색어를 가맹점명으로 보고 이 규칙이 맞는지도 본다 — 'GS 25'로 정규식 규칙(gs\s?25)도 찾게
+      && (!kw || normalizeForSearch(r.keyword).includes(kw) || normalizeForSearch(r.category).includes(kw) || r.tags.some((t) => normalizeForSearch(t).includes(kw)) || matches({ ...r, enabled: true }, q.value.trim()))
       && (!onlyIssues.value || issuesOf(r).length > 0))
+  const s = listSort.value
+  if (s === 'priority') return list
+  const ko = (a: string, b: string) => a.localeCompare(b, 'ko')
+  return list.slice().sort((a, b) =>
+    s === 'wins' ? winsOf(b.r) - winsOf(a.r) || a.no - b.no
+      : s === 'hits' ? b.r.hits - a.r.hits || a.no - b.no
+        : s === 'category' ? ko(a.r.category, b.r.category) || a.no - b.no
+          : ko(a.r.keyword, b.r.keyword) || a.no - b.no)
 })
-const usedCategories = computed(() => [...new Set(rules.value.map((r) => r.category))].sort((a, b) => a.localeCompare(b, 'ko')))
+// 고른 카테고리의 마지막 규칙을 고치거나 지워도 선택값이 빈칸으로 보이지 않게 선택지에 남긴다
+const usedCategories = computed(() => {
+  const s = new Set(rules.value.map((r) => r.category))
+  if (catFilter.value) s.add(catFilter.value)
+  return [...s].sort((a, b) => a.localeCompare(b, 'ko'))
+})
+const ruleCountOfCat = computed(() => {
+  const m = new Map<string, number>()
+  for (const r of rules.value) m.set(r.category, (m.get(r.category) ?? 0) + 1)
+  return m
+})
 const maxHits = computed(() => Math.max(1, ...rules.value.map((r) => r.hits)))
 const keywordChips = (r: AutoRule) => (r.mode === 'regex' ? [r.keyword] : r.keyword.split(',').map((k) => k.trim()).filter(Boolean))
 const enabledCount = computed(() => rules.value.filter((r) => r.enabled).length)
+const userRuleCount = computed(() => rules.value.filter((r) => !isDefaultRuleId(r.id)).length)
+
+// ── 우선순위 번호 직접 입력 ──
+const posEditId = ref<string | null>(null)
+const posValue = ref('')
+// 번호는 실제 우선순위라서 필터·정렬 중에도 헷갈리지 않는다 — 언제나 입력할 수 있다
+function startPosEdit(r: AutoRule, no: number) {
+  posEditId.value = r.id; posValue.value = String(no)
+  nextTick(() => (document.querySelector('[data-pos-input]') as HTMLInputElement | null)?.select())
+}
+function commitPosEdit(r: AutoRule) {
+  if (posEditId.value !== r.id) return
+  posEditId.value = null
+  const n = Number(posValue.value)
+  if (!Number.isFinite(n) || n < 1) return
+  const to = Math.min(rules.value.length, Math.round(n)) - 1
+  if (to !== rules.value.findIndex((x) => x.id === r.id)) onMoveTo(r, to)
+}
+
+// ── 끌어서 순서 바꾸기 (넓은 화면 표) — 손잡이를 잡았을 때만 행을 끌 수 있게 해 글자 선택을 막지 않는다 ──
+const dragArmed = ref<string | null>(null)
+const dragId = ref<string | null>(null)
+const dropAt = ref<{ id: string; after: boolean } | null>(null)
+function onDragStart(r: AutoRule, ev: DragEvent) {
+  if (!reorderable.value || dragArmed.value !== r.id) { ev.preventDefault(); return }
+  dragId.value = r.id
+  ev.dataTransfer?.setData('text/plain', r.id)
+  if (ev.dataTransfer) ev.dataTransfer.effectAllowed = 'move'
+}
+function onDragOver(r: AutoRule, ev: DragEvent) {
+  if (!dragId.value) return
+  ev.preventDefault()
+  const el = ev.currentTarget as HTMLElement
+  const box = el.getBoundingClientRect()
+  dropAt.value = { id: r.id, after: ev.clientY > box.top + box.height / 2 }
+}
+function onDrop(r: AutoRule) {
+  const id = dragId.value, at = dropAt.value
+  onDragEnd()
+  if (!id || !at || id === r.id) return
+  const from = rules.value.findIndex((x) => x.id === id)
+  let to = rules.value.findIndex((x) => x.id === at.id) + (at.after ? 1 : 0)
+  if (from < to) to--
+  const moved = rules.value.find((x) => x.id === id)
+  if (moved && to !== from) onMoveTo(moved, to)
+}
+function onDragEnd() { dragId.value = null; dropAt.value = null; dragArmed.value = null }
+
+// ── 여러 규칙 선택 · 일괄 작업 ──
+const picked = ref(new Set<string>())
+const pickedIds = computed(() => rules.value.filter((r) => picked.value.has(r.id)).map((r) => r.id)) // 지워진 규칙은 빠진다
+const allRowsPicked = computed(() => rows.value.length > 0 && rows.value.every(({ r }) => picked.value.has(r.id)))
+const someRowsPicked = computed(() => !allRowsPicked.value && rows.value.some(({ r }) => picked.value.has(r.id)))
+function togglePick(id: string) {
+  const s = new Set(picked.value)
+  if (s.has(id)) s.delete(id); else s.add(id)
+  picked.value = s
+}
+function togglePickAll() {
+  const s = new Set(picked.value)
+  const all = allRowsPicked.value
+  for (const { r } of rows.value) { if (all) s.delete(r.id); else s.add(r.id) }
+  picked.value = s
+}
+function clearPicked() { picked.value = new Set() }
+const bulkCat = ref('')
+function bulkEnable(on: boolean) {
+  const n = setEnabled(pickedIds.value, on)
+  notify('ok', withBackupHint(n ? `규칙 ${n}개를 ${on ? '켰' : '껐'}습니다` : `이미 모두 ${on ? '켜져' : '꺼져'} 있습니다`))
+}
+function bulkSetCategory() {
+  if (!bulkCat.value) return
+  const n = setCategory(pickedIds.value, bulkCat.value)
+  notify('ok', withBackupHint(n ? `규칙 ${n}개의 카테고리를 '${bulkCat.value}'(으)로 바꿨습니다. 이미 있는 거래는 '거래에 적용'에서 반영하세요` : '바뀐 규칙이 없습니다'))
+  bulkCat.value = ''
+}
+function bulkRemove() {
+  const ids = pickedIds.value
+  if (ids.length === 0 || !window.confirm(`선택한 규칙 ${ids.length}개를 삭제할까요?\n이미 분류된 거래는 그대로 남습니다.`)) return
+  notifyRemoved(removeRules(ids), `규칙 ${ids.length}개를`)
+  clearPicked()
+}
+
+// ── 규칙 상세 (맞는 거래 · 더 많은 작업) ──
+const detailId = ref<string | null>(null)
+function toggleDetail(r: AutoRule) { detailId.value = detailId.value === r.id ? null : r.id }
+const DETAIL_LIMIT = 15
+const detail = computed(() => {
+  const id = detailId.value
+  if (!id) return null
+  const list = ruleMatches(rules.value, id, targets.value, baseOpts)
+  const own = list.filter((x) => x.winner.id === id).length
+  const sorted = list.slice().sort((a, b) => (txById.value.get(b.id)?.date.getTime() ?? 0) - (txById.value.get(a.id)?.date.getTime() ?? 0))
+  return { total: list.length, own, shadowed: list.length - own, items: sorted.slice(0, DETAIL_LIMIT) }
+})
+function openTx(id: string) { navigateTo({ path: '/', query: { tx: id } }) }
+
+// ── 내보내기 · 가져오기 ──
+function onExport() {
+  const ymd = new Date().toISOString().slice(0, 10)
+  downloadBytes(new TextEncoder().encode(exportRulesJson(rules.value)), `분류규칙_${ymd}.json`, 'application/json')
+}
+const importInput = ref<HTMLInputElement | null>(null)
+async function onImportFile(ev: Event) {
+  const input = ev.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (!file) return
+  const parsed = parseRulesImport(await file.text(), () => createId('ar_'))
+  if (!parsed.ok) { notify('err', parsed.error); return }
+  if (parsed.rules.length === 0) { notify('err', '가져올 수 있는 규칙이 없습니다'); return }
+  pendingImport.value = { name: file.name, rules: parsed.rules, skipped: parsed.skipped }
+}
+/** 파일을 읽은 뒤 합칠지 바꿀지 고르는 동안 들고 있는 규칙 */
+const pendingImport = ref<{ name: string; rules: AutoRule[]; skipped: number } | null>(null)
+function doImport(mode: 'merge' | 'replace') {
+  const p = pendingImport.value
+  pendingImport.value = null
+  if (!p) return
+  const replace = mode === 'replace'
+  const before = rules.value
+  const r = importRules(p.rules, mode)
+  // 가져온 옛 기본 규칙은 watch가 곧바로 최신 정의로 올리므로, 그 뒤의 목록을 기준으로 삼는다
+  let after = rules.value
+  nextTick(() => { after = rules.value })
+  clearPicked()
+  notify('ok', withBackupHint(replace ? `규칙 ${r.added}개로 바꿨습니다` : `새 규칙 ${r.added}개 추가, ${r.updated}개 갱신`), {
+    label: '되돌리기',
+    run: () => {
+      if (rules.value !== after) { notify('err', '그 사이 규칙이 바뀌어 되돌리지 못했습니다'); return }
+      replaceRules(before)
+      notify('ok', '가져오기 전으로 되돌렸습니다')
+    }
+  })
+}
 
 // ── 미분류 가맹점 → 규칙 만들기 ──
 const unclassified = computed(() => unclassifiedMerchants(rules.value, targets.value, baseOpts))
@@ -281,7 +532,10 @@ function onApply() {
 <template>
   <div class="page-shell section-gap">
     <transition name="toast-drop">
-      <div v-if="toast" :class="['x-toast', toast.kind === 'ok' ? 'x-toast-ok' : 'x-toast-err']">{{ toast.text }}</div>
+      <div v-if="toast" :class="['x-toast', toast.kind === 'ok' ? 'x-toast-ok' : 'x-toast-err']" role="status">
+        {{ toast.text }}
+        <button v-if="toast.action" type="button" class="ml-2 underline font-bold" data-test="toast-action" @click="runToastAction">{{ toast.action.label }}</button>
+      </div>
     </transition>
 
     <div class="flex items-start justify-between flex-wrap gap-3">
@@ -290,7 +544,7 @@ function onApply() {
         <h2 class="text-2xl font-extrabold text-slate-900 tracking-tight">분류 규칙</h2>
         <p class="text-sm text-slate-500 mt-0.5">가맹점·내용에 키워드가 있으면 카테고리를 자동으로 정합니다. <b class="text-slate-700">목록 위쪽 규칙이 먼저</b> 적용됩니다.</p>
       </div>
-      <button v-if="!formOpen" type="button" class="x-btn-primary" @click="openNew">+ 새 규칙</button>
+      <button v-if="!formOpen" type="button" class="x-btn-primary" data-test="rule-new" @click="openNew">+ 새 규칙</button>
     </div>
 
     <!-- 요약 -->
@@ -317,48 +571,12 @@ function onApply() {
       </button>
     </div>
 
-    <!-- 규칙 폼 (필요할 때만 펼침) -->
-    <form v-if="formOpen" class="x-panel" @submit.prevent="submit">
-      <div class="flex items-center justify-between mb-3">
-        <b class="text-sm text-slate-900">{{ editingId ? '규칙 수정' : '새 규칙' }}</b>
-        <button type="button" class="text-xs text-slate-500 hover:text-slate-800" @click="reset">{{ editingId ? '수정 취소' : '닫기' }} ✕</button>
-      </div>
-      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-x-4 gap-y-3">
-        <label class="x-field lg:col-span-2"><span class="x-label">키워드 (쉼표로 여러 개)</span><input v-model="draft.keyword" type="text" class="x-input" placeholder="예: GS25, CU, 세븐일레븐" /></label>
-        <label class="x-field"><span class="x-label">일치 방식</span>
-          <select v-model="draft.mode" class="x-input"><option v-for="(l, k) in MODE_LABEL" :key="k" :value="k">{{ l }}</option></select>
-        </label>
-        <label class="x-field"><span class="x-label">카테고리</span>
-          <select v-model="draft.category" class="x-input">
-            <!-- 숨겼거나 삭제된 카테고리를 쓰는 규칙을 수정할 때도 현재 값이 비어 보이지 않게 -->
-            <option v-if="draft.category && !categoryOptions.includes(draft.category)" :value="draft.category">{{ draft.category }} ({{ tax.categoryNames.value.includes(draft.category) ? '숨김' : '카테고리 목록에 없음' }})</option>
-            <optgroup v-for="g in categoryGroups" :key="g.type" :label="g.type"><option v-for="c in g.names" :key="c" :value="c">{{ c }}</option></optgroup>
-          </select>
-        </label>
-        <label class="x-field"><span class="x-label">결제수단 (선택)</span>
-          <select v-model="draft.paymentMethod" class="x-input"><option value="">변경 안 함</option><option v-for="p in paymentOptions" :key="p" :value="p">{{ p }}</option></select>
-        </label>
-        <label class="x-field lg:col-span-2"><span class="x-label">태그 (선택, 공백/쉼표로 구분)</span><input v-model="draft.tagText" type="text" class="x-input" placeholder="예: 편의점 생활비" /></label>
-        <label class="inline-flex items-center gap-2 text-sm text-slate-700 self-end h-10"><input v-model="draft.enabled" type="checkbox" class="rounded border-slate-300 text-brand-600" /> 사용</label>
-      </div>
-      <p class="text-[11px] text-slate-400 mt-2">공백과 대소문자는 무시하고 비교합니다. '정규식'은 고급 사용자용입니다 (예: <code>^스타벅스|이디야</code>).</p>
-      <div v-if="impact" class="mt-3 rounded-lg border bg-white px-3 py-2.5 text-sm text-slate-700" :class="impact.shadowed.length ? 'border-amber-300' : 'border-slate-200'" data-test="impact">
-        <div class="x-label mb-1.5">저장 전 미리보기</div>
-        <template v-if="impact.matched === 0"><span class="text-slate-500">현재 거래 중 이 키워드에 맞는 거래가 없습니다.</span></template>
-        <template v-else>
-          <div class="flex flex-wrap gap-x-5 gap-y-1">
-            <span>맞는 거래 <b class="tabular-nums">{{ impact.matched }}</b>건</span>
-            <span>이 규칙이 적용 <b class="tabular-nums">{{ impact.wins }}</b>건</span>
-            <span>카테고리가 바뀜 <b class="tabular-nums text-brand-700">{{ impact.changes }}</b>건</span>
-          </div>
-          <div v-for="x in impact.shadowed.slice(0, 3)" :key="x.rule.id" class="mt-1.5 text-xs rounded-md bg-amber-50 text-amber-800 px-2 py-1">⚠ {{ x.count }}건은 위쪽 규칙 '{{ x.rule.keyword }}' → {{ x.rule.category }} 에 먼저 잡혀 적용되지 않습니다</div>
-          <ul v-if="impact.samples.length" class="mt-2 text-xs text-slate-500 space-y-0.5">
-            <li v-for="(x, i) in impact.samples" :key="i" class="flex items-center gap-2"><span class="truncate flex-1">{{ x.description }}</span><span class="x-chip line-through opacity-60">{{ x.from }}</span><span class="text-slate-400">→</span><span class="x-chip !bg-brand-50 !text-brand-700">{{ x.to }}</span></li>
-          </ul>
-        </template>
-      </div>
-      <div class="flex justify-end gap-2 mt-3"><button type="button" class="x-btn" @click="reset">취소</button><button type="submit" class="x-btn-primary">{{ editingId ? '저장' : '규칙 추가' }}</button></div>
-    </form>
+    <!-- 새 규칙 폼 (필요할 때만 펼침). 규칙 수정 폼은 목록에서 그 규칙 바로 아래에 열린다 -->
+    <AutoRuleForm
+      v-if="formOpen && !editingId"
+      :draft="draft" :editing="false" :category-groups="categoryGroups" :extra-category-label="extraCategoryLabel"
+      :payment-options="paymentOptions" :impact="impact" @submit="submit" @cancel="reset"
+    />
 
     <!-- 탭 -->
     <div class="x-seg self-start overflow-x-auto max-w-full" role="tablist">
@@ -375,62 +593,198 @@ function onApply() {
         <label class="flex items-center gap-3 flex-wrap"><span class="x-label whitespace-nowrap">분류 시험</span><input v-model="probe" type="text" class="x-input flex-1 min-w-[12rem] !bg-white" placeholder="가맹점명을 입력하면 어떤 규칙이 적용되는지 보여줍니다" /></label>
         <div v-if="probe.trim()" class="mt-2 text-sm rounded-lg px-3 py-2" :class="probeHits.length ? 'bg-emerald-50 text-emerald-800' : 'bg-white text-slate-500 border border-slate-200'">
           <template v-if="probeHits.length">
-            '{{ probe }}' → <b>{{ probeHits[0].category }}</b> <span class="text-xs">({{ rules.indexOf(probeHits[0]) + 1 }}번 규칙 '{{ probeHits[0].keyword }}')</span>
+            '{{ probe }}' → <b>{{ probeHits[0].category }}</b> <button type="button" class="text-xs underline hover:text-emerald-950" @click="revealRule(probeHits[0].id)">({{ rules.indexOf(probeHits[0]) + 1 }}번 규칙 '{{ probeHits[0].keyword }}')</button>
             <div v-if="probeHits.length > 1" class="mt-1 text-xs text-slate-600">함께 맞지만 적용 안 됨:
-              <span v-for="r in probeHits.slice(1)" :key="r.id" class="x-chip ml-1">{{ rules.indexOf(r) + 1 }}번 · {{ r.keyword }} → {{ r.category }}</span>
+              <button v-for="r in probeHits.slice(1)" :key="r.id" type="button" class="x-chip ml-1 hover:bg-slate-200" @click="revealRule(r.id)">{{ rules.indexOf(r) + 1 }}번 · {{ r.keyword }} → {{ r.category }}</button>
             </div>
           </template>
           <template v-else>맞는 규칙이 없습니다.</template>
         </div>
       </div>
 
-      <!-- 필터 -->
-      <div class="flex items-center gap-2 flex-wrap mb-3">
-        <input v-model="q" type="search" class="x-input !w-56" placeholder="키워드·카테고리·태그 검색" />
-        <select v-model="catFilter" class="x-input !w-44"><option value="">모든 카테고리</option><option v-for="c in usedCategories" :key="c" :value="c">{{ c }}</option></select>
+      <!-- 필터 · 정렬 -->
+      <div class="flex items-center gap-2 flex-wrap">
+        <input v-model="q" type="search" class="x-input !w-full sm:!w-56" placeholder="키워드·카테고리·태그·가맹점명 검색" data-test="rule-q" />
+        <select v-model="catFilter" class="x-input !w-[calc(50%-0.25rem)] sm:!w-44" aria-label="카테고리"><option value="">모든 카테고리</option><option v-for="c in usedCategories" :key="c" :value="c">{{ c }} ({{ ruleCountOfCat.get(c) ?? 0 }})</option></select>
+        <select v-model="kindFilter" class="x-input !w-[calc(50%-0.25rem)] sm:!w-36" aria-label="종류" data-test="rule-kind"><option value="">모든 규칙</option><option value="user">직접 만든 규칙 ({{ userRuleCount }})</option><option value="default">기본 규칙 ({{ rules.length - userRuleCount }})</option></select>
+        <select v-model="stateFilter" class="x-input !w-[calc(50%-0.25rem)] sm:!w-32" aria-label="사용 여부"><option value="">사용·꺼짐</option><option value="on">사용 중만</option><option value="off">꺼진 것만</option></select>
+        <select v-model="listSort" class="x-input !w-[calc(50%-0.25rem)] sm:!w-52" aria-label="정렬" data-test="rule-sort"><option v-for="(l, k) in LIST_SORT_LABEL" :key="k" :value="k">{{ l }}</option></select>
         <label class="inline-flex items-center gap-1.5 text-sm text-slate-700"><input v-model="onlyIssues" type="checkbox" class="rounded border-slate-300 text-brand-600" /> 점검 필요만</label>
+        <button v-if="filterActive" type="button" class="x-btn-sm" @click="clearListFilter">필터 해제</button>
+      </div>
+      <div class="flex items-center gap-2 flex-wrap mt-2 mb-3">
+        <span class="text-xs text-slate-500">
+          <template v-if="filterActive">{{ rows.length }} / {{ rules.length }}개 · </template>
+          <template v-if="reorderable"><span class="hidden lg:inline">⠿를 끌거나 </span>번호를 눌러 순서를 바꿉니다</template>
+          <template v-else>필터·정렬 중에는 ↑↓·끌기가 꺼집니다 (번호 입력·맨 위로는 됩니다)</template>
+        </span>
         <span class="flex-1"></span>
-        <span v-if="filterActive" class="text-xs text-slate-500">{{ rows.length }} / {{ rules.length }}개 · 필터 중에는 순서 변경이 꺼집니다</span>
         <button v-if="missingDefaultCount > 0" type="button" class="x-btn-sm" title="일반 가맹점 키워드로 만든 기본 규칙 — 목록 맨 아래(가장 낮은 우선순위)에 추가됩니다" @click="onRestoreDefaults">기본 규칙 {{ missingDefaultCount }}개 추가</button>
+        <button type="button" class="x-btn-sm" :disabled="rules.length === 0" title="규칙을 JSON 파일로 저장 — 다른 기기·가계부로 옮길 때" @click="onExport">내보내기</button>
+        <button type="button" class="x-btn-sm" title="내보낸 규칙 JSON 파일 불러오기" @click="importInput?.click()">가져오기</button>
+        <input ref="importInput" type="file" accept=".json,application/json" class="hidden" data-test="rule-import" @change="onImportFile" />
+      </div>
+
+      <!-- 가져오기 확인 -->
+      <div v-if="pendingImport" class="mb-3 rounded-xl border border-brand-200 bg-brand-50/50 p-3 text-sm" data-test="import-confirm">
+        <div class="text-slate-800"><b>{{ pendingImport.name }}</b>에서 규칙 <b>{{ pendingImport.rules.length }}</b>개를 읽었습니다<span v-if="pendingImport.skipped" class="text-amber-700"> · 잘못된 항목 {{ pendingImport.skipped }}개는 건너뜀</span>.</div>
+        <div class="flex flex-wrap gap-2 mt-2">
+          <button type="button" class="x-btn-sm !bg-brand-600 !text-white !border-brand-600" @click="doImport('merge')">지금 목록에 합치기</button>
+          <button type="button" class="x-btn-sm x-btn-danger" @click="doImport('replace')">이 파일로 바꾸기</button>
+          <button type="button" class="x-btn-sm" @click="pendingImport = null">취소</button>
+        </div>
+        <p class="text-[11px] text-slate-500 mt-1.5">합치기: 같은 규칙은 내용만 갱신하고 새 규칙은 맨 아래에 붙입니다. 바꾸기: 지금 규칙을 모두 지우고 파일의 순서대로 둡니다.</p>
+      </div>
+
+      <!-- 일괄 작업 -->
+      <div v-if="pickedIds.length" class="sticky top-2 z-20 mb-3 flex items-center gap-2 flex-wrap rounded-xl border border-brand-200 bg-white/95 backdrop-blur px-3 py-2 shadow-sm text-sm" data-test="bulk-bar">
+        <b class="text-brand-700">{{ pickedIds.length }}개 선택</b>
+        <button type="button" class="x-btn-sm" @click="bulkEnable(true)">켜기</button>
+        <button type="button" class="x-btn-sm" @click="bulkEnable(false)">끄기</button>
+        <select v-model="bulkCat" class="x-input !h-[30px] !w-40 !text-xs" aria-label="바꿀 카테고리">
+          <option value="">카테고리 바꾸기…</option>
+          <optgroup v-for="g in categoryGroups" :key="g.type" :label="g.type"><option v-for="c in g.names" :key="c" :value="c">{{ c }}</option></optgroup>
+        </select>
+        <button v-if="bulkCat" type="button" class="x-btn-sm !bg-brand-600 !text-white !border-brand-600" @click="bulkSetCategory">적용</button>
+        <button type="button" class="x-btn-sm x-btn-danger" data-test="bulk-remove" @click="bulkRemove">삭제</button>
+        <span class="flex-1"></span>
+        <button type="button" class="text-xs text-slate-500 hover:text-slate-800" @click="clearPicked">선택 해제 ✕</button>
       </div>
 
       <div v-if="rules.length === 0" class="x-empty">등록된 규칙이 없습니다. '+ 새 규칙'으로 첫 규칙을 만들어 보세요.</div>
-      <div v-else-if="rows.length === 0" class="x-empty !py-8">조건에 맞는 규칙이 없습니다.</div>
-      <div v-else class="overflow-x-auto rounded-xl border border-slate-200">
-        <table class="w-full text-sm min-w-[52rem]">
-          <thead class="bg-slate-50"><tr class="text-left">
-            <th class="x-th w-24">우선순위</th><th class="x-th">키워드</th><th class="x-th">→ 카테고리</th><th class="x-th">결제수단 · 태그</th><th class="x-th w-36">적용 횟수</th><th class="x-th text-center w-14">사용</th><th class="x-th w-28"></th>
-          </tr></thead>
-          <tbody>
-            <tr v-for="{ r, no } in rows" :key="r.id" class="border-t border-slate-100 hover:bg-slate-50/60" :class="[r.enabled ? '' : 'bg-slate-50/50', editingId === r.id ? '!bg-amber-50/70' : '']">
-              <td class="x-td">
-                <div class="flex items-center gap-1">
-                  <span class="inline-grid place-items-center w-7 h-7 rounded-md bg-slate-100 text-xs font-extrabold text-slate-600 tabular-nums">{{ no }}</span>
-                  <button type="button" class="x-btn-sm !px-1.5" :disabled="filterActive || no === 1" aria-label="위로" @click="move(r.id, -1)">↑</button>
-                  <button type="button" class="x-btn-sm !px-1.5" :disabled="filterActive || no === rules.length" aria-label="아래로" @click="move(r.id, 1)">↓</button>
-                </div>
-              </td>
-              <td class="x-td" :class="r.enabled ? '' : 'opacity-50'">
-                <div class="flex flex-wrap items-center gap-1">
-                  <span v-for="(k, ki) in keywordChips(r)" :key="ki" class="inline-flex items-center px-2 py-0.5 rounded-md bg-white border border-slate-300 text-slate-800 font-bold text-[13px] break-all">{{ k }}</span>
-                  <span class="text-[11px] font-bold text-slate-400">{{ MODE_LABEL[r.mode] }}</span>
-                  <span v-if="isDefaultRuleId(r.id)" class="x-chip !text-[10px] !py-0">기본</span>
-                </div>
-                <div v-if="issuesOf(r).length" class="flex flex-wrap gap-1 mt-1">
-                  <span v-for="b in issuesOf(r)" :key="b.key" class="px-1.5 py-0.5 rounded text-[10px] font-extrabold" :class="b.cls" :title="b.title">{{ b.label }}</span>
-                </div>
-              </td>
-              <td class="x-td" :class="r.enabled ? '' : 'opacity-50'"><span class="inline-flex items-center px-2.5 py-1 rounded-lg bg-brand-50 text-brand-700 font-extrabold text-[13px]">{{ r.category }}</span></td>
-              <td class="x-td text-xs text-slate-500" :class="r.enabled ? '' : 'opacity-50'"><span v-if="r.paymentMethod" class="x-chip">{{ r.paymentMethod }}</span><span v-for="t in r.tags" :key="t" class="x-chip ml-1">#{{ t }}</span><span v-if="!r.paymentMethod && r.tags.length === 0" class="text-slate-300">–</span></td>
-              <td class="x-td" :class="r.enabled ? '' : 'opacity-50'">
-                <div class="tabular-nums text-slate-700 font-bold">{{ r.hits.toLocaleString('ko-KR') }}<span class="text-xs font-medium text-slate-400"> 회</span></div>
-                <div class="h-1 mt-1 rounded-full bg-slate-100 overflow-hidden"><div class="h-full rounded-full bg-brand-400" :style="{ width: Math.max(r.hits ? 4 : 0, Math.round((r.hits / maxHits) * 100)) + '%' }"></div></div>
-              </td>
-              <td class="x-td text-center"><input type="checkbox" :checked="r.enabled" class="rounded border-slate-300 text-brand-600" :aria-label="r.keyword + ' 사용'" @change="updateRule(r.id, { enabled: ($event.target as HTMLInputElement).checked })" /></td>
-              <td class="x-td text-right whitespace-nowrap"><button type="button" class="x-btn-sm" @click="startEdit(r)">수정</button><button type="button" class="x-btn-sm x-btn-danger ml-1" @click="onRemove(r)">삭제</button></td>
-            </tr>
-          </tbody>
-        </table>
+      <div v-else-if="rows.length === 0" class="x-empty !py-8">조건에 맞는 규칙이 없습니다. <button type="button" class="underline" @click="clearListFilter">필터 해제</button></div>
+      <!-- 넓은 화면은 표, 좁은 화면은 카드 — 같은 마크업을 lg 그리드로 바꿔 보여 준다 -->
+      <div v-else class="rounded-xl border border-slate-200 divide-y divide-slate-100 text-sm" data-test="rule-list">
+        <div class="hidden lg:grid rule-grid bg-slate-50 rounded-t-xl text-xs font-bold text-slate-500">
+          <div class="px-3 py-2.5"><input type="checkbox" :checked="allRowsPicked" :indeterminate="someRowsPicked" class="rounded border-slate-300 text-brand-600" aria-label="보이는 규칙 전체 선택" @change="togglePickAll" /></div>
+          <div class="px-3 py-2.5">우선순위</div><div class="px-3 py-2.5">키워드</div><div class="px-3 py-2.5">→ 카테고리</div><div class="px-3 py-2.5">결제수단 · 태그</div>
+          <div class="px-3 py-2.5" title="지금 있는 거래 중 이 규칙이 실제로 분류하는 거래 (환불 제외)">지금 분류</div><div class="px-3 py-2.5" title="업로드·수기 입력·일괄 적용으로 이 규칙이 거래를 분류한 누적 횟수">누적 적용</div>
+          <div class="px-3 py-2.5 text-center">사용</div><div class="px-3 py-2.5"></div>
+        </div>
+        <label class="lg:hidden flex items-center gap-2 px-3 py-2 bg-slate-50 rounded-t-xl text-xs font-bold text-slate-500"><input type="checkbox" :checked="allRowsPicked" :indeterminate="someRowsPicked" class="rounded border-slate-300 text-brand-600" @change="togglePickAll" /> 보이는 규칙 전체 선택</label>
+
+        <div
+          v-for="{ r, no } in rows" :key="r.id"
+          :data-rule-id="r.id"
+          :draggable="reorderable && dragArmed === r.id"
+          class="transition-colors"
+          :class="[
+            r.enabled ? '' : 'bg-slate-50/60',
+            editingId === r.id ? '!bg-amber-50/70' : '',
+            flashId === r.id ? '!bg-brand-50' : '',
+            dragId === r.id ? 'opacity-40' : '',
+            dropAt?.id === r.id ? (dropAt.after ? 'drop-after' : 'drop-before') : ''
+          ]"
+          @dragstart="onDragStart(r, $event)" @dragover="onDragOver(r, $event)" @drop.prevent="onDrop(r)" @dragend="onDragEnd"
+        >
+          <div class="rule-row flex flex-wrap items-center gap-x-2 gap-y-1.5 p-3 lg:grid rule-grid lg:gap-0 lg:p-0 hover:bg-slate-50/60">
+            <!-- 선택 -->
+            <div class="order-1 lg:order-none lg:col-start-1 lg:row-start-1 lg:px-3 lg:py-3"><input type="checkbox" :checked="picked.has(r.id)" class="rounded border-slate-300 text-brand-600" :aria-label="`'${r.keyword}' 선택`" @change="togglePick(r.id)" /></div>
+            <!-- 키워드 · 점검 배지 -->
+            <div class="order-2 lg:order-none lg:col-start-3 lg:row-start-1 flex-1 min-w-0 lg:px-3 lg:py-3" :class="r.enabled ? '' : 'opacity-50'">
+              <div class="flex flex-wrap items-center gap-1">
+                <span v-for="(k, ki) in keywordChips(r)" :key="ki" class="inline-flex items-center px-2 py-0.5 rounded-md bg-white border border-slate-300 text-slate-800 font-bold text-[13px] break-all">{{ k }}</span>
+                <span class="text-[11px] font-bold text-slate-400">{{ MODE_LABEL[r.mode] }}</span>
+                <span v-if="isDefaultRuleId(r.id)" class="x-chip !text-[10px] !py-0" :title="isModifiedDefault(r) ? '기본 규칙을 고친 것' : '기본 규칙'">기본{{ isModifiedDefault(r) ? '·수정' : '' }}</span>
+              </div>
+              <div v-if="issuesOf(r).length" class="flex flex-wrap gap-1 mt-1">
+                <span v-for="b in issuesOf(r)" :key="b.key" class="px-1.5 py-0.5 rounded text-[10px] font-extrabold" :class="b.cls" :title="b.title">{{ b.label }}</span>
+              </div>
+            </div>
+            <!-- 사용 -->
+            <div class="order-3 lg:order-none lg:col-start-8 lg:row-start-1 lg:px-3 lg:py-3 lg:text-center">
+              <label class="inline-flex items-center gap-1.5 text-xs text-slate-500"><input type="checkbox" :checked="r.enabled" class="rounded border-slate-300 text-brand-600" :aria-label="`'${r.keyword}' 사용`" data-test="rule-enabled" @change="onToggle(r, $event)" /><span class="lg:hidden">사용</span></label>
+            </div>
+            <!-- 카테고리 -->
+            <div class="order-4 basis-full lg:basis-auto lg:order-none lg:col-start-4 lg:row-start-1 lg:px-3 lg:py-3 flex items-center gap-1.5 flex-wrap" :class="r.enabled ? '' : 'opacity-50'">
+              <span class="text-slate-400 lg:hidden">→</span>
+              <span class="inline-flex items-center px-2.5 py-1 rounded-lg bg-brand-50 text-brand-700 font-extrabold text-[13px]">{{ r.category }}</span>
+              <!-- 좁은 화면은 결제수단·태그를 카테고리 옆에 -->
+              <span v-if="r.paymentMethod" class="x-chip lg:hidden">{{ r.paymentMethod }}</span><span v-for="t in r.tags" :key="t" class="x-chip lg:hidden">#{{ t }}</span>
+            </div>
+            <!-- 결제수단 · 태그 (넓은 화면) -->
+            <div class="hidden lg:block lg:col-start-5 lg:row-start-1 px-3 py-3 text-xs text-slate-500" :class="r.enabled ? '' : 'opacity-50'"><span v-if="r.paymentMethod" class="x-chip">{{ r.paymentMethod }}</span><span v-for="t in r.tags" :key="t" class="x-chip ml-1">#{{ t }}</span><span v-if="!r.paymentMethod && r.tags.length === 0" class="text-slate-300">–</span></div>
+            <!-- 지금 분류 -->
+            <div class="order-5 lg:order-none lg:col-start-6 lg:row-start-1 lg:px-3 lg:py-3" :class="r.enabled ? '' : 'opacity-50'">
+              <button type="button" class="text-left hover:text-brand-700" :title="'맞는 거래 보기'" :aria-expanded="detailId === r.id" data-test="rule-wins" @click="toggleDetail(r)">
+                <span class="lg:hidden text-xs text-slate-500">지금 분류 </span><b class="tabular-nums text-slate-800">{{ winsOf(r).toLocaleString('ko-KR') }}</b><span class="text-xs text-slate-400">건</span>
+                <div v-if="matchedOf(r) > winsOf(r)" class="text-[10px] text-amber-700 lg:mt-0.5 inline lg:block ml-1 lg:ml-0">가려짐 {{ (matchedOf(r) - winsOf(r)).toLocaleString('ko-KR') }}</div>
+              </button>
+            </div>
+            <!-- 누적 적용 -->
+            <div class="order-6 lg:order-none lg:col-start-7 lg:row-start-1 lg:px-3 lg:py-3" :class="r.enabled ? '' : 'opacity-50'">
+              <div class="text-xs lg:text-sm"><span class="lg:hidden text-slate-500">· 누적 </span><span class="tabular-nums text-slate-700 font-bold">{{ r.hits.toLocaleString('ko-KR') }}</span><span class="text-xs font-medium text-slate-400"> 회</span></div>
+              <div class="hidden lg:block h-1 mt-1 rounded-full bg-slate-100 overflow-hidden"><div class="h-full rounded-full bg-brand-400" :style="{ width: Math.max(r.hits ? 4 : 0, Math.round((r.hits / maxHits) * 100)) + '%' }"></div></div>
+            </div>
+            <!-- 우선순위 -->
+            <div class="order-7 lg:order-none lg:col-start-2 lg:row-start-1 lg:px-3 lg:py-3 basis-full lg:basis-auto flex items-center gap-1">
+              <span
+                v-if="reorderable" class="hidden lg:inline cursor-grab active:cursor-grabbing text-slate-300 hover:text-slate-500 select-none px-0.5 text-base leading-none"
+                title="끌어서 순서 바꾸기" aria-hidden="true" @mousedown="dragArmed = r.id" @mouseup="dragArmed = null"
+              >⠿</span>
+              <input
+                v-if="posEditId === r.id" v-model="posValue" data-pos-input type="number" min="1" :max="rules.length" inputmode="numeric"
+                class="x-input !h-7 !w-14 !text-xs text-center tabular-nums" :aria-label="`'${r.keyword}' 순서 번호`"
+                @keydown.enter.prevent="commitPosEdit(r)" @keydown.esc="posEditId = null" @blur="commitPosEdit(r)"
+              />
+              <button v-else type="button" class="inline-grid place-items-center min-w-7 h-7 px-1 rounded-md bg-slate-100 text-xs font-extrabold text-slate-600 tabular-nums hover:bg-brand-100 hover:text-brand-700" :title="`${no}번 — 눌러서 순서 번호 입력`" data-test="rule-no" @click="startPosEdit(r, no)">{{ no }}</button>
+              <button type="button" class="x-btn-sm !px-1.5" :disabled="!reorderable || no === 1" :aria-label="`'${r.keyword}' 위로`" @click="move(r.id, -1)">↑</button>
+              <button type="button" class="x-btn-sm !px-1.5" :disabled="!reorderable || no === rules.length" :aria-label="`'${r.keyword}' 아래로`" @click="move(r.id, 1)">↓</button>
+              <!-- 좁은 화면은 관리 버튼을 같은 줄 오른쪽에 -->
+              <span class="flex-1 lg:hidden"></span>
+              <span class="lg:hidden whitespace-nowrap">
+                <button type="button" class="x-btn-sm" @click="startEdit(r)">수정</button>
+                <button type="button" class="x-btn-sm ml-1" :aria-expanded="detailId === r.id" :aria-label="`'${r.keyword}' 더 보기`" @click="toggleDetail(r)">{{ detailId === r.id ? '▴' : '▾' }}</button>
+              </span>
+            </div>
+            <!-- 관리 (넓은 화면) -->
+            <div class="hidden lg:block lg:col-start-9 lg:row-start-1 px-3 py-3 text-right whitespace-nowrap">
+              <button type="button" class="x-btn-sm" data-test="rule-edit" @click="startEdit(r)">수정</button>
+              <button type="button" class="x-btn-sm x-btn-danger ml-1" @click="onRemove(r)">삭제</button>
+              <button type="button" class="x-btn-sm ml-1 !px-1.5" :aria-expanded="detailId === r.id" :aria-label="`'${r.keyword}' 더 보기`" title="맞는 거래 · 더 많은 작업" data-test="rule-more" @click="toggleDetail(r)">{{ detailId === r.id ? '▴' : '▾' }}</button>
+            </div>
+          </div>
+
+          <!-- 규칙 상세 — 맞는 거래와 더 많은 작업 -->
+          <div v-if="detailId === r.id && detail" class="border-t border-slate-100 bg-slate-50/70 px-3 py-3 lg:px-4" data-test="rule-detail">
+            <div class="flex flex-wrap items-center gap-1.5">
+              <button type="button" class="x-btn-sm" :disabled="no === 1" @click="onMoveTo(r, 0)">맨 위로</button>
+              <button type="button" class="x-btn-sm" :disabled="no === rules.length" @click="onMoveTo(r, rules.length - 1)">맨 아래로</button>
+              <button type="button" class="x-btn-sm" data-test="rule-duplicate" @click="onDuplicate(r)">복제</button>
+              <button v-if="isModifiedDefault(r)" type="button" class="x-btn-sm" data-test="rule-reset-default" @click="onResetDefault(r)">기본값으로 되돌리기</button>
+              <button type="button" class="x-btn-sm x-btn-danger lg:hidden" @click="onRemove(r)">삭제</button>
+            </div>
+            <div class="mt-3 text-xs text-slate-600">
+              <template v-if="detail.total === 0">지금 있는 거래 중 이 키워드에 맞는 거래가 없습니다.</template>
+              <template v-else>
+                맞는 거래 <b class="tabular-nums">{{ detail.total.toLocaleString('ko-KR') }}</b>건 ·
+                <template v-if="r.enabled">이 규칙이 분류 <b class="tabular-nums text-brand-700">{{ detail.own.toLocaleString('ko-KR') }}</b>건</template>
+                <template v-else>꺼져 있음 — 켜면 <b class="tabular-nums text-brand-700">{{ detail.own.toLocaleString('ko-KR') }}</b>건을 분류</template>
+                <template v-if="detail.shadowed"> · 위 규칙에 가려짐 <b class="tabular-nums text-amber-700">{{ detail.shadowed.toLocaleString('ko-KR') }}</b>건</template>
+                <span class="text-slate-400"> · 최근 {{ Math.min(DETAIL_LIMIT, detail.total) }}건, 누르면 거래내역에서 봅니다 (환불 제외)</span>
+              </template>
+            </div>
+            <ul v-if="detail.items.length" class="mt-1.5 rounded-lg border border-slate-200 bg-white divide-y divide-slate-100">
+              <li v-for="x in detail.items" :key="x.id">
+                <button type="button" class="w-full flex items-center gap-2 px-2.5 py-1.5 text-left text-xs hover:bg-brand-50/60" @click="openTx(x.id)">
+                  <span class="tabular-nums text-slate-400 w-20 shrink-0">{{ dateOf(x.id) }}</span>
+                  <span class="truncate flex-1 text-slate-700">{{ x.description }}</span>
+                  <span class="tabular-nums text-slate-600 whitespace-nowrap hidden sm:inline">{{ (txById.get(x.id)?.amount ?? 0).toLocaleString('ko-KR') }}원</span>
+                  <span class="x-chip !text-[10px]" :class="x.category === (x.winner.id === r.id ? r.category : x.winner.category) ? '' : '!bg-amber-50 !text-amber-800'" :title="'지금 카테고리'">{{ x.category }}</span>
+                  <span v-if="x.winner.id !== r.id" class="text-[10px] text-amber-700 whitespace-nowrap truncate max-w-[10rem]" :title="`'${x.winner.keyword}' → ${x.winner.category}`">← {{ rules.indexOf(x.winner) + 1 }}번 규칙이 먼저</span>
+                </button>
+              </li>
+            </ul>
+          </div>
+
+          <!-- 규칙 수정 폼 — 그 규칙 바로 아래에 연다 -->
+          <div v-if="editingId === r.id" class="border-t border-amber-200 bg-amber-50/40 p-2 lg:p-3">
+            <AutoRuleForm
+              :draft="draft" :editing="true" :category-groups="categoryGroups" :extra-category-label="extraCategoryLabel"
+              :payment-options="paymentOptions" :impact="impact" @submit="submit" @cancel="reset"
+            />
+          </div>
+        </div>
       </div>
     </section>
 
@@ -559,3 +913,13 @@ function onApply() {
     </section>
   </div>
 </template>
+
+<style scoped>
+/* 규칙 목록 — 넓은 화면에서 표처럼 칸을 맞춘다 (좁은 화면은 카드) */
+@media (min-width: 1024px) {
+  .rule-grid { grid-template-columns: 2.75rem 9.75rem minmax(0, 1.7fr) minmax(0, 1fr) minmax(0, 1fr) 6.5rem 6.5rem 3.5rem 9.75rem; }
+}
+/* 끌어서 놓을 자리 표시 */
+.drop-before { box-shadow: inset 0 2px 0 0 theme('colors.brand.500'); }
+.drop-after { box-shadow: inset 0 -2px 0 0 theme('colors.brand.500'); }
+</style>

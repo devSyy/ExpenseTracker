@@ -42,6 +42,22 @@ function norm(s: string): string {
   return v
 }
 
+// 정규식은 원문에 맞춘다(공백이 단어 경계 역할을 하는 식이 있다 — "(^|[^a-z])cu([^a-z]|$)").
+// 다만 NFD로 들어온 한글(macOS에서 만든 파일 등)은 NFC로 맞춘다 — 그렇지 않으면 '마트' 같은 식이 맞지 않는다.
+const nfcCache = new Map<string, string>()
+function nfc(s: string): string {
+  let v = nfcCache.get(s)
+  if (v === undefined) {
+    if (nfcCache.size >= CACHE_LIMIT) nfcCache.clear()
+    v = s.normalize('NFC')
+    nfcCache.set(s, v)
+  }
+  return v
+}
+
+/** 목록 검색용 정규화 — 포함·시작·일치 규칙과 같은 기준(NFC, 소문자, 공백 제거) */
+export const normalizeForSearch = (s: string) => normRaw(s)
+
 type Matcher = (desc: string) => boolean
 const matcherCache = new Map<string, Matcher | null>()
 function matcherOf(rule: Pick<AutoRule, 'keyword' | 'mode'>): Matcher | null {
@@ -52,7 +68,7 @@ function matcherOf(rule: Pick<AutoRule, 'keyword' | 'mode'>): Matcher | null {
   if (keys.length > 0) {
     if (rule.mode === 'regex') {
       const re = compileRegex(keys[0]!)
-      if (re) m = (desc) => re.test(desc)
+      if (re) m = (desc) => re.test(nfc(desc))
     } else if (rule.mode === 'contains') m = (desc) => { const d = norm(desc); return keys.some((k) => d.includes(k)) }
     else if (rule.mode === 'startsWith') m = (desc) => { const d = norm(desc); return keys.some((k) => d.startsWith(k)) }
     else m = (desc) => { const d = norm(desc); return keys.some((k) => d === k) }
@@ -169,18 +185,19 @@ export interface RuleImpact {
 
 /**
  * 규칙을 저장하기 전에 과거 거래에 미칠 영향을 계산한다 (순수 함수, 저장하지 않는다).
- * draft.id가 기존 규칙이면 그 자리에서 교체한 목록으로, 없으면 맨 아래에 추가한 목록으로 판정한다
- * (addRule이 맨 아래에 추가하기 때문).
+ * draft.id가 기존 규칙이면 그 자리에서 교체한 목록으로, 없으면 추가될 자리(position, 기본 맨 아래)에 넣은 목록으로 판정한다.
  */
 export function previewRuleImpact(
   rules: AutoRule[],
-  draft: Pick<AutoRule, 'keyword' | 'mode' | 'category'> & { id?: string },
+  draft: Pick<AutoRule, 'keyword' | 'mode' | 'category'> & { id?: string; position?: RulePosition },
   txs: RuleTarget[],
   opts: PlanOpts = {}
 ): RuleImpact {
   const probeId = draft.id ?? '__draft__'
   const cand: AutoRule = { id: probeId, keyword: draft.keyword, mode: draft.mode, category: draft.category, paymentMethod: '', tags: [], enabled: true, hits: 0, createdAt: '' }
-  const list = draft.id && rules.some((r) => r.id === draft.id) ? rules.map((r) => (r.id === draft.id ? { ...r, ...cand, paymentMethod: r.paymentMethod, tags: r.tags } : r)) : [...rules, cand]
+  const list = draft.id && rules.some((r) => r.id === draft.id)
+    ? rules.map((r) => (r.id === draft.id ? { ...r, ...cand, paymentMethod: r.paymentMethod, tags: r.tags } : r))
+    : draft.position === 'top' ? [cand, ...rules] : [...rules, cand]
   const un = unclassifiedOf(opts), prot = protectedOf(opts)
   const out: RuleImpact = { matched: 0, wins: 0, changes: 0, shadowed: [], samples: [] }
   const shadow = new Map<string, { rule: AutoRule; count: number }>()
@@ -387,4 +404,128 @@ export function unclassifiedMerchants(rules: AutoRule[], txs: RuleTarget[], opts
     map.set(key, g)
   }
   return [...map.values()].sort((a, b) => b.count - a.count || b.total - a.total)
+}
+
+// ── 규칙 목록 편집 (순수 함수) ──
+
+/** 새 규칙을 넣을 자리 — 맨 위(가장 먼저 적용) / 맨 아래(가장 나중) */
+export type RulePosition = 'top' | 'bottom'
+
+/** id 규칙을 toIndex(0부터) 자리로 옮긴 새 목록. 범위를 벗어나면 끝에 붙인다. 없는 id면 그대로. */
+export function moveRuleTo(rules: AutoRule[], id: string, toIndex: number): AutoRule[] {
+  const from = rules.findIndex((r) => r.id === id)
+  if (from < 0) return rules
+  const to = Math.max(0, Math.min(rules.length - 1, Math.trunc(toIndex)))
+  if (to === from) return rules
+  const next = rules.slice()
+  const [r] = next.splice(from, 1)
+  next.splice(to, 0, r!)
+  return next
+}
+
+/**
+ * 충돌 확정(resolvedWith)을 정리한다.
+ *  - changedIds 규칙은 키워드·방식·카테고리가 바뀌었으므로 스스로의 확정을 풀고, 다른 규칙이 그 규칙과 맺은 확정도 푼다
+ *    (예전 키워드 기준으로 한 확정이 새 충돌을 가리지 않게).
+ *  - 목록에 없는 규칙을 가리키는 확정은 지운다.
+ * 바뀐 것이 없으면 원래 객체를 그대로 돌려준다.
+ */
+export function invalidateResolutions(rules: AutoRule[], changedIds: ReadonlySet<string> = new Set()): AutoRule[] {
+  const alive = new Set(rules.map((r) => r.id))
+  let touched = false
+  const next = rules.map((r) => {
+    if (!r.resolvedWith) return r
+    const keep = changedIds.has(r.id) ? [] : r.resolvedWith.filter((id) => alive.has(id) && !changedIds.has(id))
+    if (keep.length === r.resolvedWith.length) return r
+    touched = true
+    const { resolvedWith: _, ...rest } = r
+    return keep.length ? { ...rest, resolvedWith: keep } : rest
+  })
+  return touched ? next : rules
+}
+
+export interface RuleMatchRow {
+  id: string
+  description: string
+  category: string
+  /** 이 거래를 실제로 분류하는 규칙 — 이 규칙이면 적용, 다른 규칙이면 가려짐 */
+  winner: AutoRule
+}
+
+/** 이 규칙의 키워드에 맞는 거래(환불 제외)와 각 거래를 실제로 잡는 규칙. 규칙 상세에서 쓴다. */
+export function ruleMatches(rules: AutoRule[], ruleId: string, txs: RuleTarget[], opts: PlanOpts = {}): RuleMatchRow[] {
+  const rule = rules.find((r) => r.id === ruleId)
+  if (!rule) return []
+  const prot = protectedOf(opts)
+  const probe = { ...rule, enabled: true } // 꺼진 규칙도 "켜면 무엇에 맞는지" 보여 준다
+  const out: RuleMatchRow[] = []
+  for (const t of txs) {
+    if (prot.has(t.category) || !matches(probe, t.description)) continue
+    const winner = (rule.enabled ? firstMatch(rules, t.description) : firstMatch(rules.map((r) => (r.id === ruleId ? probe : r)), t.description)) ?? probe
+    out.push({ id: t.id, description: t.description, category: t.category, winner })
+  }
+  return out
+}
+
+// ── 내보내기 / 가져오기 ──
+
+export const RULES_EXPORT_KIND = 'expense-tracker/auto-rules'
+
+export function exportRulesJson(rules: AutoRule[], now = new Date()): string {
+  return JSON.stringify({ kind: RULES_EXPORT_KIND, version: 1, exportedAt: now.toISOString(), rules }, null, 2)
+}
+
+const MODES: RuleMode[] = ['contains', 'startsWith', 'equals', 'regex']
+
+/**
+ * 내보낸 규칙 파일(또는 규칙 배열 JSON)을 읽는다. 잘못된 항목은 건너뛰고 개수를 센다.
+ * id가 없는 항목은 makeId로 새로 만든다.
+ */
+export function parseRulesImport(text: string, makeId: () => string): { ok: true; rules: AutoRule[]; skipped: number } | { ok: false; error: string } {
+  let data: unknown
+  try { data = JSON.parse(text) } catch { return { ok: false, error: 'JSON 파일이 아닙니다' } }
+  const list = Array.isArray(data) ? data : data && typeof data === 'object' && Array.isArray((data as { rules?: unknown }).rules) ? (data as { rules: unknown[] }).rules : null
+  if (!list) return { ok: false, error: '규칙 목록을 찾지 못했습니다' }
+  const out: AutoRule[] = []
+  const seen = new Set<string>()
+  let skipped = 0
+  for (const x of list) {
+    const o = (x && typeof x === 'object' ? x : {}) as Record<string, unknown>
+    const keyword = typeof o.keyword === 'string' ? o.keyword.trim() : ''
+    const category = typeof o.category === 'string' ? o.category.trim() : ''
+    const mode = MODES.includes(o.mode as RuleMode) ? (o.mode as RuleMode) : 'contains'
+    if (!keyword || !category || (mode === 'regex' && !compileRegex(keyword))) { skipped++; continue }
+    let id = typeof o.id === 'string' && o.id ? o.id : makeId()
+    if (seen.has(id)) id = makeId()
+    seen.add(id)
+    out.push({
+      id, keyword, mode, category,
+      paymentMethod: typeof o.paymentMethod === 'string' ? o.paymentMethod : '',
+      tags: Array.isArray(o.tags) ? o.tags.filter((t): t is string => typeof t === 'string' && !!t.trim()) : [],
+      enabled: o.enabled !== false,
+      hits: typeof o.hits === 'number' && Number.isFinite(o.hits) && o.hits >= 0 ? Math.floor(o.hits) : 0,
+      createdAt: typeof o.createdAt === 'string' ? o.createdAt : new Date().toISOString(),
+      ...(Array.isArray(o.resolvedWith) ? { resolvedWith: o.resolvedWith.filter((s): s is string => typeof s === 'string') } : {})
+    })
+  }
+  return { ok: true, rules: out, skipped }
+}
+
+/**
+ * 가져온 규칙을 합친다 — 같은 id는 그 자리에서 내용만 바꾸고(적용 횟수는 큰 쪽), 새 규칙은 맨 아래에 붙인다.
+ * mode='replace'면 가져온 목록으로 통째로 바꾼다.
+ */
+export function mergeImportedRules(existing: AutoRule[], incoming: AutoRule[], mode: 'merge' | 'replace' = 'merge'): { rules: AutoRule[]; added: number; updated: number } {
+  if (mode === 'replace') return { rules: invalidateResolutions(incoming), added: incoming.length, updated: 0 }
+  const byId = new Map(incoming.map((r) => [r.id, r]))
+  let updated = 0
+  const kept = existing.map((r) => {
+    const n = byId.get(r.id)
+    if (!n) return r
+    byId.delete(r.id)
+    updated++
+    return { ...n, hits: Math.max(r.hits, n.hits) }
+  })
+  const added = [...byId.values()]
+  return { rules: invalidateResolutions([...kept, ...added]), added: added.length, updated }
 }

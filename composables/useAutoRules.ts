@@ -3,8 +3,8 @@
 import { computed, watch } from 'vue'
 import { createId } from '~/utils/id'
 import { autoRulesRepo } from '~/repositories/featureRepositories'
-import { firstMatch, compileRegex, type AutoRule, type RuleMode } from '~/utils/autoRules'
-import { mergeDefaultRules, upgradeDefaultRules } from '~/utils/defaultAutoRules'
+import { firstMatch, compileRegex, moveRuleTo, invalidateResolutions, mergeImportedRules, type AutoRule, type RuleMode, type RulePosition } from '~/utils/autoRules'
+import { mergeDefaultRules, upgradeDefaultRules, defaultRuleOf } from '~/utils/defaultAutoRules'
 
 const rules = autoRulesRepo.state
 
@@ -23,36 +23,134 @@ export interface RuleInput {
   enabled: boolean
 }
 
-function validate(i: RuleInput): string | null {
+type Result = { ok: boolean; error?: string }
+
+function validate(i: Pick<AutoRule, 'keyword' | 'mode' | 'category'>): string | null {
   if (!i.keyword.trim()) return '키워드를 입력하세요'
   if (!i.category.trim()) return '카테고리를 선택하세요'
   if (i.mode === 'regex' && !compileRegex(i.keyword.trim())) return '정규식이 올바르지 않습니다'
   return null
 }
 
-function addRule(input: RuleInput): { ok: boolean; error?: string } {
+/** 분류 결과를 바꾸는 필드 — 이것이 바뀌면 예전 충돌 확정은 더 이상 맞지 않는다 */
+const SEMANTIC_KEYS = ['keyword', 'mode', 'category'] as const
+
+function addRule(input: RuleInput, position: RulePosition = 'bottom'): Result & { id?: string } {
   const err = validate(input)
   if (err) return { ok: false, error: err }
-  rules.value = [...rules.value, { ...input, keyword: input.keyword.trim(), id: createId('ar_'), hits: 0, createdAt: new Date().toISOString() }]
-  return { ok: true }
+  const rule: AutoRule = { ...input, keyword: input.keyword.trim(), id: createId('ar_'), hits: 0, createdAt: new Date().toISOString() }
+  rules.value = position === 'top' ? [rule, ...rules.value] : [...rules.value, rule]
+  return { ok: true, id: rule.id }
 }
-function updateRule(id: string, patch: Partial<AutoRule>): { ok: boolean; error?: string } {
+
+function updateRule(id: string, patch: Partial<AutoRule>): Result {
   const idx = rules.value.findIndex((r) => r.id === id)
   if (idx === -1) return { ok: false, error: '규칙을 찾을 수 없습니다' }
-  const merged = { ...rules.value[idx], ...patch }
-  const err = validate(merged)
-  if (err) return { ok: false, error: err }
-  const next = rules.value.slice(); next[idx] = merged; rules.value = next
+  const cur = rules.value[idx]!
+  const merged: AutoRule = { ...cur, ...patch }
+  if (typeof patch.keyword === 'string') merged.keyword = patch.keyword.trim()
+  // 켜기/끄기만 할 때는 검사하지 않는다 — 고장 난(정규식이 깨진·카테고리가 빈) 규칙이야말로 끌 수 있어야 한다
+  const toggleOnly = Object.keys(patch).every((k) => k === 'enabled')
+  if (!toggleOnly) {
+    const err = validate(merged)
+    if (err) return { ok: false, error: err }
+  }
+  let next = rules.value.slice(); next[idx] = merged
+  if (SEMANTIC_KEYS.some((k) => merged[k] !== cur[k])) next = invalidateResolutions(next, new Set([id]))
+  rules.value = next
   return { ok: true }
 }
-function removeRule(id: string) { rules.value = rules.value.filter((r) => r.id !== id) }
+
+/** 삭제 되돌리기 정보 — 지운 규칙과 원래 자리, 지운 직후의 목록 */
+export interface RemovedRules {
+  before: AutoRule[]
+  after: AutoRule[]
+  removed: { rule: AutoRule; index: number }[]
+}
+
+function removeRules(ids: Iterable<string>): RemovedRules | null {
+  const set = new Set(ids)
+  const before = rules.value
+  const removed = before.map((rule, index) => ({ rule, index })).filter((x) => set.has(x.rule.id))
+  if (removed.length === 0) return null
+  const after = invalidateResolutions(before.filter((r) => !set.has(r.id)))
+  rules.value = after
+  return { before, after, removed }
+}
+function removeRule(id: string) { return removeRules([id]) }
+
+/**
+ * 삭제를 되돌린다. 그 사이 목록이 안 바뀌었으면 삭제 전 목록 그대로(충돌 확정 포함),
+ * 바뀌었으면(동기화·다른 편집) 지운 규칙만 원래 자리 근처에 다시 넣는다. 되살린 개수를 돌려준다.
+ */
+function undoRemove(token: RemovedRules): number {
+  if (rules.value === token.after) { rules.value = token.before; return token.removed.length }
+  const have = new Set(rules.value.map((r) => r.id))
+  const next = rules.value.slice()
+  let n = 0
+  for (const { rule, index } of token.removed) {
+    if (have.has(rule.id)) continue
+    next.splice(Math.min(index, next.length), 0, rule); n++
+  }
+  if (n) rules.value = next
+  return n
+}
+
 /** 규칙 목록을 통째로 바꾼다 — 충돌 해결처럼 여러 규칙(키워드·순서)을 한 번에 고칠 때 */
 function replaceRules(next: AutoRule[]) { rules.value = next }
+
 function move(id: string, dir: -1 | 1) {
-  const i = rules.value.findIndex((r) => r.id === id), j = i + dir
-  if (i < 0 || j < 0 || j >= rules.value.length) return
-  const next = rules.value.slice(); [next[i], next[j]] = [next[j], next[i]]; rules.value = next
+  const i = rules.value.findIndex((r) => r.id === id)
+  if (i < 0) return
+  moveTo(id, i + dir)
 }
+function moveTo(id: string, index: number) {
+  const next = moveRuleTo(rules.value, id, index)
+  if (next !== rules.value) rules.value = next
+}
+
+/** 규칙을 바로 아래에 복제한다 (적용 횟수·충돌 확정은 새로 시작). 새 id를 돌려준다. */
+function duplicateRule(id: string): string | null {
+  const i = rules.value.findIndex((r) => r.id === id)
+  if (i < 0) return null
+  const { resolvedWith: _, ...src } = rules.value[i]!
+  const copy: AutoRule = { ...src, tags: [...src.tags], id: createId('ar_'), hits: 0, createdAt: new Date().toISOString() }
+  const next = rules.value.slice(); next.splice(i + 1, 0, copy); rules.value = next
+  return copy.id
+}
+
+/** 여러 규칙 켜기/끄기 — 바뀐 개수 */
+function setEnabled(ids: Iterable<string>, enabled: boolean): number {
+  const set = new Set(ids)
+  let n = 0
+  const next = rules.value.map((r) => (set.has(r.id) && r.enabled !== enabled ? (n++, { ...r, enabled }) : r))
+  if (n) rules.value = next
+  return n
+}
+
+/** 여러 규칙의 카테고리를 한 번에 바꾼다 — 바뀐 개수 */
+function setCategory(ids: Iterable<string>, category: string): number {
+  if (!category.trim()) return 0
+  const set = new Set(ids)
+  const changed = new Set<string>()
+  const next = rules.value.map((r) => (set.has(r.id) && r.category !== category ? (changed.add(r.id), { ...r, category }) : r))
+  if (changed.size) rules.value = invalidateResolutions(next, changed)
+  return changed.size
+}
+
+/** 기본 규칙을 지금 정의(키워드·방식·카테고리·결제수단·태그)로 되돌린다. 자리·켜짐·적용 횟수는 그대로. */
+function resetToDefault(id: string): Result {
+  const def = defaultRuleOf(id)
+  if (!def) return { ok: false, error: '기본 규칙이 아닙니다' }
+  return updateRule(id, { keyword: def.keyword, mode: def.mode, category: def.category, paymentMethod: def.paymentMethod, tags: [...def.tags] })
+}
+
+function importRules(incoming: AutoRule[], mode: 'merge' | 'replace') {
+  const r = mergeImportedRules(rules.value, incoming, mode)
+  rules.value = r.rules
+  return { added: r.added, updated: r.updated }
+}
+
 function addHits(counts: Map<string, number>) {
   if (counts.size === 0) return
   rules.value = rules.value.map((r) => (counts.has(r.id) ? { ...r, hits: r.hits + (counts.get(r.id) ?? 0) } : r))
@@ -79,5 +177,8 @@ function restoreDefaults(): number {
 }
 
 export function useAutoRules() {
-  return { rules, addRule, updateRule, removeRule, replaceRules, move, addHits, resolve, missingDefaultCount, restoreDefaults }
+  return {
+    rules, addRule, updateRule, removeRule, removeRules, undoRemove, replaceRules, move, moveTo, duplicateRule,
+    setEnabled, setCategory, resetToDefault, importRules, addHits, resolve, missingDefaultCount, restoreDefaults
+  }
 }
