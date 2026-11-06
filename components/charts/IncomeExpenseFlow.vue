@@ -228,12 +228,13 @@ function buildOption() {
       trigger: 'item',
       confine: true,
       formatter: (p: { dataType: string; name: string; value: number; data: { source?: string; target?: string } }) => {
+        // 툴팁은 HTML로 그려지므로 엑셀·동기화로 들어온 카테고리 이름은 반드시 이스케이프한다
         if (p.dataType === 'edge') {
-          return `${labelOf(p.data.source ?? '')} → ${labelOf(p.data.target ?? '')}<br/><b>${fmtKRW(p.value)}</b>`
+          return `${escapeHtml(labelOf(p.data.source ?? ''))} → ${escapeHtml(labelOf(p.data.target ?? ''))}<br/><b>${fmtKRW(p.value)}</b>`
         }
         const n = m[p.name]
         if (!n) return ''
-        return `${n.label}<br/><b>${fmtKRW(n.amount)}</b>` +
+        return `${escapeHtml(n.label)}<br/><b>${fmtKRW(n.amount)}</b>` +
           (n.share !== null ? ` (${n.kind === 'in' || n.kind === 'rem' ? '수입' : n.kind === 'sav' ? '총저축' : '총지출'}의 ${fmtPct(n.share)})` : '')
       }
     },
@@ -310,25 +311,45 @@ const chartHeight = computed(() => {
   return Math.min(520, Math.max(300, rows * NODE_GAP + 150))
 })
 
-async function render() {
-  if (!chartEl.value || !hasChart.value) return
-  if (!chart.value) {
-    const [echarts, { SankeyChart }, { TooltipComponent }, { CanvasRenderer }] = await Promise.all([
+// echarts 모듈은 한 번만 불러온다. render()가 import를 기다리는 사이 watch가 render()를 또 부르면
+// 두 호출 모두 chart가 비어 있다고 보고 init·ResizeObserver를 두 번 만들던 문제를 막기 위해
+// 초기화는 동기 구간(await 이후 chart 재확인)에서만 한다.
+let echartsLoad: Promise<typeof import('echarts/core')> | null = null
+function loadEcharts() {
+  if (!echartsLoad) {
+    echartsLoad = Promise.all([
       import('echarts/core'),
       import('echarts/charts'),
       import('echarts/components'),
       import('echarts/renderers')
-    ])
-    echarts.use([SankeyChart, TooltipComponent, CanvasRenderer])
-    if (!chartEl.value) return
-    chart.value = echarts.init(chartEl.value)
-    ro = new ResizeObserver(() => {
-      // 배치가 바뀌는 경계를 넘으면 watch가 옵션을 다시 그린다
-      if (chartEl.value) narrow.value = chartEl.value.clientWidth < NARROW_W
-      chart.value?.resize()
+    ]).then(([echarts, { SankeyChart }, { TooltipComponent }, { CanvasRenderer }]) => {
+      echarts.use([SankeyChart, TooltipComponent, CanvasRenderer])
+      return echarts
     })
-    ro.observe(chartEl.value)
   }
+  return echartsLoad
+}
+
+async function render() {
+  if (!chartEl.value || !hasChart.value) return
+  if (!chart.value) {
+    const echarts = await loadEcharts()
+    if (!chartEl.value || !hasChart.value) return
+    // 기다리는 동안 다른 render()가 먼저 만들었으면 그 인스턴스를 쓴다
+    const existing = chart.value as ECharts | null // await 사이에 바뀌었을 수 있다 (TS는 null로 좁혀 둔다)
+    if (!existing || existing.getDom() !== chartEl.value) {
+      existing?.dispose()
+      ro?.disconnect()
+      chart.value = echarts.init(chartEl.value)
+      ro = new ResizeObserver(() => {
+        // 배치가 바뀌는 경계를 넘으면 watch가 옵션을 다시 그린다
+        if (chartEl.value) narrow.value = chartEl.value.clientWidth < NARROW_W
+        chart.value?.resize()
+      })
+      ro.observe(chartEl.value)
+    }
+  }
+  if (!chart.value) return
   narrow.value = chartEl.value.clientWidth < NARROW_W
   chart.value.setOption(buildOption(), true)
   chart.value.resize()
@@ -346,6 +367,9 @@ function nextTickRender() { return render() }
 onBeforeUnmount(() => { ro?.disconnect(); chart.value?.dispose(); chart.value = null })
 
 // ── 포맷 ──
+function escapeHtml(s: string): string {
+  return s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!)
+}
 // ₩1,000,000 형식
 function fmtKRW(n: number): string {
   return '₩' + Math.round(n).toLocaleString('ko-KR')

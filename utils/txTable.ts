@@ -134,7 +134,7 @@ export type StatusFilter = 'all' | 'expense' | 'income' | 'excluded' | 'negative
 
 export const STATUS_FILTERS: ReadonlyArray<{ value: StatusFilter; label: string; title: string }> = [
   { value: 'all',       label: '전체',       title: '모든 거래' },
-  { value: 'expense',   label: '지출만',     title: '지출 카테고리이면서 제외되지 않은 거래' },
+  { value: 'expense',   label: '지출만',     title: '지출 합계에 들어가는 거래 (음수 금액 포함, 제외·환불 상계·계좌 입금 제외)' },
   { value: 'income',    label: '수입만',     title: '수입 카테고리 거래' },
   { value: 'excluded',  label: '제외만',     title: '지출 계산에서 직접 제외한 거래' },
   { value: 'negative',  label: '음수/환불만', title: '원본 금액이 음수인 거래 (환불 포함)' }

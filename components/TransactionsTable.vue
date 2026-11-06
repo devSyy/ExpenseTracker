@@ -7,6 +7,7 @@ import { computed, ref, watch } from 'vue'
 import { useExpenses, type UpdateScope } from '~/composables/useExpenses'
 import { useTaxonomies } from '~/composables/useTaxonomies'
 import { useLocalCurrency } from '~/composables/useLocalCurrency'
+import { useFamily } from '~/composables/useFamily'
 import { isLocalCurrencyTx } from '~/utils/localCurrency'
 import { formatDate, formatKRW } from '~/utils/format'
 import { downloadTransactionsXlsx } from '~/utils/exportTransactions'
@@ -40,6 +41,7 @@ const {
   isRefundOffset,
   isAccountInflow,
   isNegativeAmount,
+  flowKind,
   refundCount,
   refundAmount,
   setExcluded,
@@ -55,8 +57,10 @@ const {
   saveToStorage,
   lastSavedAt,
   unsavedChanges,
-  transactions
+  transactions,
+  filters
 } = useExpenses()
+const { activeMemberIds } = useFamily()
 const {
   visibleCategoryNames,
   visiblePaymentNames,
@@ -212,7 +216,8 @@ function clearAdvanced() {
 /** 상태 필터 판정 — useExpenses의 집계 규칙과 같은 기준을 쓴다 */
 function matchesStatus(t: Transaction): boolean {
   switch (advStatus.value) {
-    case 'expense':   return !isIncomeCategory(t.category) && !isNeutralCategory(t.category) && !isExcluded(t) && !isNegativeAmount(t) && !isRefundOffset(t)
+    // 지출 합계(useExpenses.filtered)와 같은 판정 — 음수 금액 지출은 포함, '음수=지출' 계좌 입금·환불 상계는 제외
+    case 'expense':   return !isExcluded(t) && flowKind(t) === '지출'
     case 'income':    return isIncomeCategory(t.category)
     case 'excluded':  return isUserExcluded(t)
     case 'negative':  return isNegativeAmount(t)
@@ -388,6 +393,13 @@ watch([total, pageSize], () => {
   if (page.value < 1) page.value = 1
 })
 watch(pageSize, () => { page.value = 1 })
+// 전역 필터(FiltersBar 기간·카테고리·결제수단·구분·검색)나 표시 가족이 바뀌면 1페이지로.
+// filteredAll 자체를 보면 거래 편집(배열 교체)마다 1페이지로 튀므로 조건만 본다.
+// (`/?tx=` 이동은 필터를 바꾼 뒤 nextTick 이후에 페이지를 정하므로 이 리셋보다 뒤에 적용된다)
+watch(
+  () => [filters.year, filters.month, filters.category, filters.payment, filters.costType, filters.search, activeMemberIds.value.join('|')],
+  () => { page.value = 1 }
+)
 // 칩 필터 토글 시 1페이지로 리셋
 watch(selectedCategories, () => { page.value = 1 })
 // 정렬 변경 시 1페이지로 리셋
@@ -468,7 +480,10 @@ function footBucket(t: Transaction): FootBucket | null {
   if (isNeutralCategory(t.category)) return null // 이체는 수입·지출 어느 쪽에도 반영하지 않는다
   if (isIncomeCategory(t.category)) {
     // 환불로 자동 제외된 수입은 수입 합계에서 빼고 '제외' 쪽으로 센다
-    return t.autoExcludedIncome ? 'excluded' : 'income'
+    if (t.autoExcludedIncome) return 'excluded'
+    // 수입 합계는 KPI와 같은 flowKind 판정을 따른다 — 지출제외를 켠 수입 카테고리·음수 금액 수입은
+    // KPI 총수입·흐름에 들어가지 않으므로 여기서도 수입으로 더하지 않는다
+    return flowKind(t) === '수입' ? 'income' : null
   }
   // 지출 카테고리 — 사용자가 명시적으로 뺀 거래는 지출 합계에서 제외하고 별도 표시
   if (isUserExcluded(t)) return 'excluded'
@@ -594,6 +609,8 @@ function onToggleExcluded(id: string, value: boolean) {
 // 사용자가 "이 거래만" / "관련 거래 N건 모두" 를 고른 뒤에야 실제로 반영한다.
 
 interface PendingCategoryEdit {
+  /** 바꾸는 값 — 카테고리 또는 구분(고정비/변동비). 둘 다 같은 범위 선택 UI를 쓴다 */
+  field: 'category' | 'costType'
   id: string
   /** 사용자가 드롭다운에서 고른 새 카테고리 */
   value: string
@@ -632,12 +649,21 @@ function onChangeCategory(id: string, value: string) {
   }
 
   pendingCategory.value = {
+    field: 'category',
     id,
     value,
     current: tx.category,
     description: tx.description,
     relatedCount
   }
+}
+
+/** 범위 선택 행의 버튼 — 대기 중인 변경의 종류(카테고리/구분)에 맞는 적용 함수로 보낸다 */
+function applyPending(scope: UpdateScope) {
+  const p = pendingCategory.value
+  if (!p) return
+  if (p.field === 'costType') applyCostType(p.id, p.value as CostType, scope)
+  else applyCategory(p.id, p.value, scope)
 }
 
 function applyCategory(id: string, value: string, scope: UpdateScope) {
@@ -731,13 +757,32 @@ function onPickLocalCurrency(t: Transaction, id: string) {
   flashMsg(withBackupHint(r.value?.warning ? `${r.value.name}(으)로 변경했습니다\n⚠ ${r.value.warning}` : `${r.value?.name}(으)로 변경했습니다`))
 }
 
+/**
+ * 구분(고정비/변동비) 변경 — 카테고리와 같은 규칙이다.
+ * 관련 거래(내용이 같은 거래)가 더 있으면 범위를 먼저 묻고, 없으면 이 거래만 바꾼다.
+ * (예전에는 묻지 않고 다른 기간·다른 가족의 같은 내용 거래까지 함께 바꿨다)
+ */
 function onChangeCostType(id: string, value: string) {
   if (value !== '고정비' && value !== '변동비') return
-  // 같은 내용(가맹점·항목)을 가진 모든 거래의 구분을 함께 갱신
   const tx = transactions.value.find((t) => t.id === id)
-  if (!tx) return
+  if (!tx) { selectRev.value++; flashMsg('거래를 찾을 수 없습니다.'); return }
+  if (value === tx.costType) { pendingCategory.value = null; selectRev.value++; return }
+  const relatedCount = countRelated(id)
+  if (relatedCount <= 1) { applyCostType(id, value, 'single'); return }
+  pendingCategory.value = { field: 'costType', id, value, current: tx.costType, description: tx.description, relatedCount }
+}
+
+function applyCostType(id: string, value: CostType, scope: UpdateScope) {
+  pendingCategory.value = null
+  selectRev.value++
+  const tx = transactions.value.find((t) => t.id === id)
+  if (!tx) { flashMsg('거래를 찾을 수 없습니다.'); return }
+  if (scope === 'single') {
+    if (updateTransaction(id, { costType: value })) flashMsg(withBackupHint(`이 거래만 변경 · ${value} (1건)`))
+    return
+  }
   const n = updateByDescription(tx.description, { costType: value })
-  if (n > 1) flashMsg(withBackupHint(`구분 일괄 변경: '${tx.description}' ${n}건 → ${value}`))
+  flashMsg(withBackupHint(`관련 거래 일괄 변경 · '${tx.description}' ${n.toLocaleString('ko-KR')}건 → ${value}`))
 }
 
 // ───────── 삭제 모드 ─────────
@@ -789,7 +834,9 @@ const somePageSelected = computed(
 function onDeleteSelected() {
   const ids = Array.from(selectedForDelete.value)
   if (ids.length === 0) return
-  if (!window.confirm(`선택한 ${ids.length.toLocaleString('ko-KR')}건을 삭제합니다. 되돌릴 수 없습니다. 계속할까요?`)) return
+  // 삭제는 즉시 저장된다(removeTransactions) — 그때 아직 저장하지 않은 다른 편집도 함께 저장되므로 미리 알린다
+  const unsavedNote = unsavedChanges.value ? '\n\n저장하지 않은 다른 변경도 이때 함께 저장됩니다.' : ''
+  if (!window.confirm(`선택한 ${ids.length.toLocaleString('ko-KR')}건을 삭제합니다. 되돌릴 수 없습니다. 계속할까요?${unsavedNote}`)) return
 
   const r = removeTransactions(ids)
   if (!r.ok) {
@@ -830,15 +877,19 @@ function onSave() {
   let flushed = false
   const p = pendingCategory.value
   if (p) {
-    const fr = updateCategoryScoped(p.id, p.value, 'single')
+    if (p.field === 'costType') {
+      flushed = updateTransaction(p.id, { costType: p.value as CostType })
+    } else {
+      const fr = updateCategoryScoped(p.id, p.value, 'single')
+      flushed = fr.ok && fr.updated > 0
+    }
     pendingCategory.value = null
     selectRev.value++
-    flushed = fr.ok && fr.updated > 0
   }
   const r = saveToStorage()
   // 저장에 성공했을 때만 완료 알림을 띄운다. 실패는 실패대로 알려야 하므로 err 토스트.
   if (r.ok) {
-    const extra = flushed ? ' · 대기 중이던 카테고리 변경 1건 포함' : ''
+    const extra = flushed ? ` · 대기 중이던 ${p?.field === 'costType' ? '구분' : '카테고리'} 변경 1건 포함` : ''
     flashMsg(withBackupHint(`저장 완료 · ${r.count.toLocaleString('ko-KR')}건${extra}`))
   } else {
     flashMsg(`저장 실패: ${r.reason ?? '알 수 없는 오류'}`, 'err')
@@ -1523,9 +1574,9 @@ function saveMetaNote(v: string) {
                 :key="`${t.id}:${t.category}:${selectRev}`"
                 :class="[
                   'cell-select bg-slate-100 text-slate-700',
-                  pendingCategory && pendingCategory.id === t.id ? 'cell-select-pending' : ''
+                  pendingCategory && pendingCategory.field === 'category' && pendingCategory.id === t.id ? 'cell-select-pending' : ''
                 ]"
-                :value="pendingCategory && pendingCategory.id === t.id ? pendingCategory.value : t.category"
+                :value="pendingCategory && pendingCategory.field === 'category' && pendingCategory.id === t.id ? pendingCategory.value : t.category"
                 @change="onChangeCategory(t.id, ($event.target as HTMLSelectElement).value)"
               >
                 <option v-if="!visibleCategoryNames.includes(t.category)" :value="t.category">
@@ -1592,9 +1643,11 @@ function saveMetaNote(v: string) {
               <select
                 :class="[
                   'cell-select',
-                  t.costType === '고정비' ? 'bg-brand-50 text-brand-700' : 'bg-amber-50 text-amber-700'
+                  t.costType === '고정비' ? 'bg-brand-50 text-brand-700' : 'bg-amber-50 text-amber-700',
+                  pendingCategory && pendingCategory.field === 'costType' && pendingCategory.id === t.id ? 'cell-select-pending' : ''
                 ]"
-                :value="t.costType"
+                :key="`${t.id}:ct:${selectRev}`"
+                :value="pendingCategory && pendingCategory.field === 'costType' && pendingCategory.id === t.id ? pendingCategory.value : t.costType"
                 @change="onChangeCostType(t.id, ($event.target as HTMLSelectElement).value)"
               >
                 <option v-for="ct in COST_TYPES" :key="ct" :value="ct">{{ ct }}</option>
@@ -1636,7 +1689,7 @@ function saveMetaNote(v: string) {
             <td :colspan="columnCount" class="py-2.5 px-3">
               <div class="flex items-start sm:items-center justify-between gap-3 flex-wrap">
                 <p class="text-xs text-amber-900 min-w-0">
-                  <b class="font-semibold">{{ pendingCategory.description }}</b> 의 카테고리를
+                  <b class="font-semibold">{{ pendingCategory.description }}</b> 의 {{ pendingCategory.field === 'costType' ? '구분을' : '카테고리를' }}
                   <span class="scope-tag scope-tag-from">{{ pendingCategory.current }}</span>
                   <span class="text-amber-600">→</span>
                   <span class="scope-tag scope-tag-to">{{ pendingCategory.value }}</span>
@@ -1647,7 +1700,7 @@ function saveMetaNote(v: string) {
                     type="button"
                     class="btn-action btn-action-add"
                     title="선택한 거래 1건만 변경합니다. 같은 내용의 다른 거래는 그대로 둡니다."
-                    @click="applyCategory(pendingCategory!.id, pendingCategory!.value, 'single')"
+                    @click="applyPending('single')"
                   >
                     이 거래만 변경
                   </button>
@@ -1655,7 +1708,7 @@ function saveMetaNote(v: string) {
                     type="button"
                     class="btn-action btn-action-bulk"
                     :title="`내용이 '${pendingCategory.description}' 인 거래 ${pendingCategory.relatedCount}건을 모두 변경합니다.`"
-                    @click="applyCategory(pendingCategory!.id, pendingCategory!.value, 'related')"
+                    @click="applyPending('related')"
                   >
                     관련 거래 {{ pendingCategory.relatedCount.toLocaleString('ko-KR') }}건 모두 변경
                   </button>

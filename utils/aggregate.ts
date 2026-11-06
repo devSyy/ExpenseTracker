@@ -169,8 +169,13 @@ export function computeKPIs(tx: Transaction[]): KPISummary {
   const months = new Set(tx.map((t) => t.monthLabel)).size || 1
   const catRows = bucketByCategory(tx)
   const payRows = bucketByPayment(tx)
-  const start = tx[0].date
-  const end = tx[tx.length - 1].date
+  // 목록이 날짜순이라고 가정하지 않는다 — 수기 추가 거래는 배열 끝에 붙으므로 첫·끝 행이 최소·최대가 아닐 수 있다
+  let start = tx[0].date
+  let end = tx[0].date
+  for (const t of tx) {
+    if (t.date.getTime() < start.getTime()) start = t.date
+    if (t.date.getTime() > end.getTime()) end = t.date
+  }
   return {
     total,
     count: tx.length,

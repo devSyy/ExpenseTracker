@@ -26,7 +26,10 @@ const goalPct = computed<number | null>(() =>
 const goalLinePct = computed(() => (goalPct.value === null ? null : Math.min(100, goalPct.value)))
 const goalGap = computed(() => savingsTotal.value - goalTotal.value)
 
-const prevName = computed(() => (periodComparison.value.unit === 'month' ? '지난달' : '지난해'))
+// 진행 중인 기간이면 직전 기간도 같은 날짜까지만 잘라 비교한다 (useExpenses.periodComparison)
+const prevName = computed(() =>
+  (periodComparison.value.unit === 'month' ? '지난달' : '지난해') + (periodComparison.value.partial ? ' 같은 기간' : '')
+)
 const prev = computed(() => {
   const p = periodComparison.value.previous
   if (!p || p.income <= 0) return null

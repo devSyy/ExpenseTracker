@@ -10,7 +10,7 @@ const {
   filtered, incomeFiltered, incomeTotal, netTotal, periodComparison,
   savingsTotal, savingsSummary, savingsRate
 } = useExpenses()
-const { savingsPaymentNames } = useTaxonomies()
+const { savingsPaymentNames, categories } = useTaxonomies()
 const kpi = computed(() => computeKPIs(filtered.value))
 // 순수지 Hero·수입은 어디로 갔나·흐름은 저축을 지출에서 분리해 집계한다. KPI 총지출과의 차이(저축 태그 결제분)를 밝혀 둔다.
 const { expense: flowExpense, kpiExpenseGap } = useFlowSummary()
@@ -28,8 +28,12 @@ const cmp = computed(() => periodComparison.value)
 const prev = computed(() => cmp.value.previous)
 const lastYear = computed(() => cmp.value.lastYear)
 
-/** 비교 기준 이름 — "지난달" / "지난해" */
-const prevName = computed(() => (cmp.value.unit === 'month' ? '지난달' : '지난해'))
+/**
+ * 비교 기준 이름 — "지난달" / "지난해".
+ * 이번 달·올해처럼 진행 중인 기간이면 비교 대상도 오늘 날짜까지만 잘라 세므로 "같은 기간"을 붙인다.
+ */
+const prevName = computed(() => (cmp.value.unit === 'month' ? '지난달' : '지난해') + (cmp.value.partial ? ' 같은 기간' : ''))
+const lastYearName = computed(() => (cmp.value.partial ? '전년 동월 같은 기간' : '전년 동월'))
 
 /** 기준 기간에 데이터가 아예 없으면 배지가 의미 없다 */
 function hasBase(base: { expense: number; income: number; count: number } | null): boolean {
@@ -45,8 +49,13 @@ const showLastYear = computed(() => cmp.value.unit === 'month' && hasBase(lastYe
 // 개월 수로 나눈 값이므로 카드 제목의 '월'이 어떤 필터에서도 사실이 된다.
 const savingsMonthly = computed(() => savingsSummary.value.monthly)
 
-/** 저축 태그를 붙인 결제수단이 하나도 없으면 값이 늘 0이므로, 설정으로 안내한다 */
-const hasSavingsPayment = computed(() => savingsPaymentNames.value.length > 0)
+/**
+ * 저축 태그 결제수단도 저축 유형 카테고리도 없으면 값이 늘 0이므로, 설정으로 안내한다.
+ * (저축은 저축 태그 결제수단 + 저축 유형 카테고리 거래다 — useExpenses.isSavingsFlow)
+ */
+const hasSavingsSetup = computed(() =>
+  savingsPaymentNames.value.length > 0 || categories.value.some((c) => c.type === '저축')
+)
 
 /** 여러 달이 걸쳐 있는지 — 그때만 '월 환산'임을 밝힌다 */
 const savingsSpansMonths = computed(() => savingsSummary.value.months > 1)
@@ -88,11 +97,11 @@ const incomeCount = computed(() => incomeFiltered.value.length)
         <DeltaBadge
           :current="incomeTotal"
           :base="lastYear.income"
-          :base-label="`전년 동월(${lastYear.label}) 수입`"
+          :base-label="`${lastYearName}(${lastYear.label}) 수입`"
           good-when="up"
           small
         />
-        <span class="text-[10px] text-slate-400">전년 동월 대비</span>
+        <span class="text-[10px] text-slate-400">{{ lastYearName }} 대비</span>
       </div>
 
       <div class="mt-2 text-xs text-slate-500">
@@ -128,11 +137,11 @@ const incomeCount = computed(() => incomeFiltered.value.length)
         <DeltaBadge
           :current="kpi.total"
           :base="lastYear.expense"
-          :base-label="`전년 동월(${lastYear.label})`"
+          :base-label="`${lastYearName}(${lastYear.label})`"
           good-when="down"
           small
         />
-        <span class="text-[10px] text-slate-400">전년 동월 대비</span>
+        <span class="text-[10px] text-slate-400">{{ lastYearName }} 대비</span>
       </div>
 
       <div class="mt-2 text-xs text-slate-500">{{ dateRangeLabel }}</div>
@@ -158,11 +167,11 @@ const incomeCount = computed(() => incomeFiltered.value.length)
       </div>
 
       <div class="mt-2 text-xs text-slate-500">
-        <template v-if="!hasSavingsPayment">
+        <template v-if="savingsSummary.count === 0 && !hasSavingsSetup">
           설정 &gt; 결제수단에서 <b class="text-slate-700">저축 태그</b>를 지정하세요
         </template>
         <template v-else-if="savingsSummary.count === 0">
-          이 기간에 저축 태그 거래 없음
+          이 기간에 저축 거래 없음
         </template>
         <template v-else>
           <span v-if="savingsRate !== null">수입의 {{ formatPercent(savingsRate * 100) }}</span>

@@ -20,6 +20,7 @@ import { useFamily } from '~/composables/useFamily'
 import { useAutoRules } from '~/composables/useAutoRules'
 import { useTxMeta } from '~/composables/useTxMeta'
 import { autoExcludeTargets } from '~/utils/txTable'
+import { progressCutoff, withinCutoff, cutoffSuffix, type DayCutoff } from '~/utils/periodCompare'
 import { linkLegacyRefundPeers, negativeConventionInflowIds, reclassifyRefunds, unlinkStaleRefunds, type ReclassifyResult } from '~/utils/refund'
 import { REFUND_CATEGORY, DEFAULT_INCOME_CATEGORIES, type TxType } from '~/utils/types'
 import type {
@@ -536,6 +537,8 @@ export interface PeriodTotals {
 export interface PeriodComparison {
   /** 비교 단위 — 비교가 불가능하면 null */
   unit: 'month' | 'year' | null
+  /** 현재 기간이 진행 중이라 비교 대상을 같은 날짜까지만 잘라 셌는지 ("지난달 같은 기간") */
+  partial: boolean
   current: PeriodTotals
   /** 직전 기간 (지난달 / 지난해) */
   previous: PeriodTotals | null
@@ -543,8 +546,11 @@ export interface PeriodComparison {
   lastYear: PeriodTotals | null
 }
 
-/** 특정 (연, 월) 구간의 합계를 현재 필터 조건 그대로 계산한다 */
-function totalsFor(year: number, month: number | null, label: string): PeriodTotals {
+/**
+ * 특정 (연, 월) 구간의 합계를 현재 필터 조건 그대로 계산한다.
+ * cutoff를 주면 그 (월, 일)까지만 센다 — 진행 중인 현재 기간과 "같은 기간"끼리 비교하기 위해서다.
+ */
+function totalsFor(year: number, month: number | null, label: string, cutoff: DayCutoff | null = null): PeriodTotals {
   const tax = useTaxonomies()
   const { hiddenCats, q } = filterContext()
   const out: PeriodTotals = { label, expense: 0, fixed: 0, variable: 0, income: 0, savings: 0, count: 0 }
@@ -552,6 +558,7 @@ function totalsFor(year: number, month: number | null, label: string): PeriodTot
   for (const t of transactions.value) {
     if (t.year !== year) continue
     if (month !== null && t.month !== month) continue
+    if (!withinCutoff(t, cutoff)) continue
     if (!matchesNonPeriodFilters(t, hiddenCats, q)) continue
 
     const amount = Number(t.amount) || 0
@@ -633,23 +640,29 @@ const periodComparison = computed<PeriodComparison>(() => {
   const m = filters.month
 
   // 연 + 월 → 직전 달 / 전년 동월
+  // 이번 달을 보고 있으면 아직 끝나지 않았으므로 직전 달·전년 동월도 오늘 날짜(일)까지만 센다.
   if (typeof y === 'number' && typeof m === 'number') {
     const prev = shiftMonth(y, m, -1)
     const ly = shiftMonth(y, m, -12)
+    const cut = progressCutoff(y, m, new Date())
+    const sfx = cutoffSuffix(cut, 'month')
     return {
       unit: 'month',
+      partial: cut !== null,
       current: totalsFor(y, m, monthLabelOf(y, m)),
-      previous: totalsFor(prev.year, prev.month, monthLabelOf(prev.year, prev.month)),
-      lastYear: totalsFor(ly.year, ly.month, monthLabelOf(ly.year, ly.month))
+      previous: totalsFor(prev.year, prev.month, monthLabelOf(prev.year, prev.month) + sfx, cut && { month: prev.month, day: cut.day }),
+      lastYear: totalsFor(ly.year, ly.month, monthLabelOf(ly.year, ly.month) + sfx, cut)
     }
   }
 
-  // 연만 → 직전 해
+  // 연만 → 직전 해. 올해를 보고 있으면 지난해도 오늘 날짜(월/일)까지만 센다.
   if (typeof y === 'number') {
+    const cut = progressCutoff(y, null, new Date())
     return {
       unit: 'year',
+      partial: cut !== null,
       current: totalsFor(y, null, `${y}년`),
-      previous: totalsFor(y - 1, null, `${y - 1}년`),
+      previous: totalsFor(y - 1, null, `${y - 1}년` + cutoffSuffix(cut, 'year'), cut),
       lastYear: null
     }
   }
@@ -657,6 +670,7 @@ const periodComparison = computed<PeriodComparison>(() => {
   // 전체 기간 — 비교 대상이 없다
   return {
     unit: null,
+    partial: false,
     current: {
       label: '전체 기간',
       expense: expenseTotal.value,
@@ -1434,6 +1448,16 @@ function countByPayment(name: PaymentMethod): number {
 }
 
 // ── 수기 추가 ──
+
+/**
+ * 'YYYY-MM-DD'는 **현지 날짜**로 읽는다. `new Date('2026-01-01')`은 UTC 자정이라
+ * UTC보다 느린 시간대에서는 하루 전(12/31)·전월로 저장된다. 다른 형식은 Date 파서에 맡긴다.
+ */
+function parseLocalDate(s: string): Date {
+  const m = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(s.trim())
+  return m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])) : new Date(s)
+}
+
 export interface NewTransactionInput {
   date: Date | string
   description: string
@@ -1445,7 +1469,7 @@ export interface NewTransactionInput {
 }
 
 function addTransaction(input: NewTransactionInput): Transaction | null {
-  const d = input.date instanceof Date ? input.date : new Date(input.date)
+  const d = input.date instanceof Date ? input.date : parseLocalDate(input.date)
   if (isNaN(d.getTime())) return null
   const amt = Number(input.amount)
   if (!Number.isFinite(amt) || amt <= 0) return null
@@ -1471,10 +1495,16 @@ function addTransaction(input: NewTransactionInput): Transaction | null {
     category: classifyCategory(category, description),
     paymentMethod, costType,
     note: input.note?.trim() || undefined,
-    memberId: fam.primaryMemberId.value ?? undefined,
+    // 업로드와 같은 대상 — 주 멤버가 체크 해제돼 있으면 체크된 가족 중 첫 번째.
+    // 주 멤버로 고정하면 화면에 보이지 않는 가족에게 들어가 "추가됨"인데 표에서 사라진다.
+    memberId: fam.uploadTargetMemberId.value ?? fam.primaryMemberId.value ?? undefined,
     ...deriveFields(d)
   }
-  transactions.value = [...transactions.value, tx]
+  // 날짜 순서를 유지해 끼워 넣는다 (업로드·미러 동기화도 날짜순으로 저장한다)
+  const list = transactions.value
+  let at = list.length
+  while (at > 0 && list[at - 1]!.date.getTime() > d.getTime()) at--
+  transactions.value = [...list.slice(0, at), tx, ...list.slice(at)]
   // 입출금 예외(classifyCategory)가 규칙을 이기면 규칙이 쓰인 것이 아니다
   if (ruleHit && tx.category === ruleHit.category) commitAutoRuleEffects(new Map([[id, ruleHit.ruleId]]))
   return tx

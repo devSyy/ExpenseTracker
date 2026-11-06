@@ -62,3 +62,9 @@ test('summarizeFixedVariable / monthlyCategoryStack', () => {
   assert.deepEqual(st.months, ['2026-01', '2026-02', '2026-04'])
   assert.deepEqual(st.data[2], [10000, 30000, 0])         // 상위 2개 밖(식비)은 '기타'로
 })
+
+test('computeKPIs: 날짜순이 아닌 목록에서도 기간은 최소~최대 날짜다 (수기 추가 거래가 끝에 붙은 경우)', () => {
+  const k = computeKPIs([T('2026-11-01', '식비', 1000), T('2026-11-20', '식비', 1000), T('2026-11-03', '식비', 500)])
+  assert.equal(k.dateRange.start?.getDate(), 1)
+  assert.equal(k.dateRange.end?.getDate(), 20)
+})

@@ -2,9 +2,13 @@
 import { computed, nextTick, ref, watch } from 'vue'
 import { useExpenses } from '~/composables/useExpenses'
 import { useFamily } from '~/composables/useFamily'
+import { useTaxonomies } from '~/composables/useTaxonomies'
 import type TransactionsTable from '~/components/TransactionsTable.vue'
 
 const { transactions, filteredAll, filters, warnings, reapplyDescriptionRules } = useExpenses()
+const { hasActiveMember, activeMembers, isMemberActive, memberName, primaryMemberId } = useFamily()
+const { categories } = useTaxonomies()
+const isHiddenCategory = (name: string) => categories.value.some((c) => c.name === name && c.hidden)
 
 // 구성 팝업의 상위 거래를 누르면 아래 거래내역 표에서 그 행으로 이동해 강조한다
 const txTable = ref<InstanceType<typeof TransactionsTable> | null>(null)
@@ -18,6 +22,8 @@ function showTx(id: string) {
 // 새로고침 직후엔 거래가 아직 로드되지 않았을 수 있어, 거래·표가 준비될 때까지 기다렸다가 한 번만 처리한다.
 const route = useRoute()
 const router = useRouter()
+// 거래를 찾았지만 전역 필터로 풀 수 없는 이유(숨김 카테고리·체크 해제된 가족)로 보여 줄 수 없을 때의 안내
+const txNotice = ref('')
 watch(
   [() => route.query.tx, () => transactions.value.length, txTable],
   async ([q]) => {
@@ -27,6 +33,17 @@ watch(
     if (!t) return
     const { tx: _, ...rest } = route.query
     router.replace({ query: rest })
+    txNotice.value = ''
+    // 기간·카테고리 필터와 달리 가족 선택·카테고리 숨김은 사용자 설정이라 여기서 바꾸지 않고 이유를 알린다
+    if (!isMemberActive(t.memberId)) {
+      const who = memberName(t.memberId ?? primaryMemberId.value) || '다른 가족'
+      txNotice.value = `'${t.description}' 거래는 ${who}의 가계부에 있어 표시되지 않습니다. 왼쪽 사이드바에서 ${who}을(를) 체크하면 볼 수 있습니다.`
+      return
+    }
+    if (isHiddenCategory(t.category)) {
+      txNotice.value = `'${t.description}' 거래는 숨긴 카테고리 '${t.category}'에 속해 표시되지 않습니다. 설정 > 카테고리에서 숨김을 풀면 볼 수 있습니다.`
+      return
+    }
     filters.year = t.year
     filters.month = t.month
     filters.category = 'all'
@@ -38,7 +55,6 @@ watch(
   },
   { immediate: true }
 )
-const { hasActiveMember, activeMembers, isMemberActive } = useFamily()
 
 // 선택(체크)된 가족들의 거래 건수 — 필터와 무관하게 "합산 대상 데이터가 있는지"만 본다.
 const activeCount = computed(
@@ -70,6 +86,11 @@ watch(
    -->
   <div class="page-shell section-gap">
     <UploadCard />
+
+    <div v-if="txNotice" class="card border-amber-200 bg-amber-50 ring-amber-200 flex items-start justify-between gap-3">
+      <p class="text-sm text-amber-800">{{ txNotice }}</p>
+      <button type="button" class="text-xs text-amber-700 underline whitespace-nowrap" @click="txNotice = ''">닫기</button>
+    </div>
 
     <div v-if="warnings.length > 0" class="card border-amber-200 bg-amber-50 ring-amber-200">
       <h3 class="font-semibold text-amber-800">주의</h3>
