@@ -1020,9 +1020,15 @@ function backfillAppliesTo(t: Transaction): boolean {
 /**
  * 설정에서 매핑한 카테고리를 그 결제수단의 기존 거래에 반영한다.
  * names를 주면 그 결제수단만, 생략하면 매핑이 있는 모든 결제수단이 대상이다. 바뀐 건수를 돌려준다.
- * 저장은 다른 편집과 같이 거래내역의 '저장'으로 한다.
+ * persist가 true면 바뀐 거래를 곧바로 저장소에 저장한다 — 설정에서 매핑을 바꾸는 것은
+ * "앞으로와 지금의 데이터를 이렇게 맞춰라"는 지시이므로, 거래내역에서 따로 '저장'을 누르지 않아도
+ * 새로고침 후에도 반영된 상태가 유지되어야 한다. (저장하지 않은 다른 편집도 이때 함께 저장된다 —
+ * 메뉴 이동 시 자동 저장과 같은 동작이다)
  */
-function applyPaymentMappingToExisting(names?: readonly PaymentMethod[]): number {
+function applyPaymentMappingToExisting(
+  names?: readonly PaymentMethod[],
+  opts: { persist?: boolean } = {}
+): number {
   const only = names ? new Set(names) : null
   let count = 0
   const next = transactions.value.map((t) => {
@@ -1032,8 +1038,40 @@ function applyPaymentMappingToExisting(names?: readonly PaymentMethod[]): number
     if (m !== t) count++
     return m
   })
-  if (count > 0) { propagateToIncomeExpense(transactions.value, next); transactions.value = next }
+  if (count > 0) {
+    propagateToIncomeExpense(transactions.value, next)
+    transactions.value = next
+    if (opts.persist) saveToStorage()
+  }
   return count
+}
+
+// 결제수단 → 카테고리 매핑이 **실제로 적용되는 값**이 바뀌면 그 결제수단의 기존 거래에 반영하고 저장한다.
+// 설정 화면의 매핑 지정·태그 전환은 화면 쪽에서 즉시 반영(안내 문구용 건수 포함)하므로 여기서는 0건으로 끝나고,
+// 그 밖의 경로 — 비활성 카테고리를 다시 활성화해 매핑이 되살아날 때, 다른 기기의 설정이 동기화로 들어올 때 —
+// 도 빠짐없이 같은 규칙으로 데이터가 맞춰진다. 매핑 해제(값이 사라짐)는 앞으로의 자동 배정만 멈춘다.
+function effectivePaymentMappings(): Map<string, string> {
+  const tax = useTaxonomies()
+  const m = new Map<string, string>()
+  for (const name of tax.paymentNames.value) {
+    const c = tax.paymentMappedCategory(name)
+    if (c) m.set(name, c)
+  }
+  return m
+}
+if (typeof window !== 'undefined') {
+  let prevMappings = effectivePaymentMappings()
+  watch(
+    () => [...effectivePaymentMappings()].map(([k, v]) => `${k}\u0000${v}`).join('\u0001'),
+    () => {
+      const now = effectivePaymentMappings()
+      const changed = [...now].filter(([k, v]) => prevMappings.get(k) !== v).map(([k]) => k)
+      prevMappings = now
+      if (changed.length > 0 && transactions.value.length > 0) {
+        applyPaymentMappingToExisting(changed, { persist: true })
+      }
+    }
+  )
 }
 
 // 소급 적용이 생기기 전에 만들어 둔 매핑도 기존 거래에 한 번 반영한다 (이 브라우저에서 1회).
