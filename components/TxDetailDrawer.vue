@@ -72,7 +72,7 @@ function saveNote() { emit('save-note', noteText.value.trim()) ; message.value =
           <div class="flex-1 overflow-y-auto px-5 py-4 space-y-6">
             <!-- 태그 -->
             <section>
-              <div class="x-label mb-1.5">태그 <span class="font-medium text-slate-400">· 카테고리와 별개로 묶어 보기 (예: #여행 #경조사)</span></div>
+              <div class="x-label mb-1.5">태그 <span class="font-medium text-slate-400">· 카테고리와 별개로 묶어 보기 (예: #여행 #경조사 #환불)</span></div>
               <div class="flex flex-wrap items-center gap-1.5 rounded-lg border border-slate-300 px-2 py-1.5 focus-within:ring-2 focus-within:ring-brand-500/30 focus-within:border-brand-500">
                 <span v-for="t in tags" :key="t" class="inline-flex items-center gap-1 pl-2 pr-1 py-0.5 rounded-full bg-brand-50 text-brand-700 text-xs font-bold">#{{ t }}<button type="button" class="w-4 h-4 grid place-items-center rounded-full hover:bg-white" :aria-label="t + ' 삭제'" @click="removeTag(t)">✕</button></span>
                 <input v-model="input" type="text" class="flex-1 min-w-[6rem] !border-0 !ring-0 !p-1 text-sm focus:outline-none" placeholder="태그 입력 후 Enter" @keydown="onKey" @blur="addTag(input)" />
