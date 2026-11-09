@@ -6,7 +6,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import QRCode from 'qrcode'
 import {
   commitHeld, createSpace, destroySpace, discardHeld, hasLocalSyncedData, joinSpace, leaveSpace, pendingJoin, resolveResync,
-  revealAccess, syncNow, syncStatus, SyncHttpError
+  revealAccess, syncNow, syncProgress, syncStatus, SyncHttpError
 } from '~/utils/syncEngine'
 import { keyLabel } from '~/utils/syncSchema'
 import {
@@ -258,9 +258,42 @@ async function onDiscardHeld() {
   }
 }
 
+// ── 진행률 · 남은 시간 ──
+// 짧은 동기화(대부분 1초 안팎)는 숫자가 의미 없으니, 한 단계가 이만큼 넘게 걸릴 때만 보여 준다
+const PROGRESS_SHOW_AFTER_MS = 1500
+const nowTick = ref(Date.now())
+let progressTimer: ReturnType<typeof setInterval> | null = null
+watch(() => syncProgress.stage, (stage) => {
+  if (stage && !progressTimer) {
+    nowTick.value = Date.now()
+    progressTimer = setInterval(() => { nowTick.value = Date.now() }, 500)
+  } else if (!stage && progressTimer) {
+    clearInterval(progressTimer)
+    progressTimer = null
+  }
+}, { immediate: true })
+onBeforeUnmount(() => { if (progressTimer) clearInterval(progressTimer) })
+
+const showProgress = computed(() =>
+  !!syncProgress.stage && nowTick.value - syncProgress.startedAt >= PROGRESS_SHOW_AFTER_MS)
+const progressPct = computed(() =>
+  syncProgress.total > 0 ? Math.round((syncProgress.done / syncProgress.total) * 100) : null)
+const progressText = computed(() => {
+  const label = syncProgress.stage === 'pull' ? '받는 중' : '보내는 중'
+  const pct = progressPct.value
+  const head = pct == null ? label : `${label} ${pct}%`
+  if (syncProgress.etaAt == null) return `${head} · 남은 시간 계산 중…`
+  const left = Math.ceil((syncProgress.etaAt - nowTick.value) / 1000)
+  if (left <= 1) return `${head} · 곧 끝납니다`
+  if (left < 60) return `${head} · 약 ${left}초 남음`
+  const m = Math.floor(left / 60)
+  const s = left % 60
+  return `${head} · 약 ${m}분${s ? ` ${s}초` : ''} 남음`
+})
+
 // ── 표시 ──
 const statusText = computed(() => {
-  if (syncStatus.phase === 'syncing') return '동기화 중'
+  if (syncStatus.phase === 'syncing') return showProgress.value ? progressText.value : '동기화 중'
   if (syncStatus.error) return syncStatus.error.message
   if (syncStatus.held.length) return '이 기기에서만 초기화한 항목이 있습니다'
   if (syncStatus.deferred) return '저장하지 않은 거래 편집이 있어 다른 기기의 변경을 받지 않았습니다. 저장하면 이어서 받습니다.'
@@ -313,6 +346,19 @@ function errorText(e: unknown): string {
         <span>{{ statusText }}</span>
       </div>
     </header>
+
+    <div
+      v-if="syncStatus.configured && syncStatus.phase === 'syncing' && showProgress"
+      class="sync-progress"
+      role="progressbar"
+      aria-label="동기화 진행률"
+      aria-valuemin="0"
+      aria-valuemax="100"
+      :aria-valuenow="progressPct ?? undefined"
+      :aria-valuetext="progressText"
+    >
+      <div class="bar" :class="{ indeterminate: progressPct == null }" :style="progressPct == null ? undefined : { width: progressPct + '%' }" />
+    </div>
 
     <p v-if="!apiReady" class="notice">
       동기화 서버 주소가 설정되지 않아 이 빌드에서는 동기화를 쓸 수 없습니다.
@@ -466,6 +512,14 @@ function errorText(e: unknown): string {
 .sync-status[data-tone='warn'] .dot { @apply bg-amber-500; }
 .sync-status[data-tone='bad'] .dot { @apply bg-rose-500; }
 .sync-status[data-tone='bad'] { @apply text-rose-700; }
+.sync-progress { @apply mt-3 h-1.5 w-full rounded-full bg-slate-100 overflow-hidden; }
+.sync-progress .bar { @apply h-full rounded-full bg-brand-500 transition-[width] duration-500 ease-out; }
+.sync-progress .bar.indeterminate { @apply w-1/3; animation: sync-progress-slide 1.2s ease-in-out infinite; }
+@keyframes sync-progress-slide { from { transform: translateX(-100%); } to { transform: translateX(300%); } }
+@media (prefers-reduced-motion: reduce) {
+  .sync-progress .bar { transition: none; }
+  .sync-progress .bar.indeterminate { animation: none; @apply w-full opacity-40; }
+}
 
 .notice { @apply text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-md px-3 py-2 mb-3; }
 .notice code { @apply font-semibold; }

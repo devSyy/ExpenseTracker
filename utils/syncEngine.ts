@@ -80,6 +80,35 @@ export const syncStatus = reactive({
   resync: null as null | { reason: ResyncReason; pending: number; epoch: number }
 })
 
+/**
+ * 진행 중인 받기·보내기 단계의 진행률 — 화면이 '약 N초 남음'을 보여 준다.
+ * 받기는 seq 범위(덮어쓴 레코드 자리만큼 비어 있어 실제보다 조금 많게 잡힌다), 보내기는 outbox 건수로 센다.
+ * total이 0이면 아직 전체 양을 모른다(첫 페이지 전). etaAt은 지금까지의 평균 속도로 본 끝날 예상 시각이다.
+ */
+export const syncProgress = reactive({
+  stage: null as null | 'pull' | 'push',
+  done: 0,
+  total: 0,
+  startedAt: 0,
+  etaAt: null as number | null
+})
+
+function beginProgress(stage: 'pull' | 'push', total: number): void {
+  Object.assign(syncProgress, { stage, done: 0, total, startedAt: Date.now(), etaAt: null })
+}
+function stepProgress(done: number, total: number): void {
+  if (!syncProgress.stage) return
+  const now = Date.now()
+  syncProgress.total = Math.max(total, 0)
+  syncProgress.done = Math.min(Math.max(done, 0), syncProgress.total)
+  syncProgress.etaAt = syncProgress.done > 0
+    ? now + ((now - syncProgress.startedAt) / syncProgress.done) * (syncProgress.total - syncProgress.done)
+    : null
+}
+function endProgress(): void {
+  Object.assign(syncProgress, { stage: null, done: 0, total: 0, etaAt: null })
+}
+
 /** QR/링크로 들어온 참여 정보 — 설정 화면이 받아서 채운다 */
 export const pendingJoin = ref<{ id: string; key: string } | null>(null)
 
@@ -585,9 +614,19 @@ function tick(remote?: number): number {
 async function pushAll(): Promise<void> {
   if (!cfg || !keys) return
   const rids = [...outbox()]
+  if (rids.length === 0) return
+  beginProgress('push', rids.length)
+  try {
+    await pushBatches(rids)
+  } finally {
+    endProgress()
+  }
+}
 
+async function pushBatches(rids: string[]): Promise<void> {
   // shadow·outbox는 await 없이 다시 읽고 → 고치고 → 저장한다. 보내는 동안 diff가 넣은 레코드를 지우지 않도록(S-2)
   for (let i = 0; i < rids.length; i += PUSH_BATCH) {
+    stepProgress(i, rids.length)
     if (!cfg || !keys) return
     const batch = rids.slice(i, i + PUSH_BATCH)
     const plains: PlainRecord[] = []
@@ -741,14 +780,22 @@ async function pullAll(): Promise<void> {
   syncStatus.deferred = false
 
   const touched = new Set<string>()
-  for (;;) {
-    const cur = cursor()
-    const { page, received } = await fetchPage(cur.seq, cur.epoch)
-    if (!cfg || !keys) return
-    applyReceived(received, touched)
-    storage.set(K_CURSOR, { seq: page.lastSeq, epoch: page.epoch, lastSyncAt: Date.now() } satisfies Cursor)
-    updateDiag((d) => { d.serverHead = page.head })
-    if (!page.more) break
+  const base = cursor().seq
+  beginProgress('pull', 0)
+  try {
+    for (;;) {
+      const cur = cursor()
+      const { page, received } = await fetchPage(cur.seq, cur.epoch)
+      if (!cfg || !keys) return
+      applyReceived(received, touched)
+      storage.set(K_CURSOR, { seq: page.lastSeq, epoch: page.epoch, lastSyncAt: Date.now() } satisfies Cursor)
+      updateDiag((d) => { d.serverHead = page.head })
+      // 커서가 head보다 앞서 있으면(epoch가 바뀐 경우 등) 범위로 셀 수 없다 — 그때는 전체 양을 모르는 채로 둔다
+      if (page.head >= base) stepProgress(page.lastSeq - base, page.head - base)
+      if (!page.more) break
+    }
+  } finally {
+    endProgress()
   }
   finishPull(touched)
 }
@@ -763,13 +810,19 @@ async function replaceFromServer(epoch: number, keepPending: boolean): Promise<s
   const received: Received[] = []
   let since = 0
   let last: ChangesPage | null = null
-  for (;;) {
-    const r = await fetchPage(since, epoch)
-    if (!cfg || !keys) return []
-    received.push(...r.received)
-    last = r.page
-    since = r.page.lastSeq
-    if (!r.page.more) break
+  beginProgress('pull', 0)
+  try {
+    for (;;) {
+      const r = await fetchPage(since, epoch)
+      if (!cfg || !keys) return []
+      received.push(...r.received)
+      last = r.page
+      since = r.page.lastSeq
+      stepProgress(r.page.lastSeq, r.page.head)
+      if (!r.page.more) break
+    }
+  } finally {
+    endProgress()
   }
 
   const page = last!
