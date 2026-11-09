@@ -75,14 +75,14 @@ npm run dev      # http://localhost:3000
 | 변수 | 설명 |
 |------|------|
 | `NUXT_PUBLIC_SYNC_API` | 동기화 API 주소 (예: `https://expense-sync.<계정>.workers.dev`). 없으면 동기화를 쓸 수 없고 나머지는 그대로 동작 |
-| `NUXT_APP_BASE_URL` | 하위 경로 배포 시 기준 경로 (GitHub Pages: `/ExpenseTracker/`) |
+| `NUXT_APP_BASE_URL` | 하위 경로 배포 시 기준 경로. 기본 `/` (GitHub Pages는 커스텀 도메인 `myledger.kr` 루트라 `/`) |
 
 ---
 
 ## 배포
 
-- **GitHub Pages** — `gh-pages-deploy.bat` 이 기준 경로·`NITRO_PRESET=github-pages`·동기화 API 주소를 넣어 `generate` 후 gh-pages 브랜치로 올립니다.
-  소스 커밋/푸시용 `git-deploy.bat` 과는 별개입니다.
+- **GitHub Pages** (https://myledger.kr) — `gh-pages-deploy.bat` 이 기준 경로·`NITRO_PRESET=github-pages`·동기화 API 주소를 넣어 `generate` 후 gh-pages 브랜치로 올립니다.
+  소스 커밋/푸시용 `git-deploy.bat` 과는 별개입니다. 커스텀 도메인은 `public/CNAME` 으로 유지됩니다(배포가 gh-pages 브랜치를 덮어써도 남도록).
 - **Docker** — `dockerfile` 로 `npm run build` 결과를 Node 서버로 실행(포트 3000). `master` 푸시 시 `.github/workflows/deploy.yml` 이 self-hosted 러너에서 이미지를 빌드하고 서비스를 재시작합니다.
 - **동기화 서버** — `sync/` 폴더. 셋업·복원·테스트는 [sync/README.md](sync/README.md) 참고.
 

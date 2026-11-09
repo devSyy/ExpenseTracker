@@ -197,7 +197,7 @@ async function handleFile(memberId: string | null | undefined, file: File): Prom
 /**
  * public/ 자산의 실제 경로를 만든다.
  *
- * GitHub Pages(Project Pages)에 올리면 앱이 '/ExpenseTracker/' 아래에 놓이므로
+ * 지금은 루트(myledger.kr)에서 돌지만, 하위 경로(예: <user>.github.io/<repo>/)에 올리면
  * '/sample-expenses.csv' 같은 절대경로는 도메인 루트를 가리켜 404가 난다.
  * 라우터 링크(NuxtLink)는 baseURL을 자동으로 붙여 주지만 fetch는 그렇지 않다.
  *

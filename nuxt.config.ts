@@ -20,11 +20,10 @@ export default defineNuxtConfig({
 
   app: {
     /*
-     * Project Pages는 https://<user>.github.io/<repo>/ 아래에 놓이므로
-     * 자산·라우트 경로 앞에 저장소 이름이 붙어야 한다.
-     * 하드코딩하지 않고 환경변수로 받는 이유: 로컬 `npm run dev`와
-     * Docker 배포는 루트('/')에서 돌아야 하기 때문이다.
-     * 배포 시에는 NUXT_APP_BASE_URL=/ExpenseTracker/ 를 주고 generate 한다.
+     * 하위 경로 배포용 기준 경로. 기본은 루트('/').
+     * GitHub Pages는 커스텀 도메인 https://myledger.kr/ (public/CNAME) 루트에서 열리므로
+     * 지금은 모든 배포(dev·Docker·Pages)가 '/'다. 커스텀 도메인 없이
+     * https://<user>.github.io/<repo>/ 로 되돌린다면 NUXT_APP_BASE_URL=/<repo>/ 를 주고 generate 한다.
      */
     baseURL: process.env.NUXT_APP_BASE_URL || '/',
     head: {

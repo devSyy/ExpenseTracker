@@ -8,8 +8,8 @@ database_name = "expense-sync"
 database_id = "REPLACE_WITH_D1_DATABASE_ID"
 
 [vars]
-# 콤마로 여러 개. 커스텀 도메인으로 옮기면 여기에 추가한다.
-ALLOWED_ORIGINS = "https://devsyy.github.io,http://localhost:3000"
+# 콤마로 여러 개. 운영 도메인은 myledger.kr (github.io 는 이전 주소, 정리 시 제거 가능)
+ALLOWED_ORIGINS = "https://myledger.kr,https://devsyy.github.io,http://localhost:3000"
 
 # tombstone 정리 + 인증 실패 기록 정리 (매일 03:17 UTC)
 [triggers]

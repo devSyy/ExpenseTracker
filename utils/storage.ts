@@ -364,7 +364,7 @@ export async function estimateStorage(): Promise<{ usage: number; quota: number 
   } catch { return null }
 }
 
-/** localStorage에서 옮길 키 — 같은 origin(github.io)의 다른 앱 데이터는 건드리지 않도록 이 앱의 키만 고른다 */
+/** localStorage에서 옮길 키 — 같은 origin(예: 예전 github.io 공용 도메인)의 다른 앱 데이터는 건드리지 않도록 이 앱의 키만 고른다 */
 function migratableKeys(): string[] {
   const extra = [
     'backup:meta:v1', 'savings:selected:v1', 'networth:includeSavings:v1',
