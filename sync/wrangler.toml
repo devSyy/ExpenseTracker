@@ -5,7 +5,7 @@ compatibility_date = "2025-09-24"
 [[d1_databases]]
 binding = "DB"
 database_name = "expense-sync"
-database_id = "REPLACE_WITH_D1_DATABASE_ID"
+database_id = "f8735188-43b7-4377-bbf9-667dd0ffc223"
 
 [vars]
 # 콤마로 여러 개. 운영 도메인은 myledger.kr (github.io 는 이전 주소, 정리 시 제거 가능)
