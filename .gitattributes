@@ -1,0 +1,3 @@
+# Windows 배치 파일은 cmd가 LF 줄바꿈 + UTF-8 한글을 잘못 읽으므로 항상 CRLF로 체크아웃한다.
+*.bat text eol=crlf
+*.cmd text eol=crlf
