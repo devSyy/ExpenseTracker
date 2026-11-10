@@ -46,6 +46,12 @@ export default defineNuxtConfig({
 function gtag(){dataLayer.push(arguments);}
 gtag('js', new Date());
 gtag('config', 'G-MV0LGVBHMB');`
+        },
+        // Google AdSense
+        {
+          src: 'https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-8477369225432418',
+          async: true,
+          crossorigin: 'anonymous'
         }
       ],
       meta: [
