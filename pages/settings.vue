@@ -2,7 +2,7 @@
 // 카테고리·결제수단 관리 페이지.
 // 모든 변경은 useTaxonomies()를 통해 reactive 상태에 반영되며 localStorage에 저장된다.
 // 이름 변경/삭제 시 거래에서 사용 중인 항목은 useExpenses의 remap*로 일괄 처리한다.
-import { computed, ref } from 'vue'
+import { computed, ref, toRaw } from 'vue'
 import { useExpenses } from '~/composables/useExpenses'
 import { useIncomeExpense } from '~/composables/useIncomeExpense'
 import { useTaxonomies } from '~/composables/useTaxonomies'
@@ -534,8 +534,21 @@ function resetPaymentDragState() {
 
 // ── 통계 ──
 // 이름별 사용 건수를 한 번에 계산해 둔다 (행마다 countBy*를 여러 번 부르지 않도록).
-const categoryUsage = computed(() => new Map(categories.value.map((c) => [c.name, countByCategory(c.name)])))
-const paymentUsage = computed(() => new Map(payments.value.map((p) => [p.name, countByPayment(p.name)])))
+// 거래 배열을 **한 번만** 훑는다. 예전에는 카테고리·결제수단마다 countBy*로 전체 거래를 다시 훑어
+// (이름 수 × 거래 수) 설정 화면에 들어올 때마다 수백 ms가 걸렸다. 반응형 프록시를 거치면 요소 접근마다
+// 의존성 추적 비용이 붙으므로 원본 배열(toRaw)로 센다 — 거래 편집은 항상 배열을 새로 바꿔 끼우므로
+// transactions.value 를 읽는 것만으로 갱신이 따라온다.
+const usageCounts = computed(() => {
+  const byCategory = new Map<string, number>()
+  const byPayment = new Map<string, number>()
+  for (const t of toRaw(transactions.value)) {
+    byCategory.set(t.category, (byCategory.get(t.category) ?? 0) + 1)
+    byPayment.set(t.paymentMethod, (byPayment.get(t.paymentMethod) ?? 0) + 1)
+  }
+  return { byCategory, byPayment }
+})
+const categoryUsage = computed(() => new Map(categories.value.map((c) => [c.name, usageCounts.value.byCategory.get(c.name) ?? 0])))
+const paymentUsage = computed(() => new Map(payments.value.map((p) => [p.name, usageCounts.value.byPayment.get(p.name) ?? 0])))
 const catUsage = (name: string) => categoryUsage.value.get(name) ?? 0
 const payUsage = (name: string) => paymentUsage.value.get(name) ?? 0
 const totalCategoryUsage = computed(() => {

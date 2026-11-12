@@ -1,6 +1,6 @@
 // 대시보드 거래 컴포저블 — 영속화는 transactionsRepo에 위임.
 // 비영속 상태(필터, 경고, 검출 컬럼 등)만 이 모듈에서 관리한다.
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, reactive, ref, toRaw, watch } from 'vue'
 import { classifyCategory, deriveFields } from '~/utils/classify'
 import { computeSavings } from '~/utils/aggregate'
 import { dupKey, countByKey } from '~/utils/dupKey'
@@ -73,7 +73,7 @@ function markSaved() {
 /** 저장 시점의 멤버별 건수 (memberId → 건수) — 저장 메타를 실제 데이터와 맞추는 데 쓴다 */
 function memberCountsOf(txs: Transaction[]): Record<string, number> {
   const counts: Record<string, number> = {}
-  for (const t of txs) {
+  for (const t of toRaw(txs)) {   // 저장 때마다 전체를 훑는다 — 반응형 프록시를 거치지 않는다
     const owner = ownerOf(t)
     if (!owner) continue
     counts[owner] = (counts[owner] ?? 0) + 1
@@ -840,7 +840,7 @@ function registerDiscoveredTaxonomies(txs: Transaction[]) {
   const tax = useTaxonomies()
   const cats = new Map<string, Map<string, number>>()   // 카테고리 → (파일 타입 → 건수)
   const pays = new Set<string>()
-  for (const t of txs) {
+  for (const t of toRaw(txs)) {   // 저장·불러오기 때마다 전체를 훑는다 — 반응형 프록시를 거치지 않는다
     if (t.category) {
       const m = cats.get(t.category) ?? new Map<string, number>()
       if (t.fileType) m.set(t.fileType, (m.get(t.fileType) ?? 0) + 1)

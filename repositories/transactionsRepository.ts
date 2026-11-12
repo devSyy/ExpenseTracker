@@ -1,5 +1,6 @@
 // 대시보드 거래 리포지토리 (엑셀에서 로드되는 거래내역).
 // 명시 저장(autoPersist:false) — 사용자가 "저장하기" 버튼을 누를 때만 영속화.
+import { toRaw } from 'vue'
 import { createRepository } from './createRepository'
 import { storage } from '~/utils/storage'
 import type { Transaction } from '~/utils/types'
@@ -98,7 +99,9 @@ export function serializeTransactions(txs: Transaction[], fileName: string): Per
     v: 1,
     savedAt: new Date().toISOString(),
     fileName,
-    transactions: txs.map((t) => ({ ...t, date: t.date.toISOString() }))
+    // 반응형 프록시를 거쳐 복사하면 거래마다 모든 필드 접근에 의존성 추적 비용이 붙는다
+    // (거래 약 8천 건에서 100ms 안팎 — 메뉴 이동 시 자동 저장이 그만큼 화면을 멈춘다). 원본 객체로 복사한다.
+    transactions: toRaw(txs).map((t) => { const r = toRaw(t); return { ...r, date: r.date.toISOString() } })
   }
 }
 
