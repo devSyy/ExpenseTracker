@@ -1013,14 +1013,19 @@ export function syncDiagnostics(): SyncDiagnostics | null {
   if (!cfg) return null
   const shadow = loadShadow()
   const pending: PendingItem[] = []
+  // 저장 키마다 한 번만 읽어 항목 표로 만든다. 예전에는 보내지 않은 항목마다 그 키 전체(거래 수만 건)를
+  // 다시 파싱해 (보내지 않은 항목 수 × 전체 거래 수) 설정 화면에 들어올 때 몇 초씩 멈췄다.
+  const itemsByKey = new Map<string, Map<string | null, unknown>>()
+  const itemsOf = (key: string) => {
+    let m = itemsByKey.get(key)
+    if (!m) { m = extract(configFor(key), storage.getRaw(key) ?? undefined); itemsByKey.set(key, m) }
+    return m
+  }
   for (const rid of outbox()) {
     const s = shadow[rid]
     if (!s) continue
     let data: unknown = null
-    if (!s.d) {
-      const value = storage.getRaw(s.k) ?? undefined
-      data = extract(configFor(s.k), value).get(s.id) ?? null
-    }
+    if (!s.d) data = itemsOf(s.k).get(s.id) ?? null
     pending.push({ rid, key: s.k, id: s.id, title: describeItem(s.k, s.id, data), deleted: !!s.d, updatedAt: s.u })
   }
   pending.sort((a, b) => b.updatedAt - a.updatedAt)

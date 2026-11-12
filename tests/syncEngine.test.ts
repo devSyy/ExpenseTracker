@@ -2,7 +2,7 @@
 import { beforeEach, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { storage } from '../utils/storage.ts'
-import { __testing as eng, syncStatus } from '../utils/syncEngine.ts'
+import { __testing as eng, syncDiagnostics, syncStatus } from '../utils/syncEngine.ts'
 import { deriveAll, seal } from '../utils/syncCrypto.ts'
 import { generateAccessId, generateAccessKey } from '../utils/syncCodec.ts'
 
@@ -265,4 +265,26 @@ test('S-7: 모르는 키의 레코드는 보관했다가 앱이 그 키를 알�
   assert.deepEqual(storage.getRaw('recurring:rules:v1'), [{ id: 'r9', title: '보험' }])
   assert.deepEqual(Object.keys(eng.parked()), [unknownRid], '반영한 레코드만 보관 목록에서 빠진다')
   assert.equal(await eng.diff(['recurring:rules:v1']), false)
+})
+
+test('진단: 보내지 않은 항목이 많아도 저장 키는 한 번만 읽는다', async () => {
+  const KEY = 'recurring:rules:v1'
+  const rules = Array.from({ length: 200 }, (_, i) => ({ id: `r${i}`, title: `규칙 ${i}` }))
+  storage.set(KEY, rules)
+  assert.equal(await eng.diff([KEY]), true)
+  assert.equal(eng.outbox().length, 200)
+
+  // 예전에는 보내지 않은 항목마다 키 전체를 다시 파싱했다 (항목 수 × 전체 크기 — 설정 화면 진입이 멈춘 원인)
+  const original = storage.getRaw
+  let reads = 0
+  storage.getRaw = ((key: string) => { if (key === KEY) reads++; return original(key) }) as typeof storage.getRaw
+  try {
+    const d = syncDiagnostics()
+    assert.ok(d)
+    assert.equal(d.pending.length, 200)
+    assert.deepEqual(new Set(d.pending.map((p) => p.title)), new Set(rules.map((r) => r.title)))
+    assert.equal(reads, 1)
+  } finally {
+    storage.getRaw = original
+  }
 })

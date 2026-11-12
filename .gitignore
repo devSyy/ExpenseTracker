@@ -30,3 +30,7 @@ expense-dashboard.html
 _src_tmp.tgz
 scripts/_*.mjs
 sync/.wrangler
+
+# 개인 백업 파일 (실제 거래 데이터)
+expense-tracker-backup-*.json
+expense-backup-*.json

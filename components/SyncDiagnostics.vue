@@ -3,7 +3,7 @@
 // 저장소: 어디에(IndexedDB/localStorage) 얼마나 쓰는지, 기록 실패 여부.
 // 동기화: 보내지 않은 항목, 서버와 내 위치(seq), 건너뛴 레코드, 최근 오류, 전체 다시 받기.
 // 접속키·암호 키는 표시하지도 복사하지도 않는다.
-import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { estimateStorage, storageHealth } from '~/utils/storage'
 import {
   clearDiagnostics, forceFullResync, syncDiagnostics, syncNow, syncStatus, type SyncDiagnostics
@@ -23,7 +23,11 @@ async function refresh() {
   diag.value = syncDiagnostics()
   usage.value = await estimateStorage()
 }
-onMounted(refresh)
+// 처음 읽기는 화면을 그린 뒤로 미룬다 — 접어 둔 패널의 '확인 필요' 표시에만 쓰이는데, 동기화 상태를 읽는 동안
+// (기록이 수만 건이면 수십 ms 이상) 설정 화면 진입이 멈추지 않게 한다.
+let firstRead: ReturnType<typeof setTimeout> | undefined
+onMounted(() => { firstRead = setTimeout(() => void refresh(), 300) })
+onBeforeUnmount(() => { if (firstRead) clearTimeout(firstRead) })
 // 동기화가 끝날 때마다(진행 → 대기/오류) 다시 읽는다
 watch(() => [syncStatus.phase, syncStatus.pending, syncStatus.configured], () => { if (expanded.value) void refresh() })
 watch(expanded, (v) => { if (v) void refresh() })
