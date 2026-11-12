@@ -21,6 +21,88 @@ export interface AutoRule {
   createdAt: string
   /** 이 규칙이 이기는 게 맞다고 사용자가 확정한 아래쪽 규칙 id — 그 규칙과의 충돌은 점검에서 빼고 본다 */
   resolvedWith?: string[]
+
+  // ── 추가 조건 (모두 선택. 비어 있으면 키워드만 본다) ──
+  /** 제외 키워드 — 쉼표로 여러 개, 공백·대소문자 무시하고 '포함'으로 본다. 하나라도 들어 있으면 이 규칙은 맞지 않는다 (예: 카페 / 제외: 카페24) */
+  exclude?: string
+  /**
+   * 거래 유형 조건. 비어 있으면 '자동' — 규칙 카테고리가 지출인데 거래가 수입(또는 그 반대)이면 적용하지 않는다.
+   * 'any'면 유형을 보지 않는다. 거래 유형을 모르면(수기 입력 등) 조건을 통과한다.
+   */
+  txType?: RuleTxType
+  /** 금액 범위(원, 양 끝 포함). 비어 있으면 제한 없음 */
+  minAmount?: number
+  maxAmount?: number
+  /** 이 결제수단으로 낸 거래에만 적용 — 비어 있으면 모든 결제수단 */
+  whenPayments?: string[]
+}
+
+export type RuleTxType = 'any' | '지출' | '수입' | '이체'
+export const TX_TYPE_LABEL: Record<RuleTxType | 'auto', string> = {
+  auto: '자동 (카테고리 유형과 같은 거래)', any: '모든 거래', 지출: '지출만', 수입: '수입만', 이체: '이체만'
+}
+
+/** 규칙에 키워드 말고 추가 조건이 있는지 (자동 유형 판정은 조건으로 치지 않는다) */
+export function hasConditions(r: Pick<AutoRule, 'exclude' | 'txType' | 'minAmount' | 'maxAmount' | 'whenPayments'>): boolean {
+  return !!(r.exclude?.trim() || (r.txType && r.txType !== 'any') || r.minAmount != null || r.maxAmount != null || r.whenPayments?.length)
+}
+
+/** 조건 요약 (목록 칩용) — 없으면 빈 배열 */
+export function conditionLabels(r: Pick<AutoRule, 'exclude' | 'txType' | 'minAmount' | 'maxAmount' | 'whenPayments'>): string[] {
+  const out: string[] = []
+  if (r.txType && r.txType !== 'any') out.push(`${r.txType}만`)
+  const won = (n: number) => `${n.toLocaleString('ko-KR')}원`
+  if (r.minAmount != null && r.maxAmount != null) out.push(`${won(r.minAmount)}~${won(r.maxAmount)}`)
+  else if (r.minAmount != null) out.push(`${won(r.minAmount)} 이상`)
+  else if (r.maxAmount != null) out.push(`${won(r.maxAmount)} 이하`)
+  if (r.whenPayments?.length) out.push(r.whenPayments.join('·'))
+  if (r.exclude?.trim()) out.push(`제외: ${r.exclude.trim()}`)
+  return out
+}
+
+export type RuleConditions = Partial<Pick<AutoRule, 'exclude' | 'txType' | 'minAmount' | 'maxAmount' | 'whenPayments'>>
+const TX_TYPES: RuleTxType[] = ['any', '지출', '수입', '이체']
+const isAmount = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n) && n >= 0
+
+/** 빈 조건을 뺀 조건 객체 — 저장값에 빈 문자열·빈 배열·undefined 필드를 남기지 않는다 */
+export function cleanConditions(c: RuleConditions): RuleConditions {
+  const out: RuleConditions = {}
+  const ex = typeof c.exclude === 'string' ? c.exclude.trim() : ''
+  if (ex) out.exclude = ex
+  if (TX_TYPES.includes(c.txType as RuleTxType)) out.txType = c.txType
+  if (isAmount(c.minAmount)) out.minAmount = Math.floor(c.minAmount)
+  if (isAmount(c.maxAmount)) out.maxAmount = Math.floor(c.maxAmount)
+  const wp = Array.isArray(c.whenPayments) ? [...new Set(c.whenPayments.filter((p): p is string => typeof p === 'string' && !!p.trim()))] : []
+  if (wp.length) out.whenPayments = wp
+  return out
+}
+
+/** 조건 필드를 모두 뗀 사본 */
+export function stripConditions<T extends RuleConditions>(r: T): Omit<T, keyof RuleConditions> {
+  const { exclude: _e, txType: _t, minAmount: _min, maxAmount: _max, whenPayments: _w, ...rest } = r
+  return rest
+}
+
+/** 조건 값 검사 — 저장 전 */
+export function conditionsError(c: RuleConditions): string | null {
+  if (c.minAmount != null && !isAmount(c.minAmount)) return '최소 금액이 올바르지 않습니다'
+  if (c.maxAmount != null && !isAmount(c.maxAmount)) return '최대 금액이 올바르지 않습니다'
+  if (c.minAmount != null && c.maxAmount != null && c.minAmount > c.maxAmount) return '최소 금액이 최대 금액보다 큽니다'
+  return null
+}
+
+/** 규칙과 맞춰 볼 거래. 문구만 넘기면(분류 시험 등) 금액·결제수단·유형 조건은 보지 않는다 */
+export interface MatchTarget {
+  description: string
+  amount?: number
+  paymentMethod?: string
+  /** 거래 유형 — 파일의 '타입' 열 등. 모르면 비워 둔다 */
+  txType?: string
+}
+export type MatchInput = string | MatchTarget
+/** 매칭 문맥 — 카테고리 유형을 알면 '자동' 유형 조건을 판정한다 */
+export interface MatchCtx {
+  categoryType?: (category: string) => string | undefined
 }
 
 const normRaw = (s: string) => (s ?? '').normalize('NFC').toLowerCase().replace(/\s+/g, '')
@@ -60,8 +142,9 @@ export const normalizeForSearch = (s: string) => normRaw(s)
 
 type Matcher = (desc: string) => boolean
 const matcherCache = new Map<string, Matcher | null>()
-function matcherOf(rule: Pick<AutoRule, 'keyword' | 'mode'>): Matcher | null {
-  const cacheKey = `${rule.mode}\u0000${rule.keyword}`
+function matcherOf(rule: Pick<AutoRule, 'keyword' | 'mode' | 'exclude'>): Matcher | null {
+  const ex = rule.exclude ?? ''
+  const cacheKey = `${rule.mode}\u0000${rule.keyword}\u0000${ex}`
   if (matcherCache.has(cacheKey)) return matcherCache.get(cacheKey)!
   let m: Matcher | null = null
   const keys = keywordsOf(rule)
@@ -73,6 +156,12 @@ function matcherOf(rule: Pick<AutoRule, 'keyword' | 'mode'>): Matcher | null {
     else if (rule.mode === 'startsWith') m = (desc) => { const d = norm(desc); return keys.some((k) => d.startsWith(k)) }
     else m = (desc) => { const d = norm(desc); return keys.some((k) => d === k) }
   }
+  // 제외 키워드는 방식과 관계없이 '포함'으로 본다
+  const exKeys = ex.split(',').map((k) => normRaw(k)).filter(Boolean)
+  if (m && exKeys.length) {
+    const base = m
+    m = (desc) => { if (!base(desc)) return false; const d = norm(desc); return !exKeys.some((k) => d.includes(k)) }
+  }
   if (matcherCache.size >= CACHE_LIMIT) matcherCache.clear()
   matcherCache.set(cacheKey, m)
   return m
@@ -83,15 +172,82 @@ function keywordsOf(rule: Pick<AutoRule, 'keyword' | 'mode'>): string[] {
   return rule.keyword.split(',').map((k) => normRaw(k)).filter(Boolean)
 }
 
-/** 잘못된 정규식이면 null (저장 전 검증용) */
+/**
+ * 되돌아가기 폭발(ReDoS)을 일으킬 수 있는 식인지 — 끝없는 반복(+, *, {n,})이 든 묶음을 다시 끝없이 반복하는 꼴.
+ * 예: (a+)+, (a*)*, (\w+\s?)*, (x|y+){2,}. 이런 식은 맞지 않는 문구 한 건에 수 초가 걸려 화면 전체가 멈춘다.
+ * 정적 검사라 일부 안전한 식도 거부할 수 있지만, 가맹점 분류에는 이런 형태가 필요 없다.
+ */
+export function isUnsafeRegex(src: string): boolean {
+  const stack: boolean[] = [] // 열린 묶음마다 "안에 끝없는 반복이 있는지"
+  let inClass = false
+  const unboundedAt = (i: number): number => {
+    // i 위치의 수량자가 끝없는 반복이면 수량자 길이, 아니면 0
+    const c = src[i]
+    if (c === '+' || c === '*') return 1
+    if (c === '{') { const m = /^\{\d*,\}/.exec(src.slice(i)); return m ? m[0].length : 0 }
+    return 0
+  }
+  for (let i = 0; i < src.length; i++) {
+    const c = src[i]
+    if (c === '\\') { i++; continue }
+    if (inClass) { if (c === ']') inClass = false; continue }
+    if (c === '[') { inClass = true; continue }
+    if (c === '(') { stack.push(false); continue }
+    if (c === ')') {
+      const inner = stack.pop() ?? false
+      if (inner && unboundedAt(i + 1)) return true
+      // 바깥 묶음에도 "안에 끝없는 반복이 있음"을 넘긴다 — 이 묶음 자체가 반복되는 경우 포함
+      if (stack.length && (inner || unboundedAt(i + 1))) stack[stack.length - 1] = true
+      continue
+    }
+    if (unboundedAt(i) && stack.length) stack[stack.length - 1] = true
+  }
+  return false
+}
+
+/** 잘못된 정규식이거나 되돌아가기 폭발 위험이 있으면 null (저장 전 검증용) */
 export function compileRegex(src: string): RegExp | null {
+  if (isUnsafeRegex(src)) return null
   try { return new RegExp(src, 'i') } catch { return null }
 }
 
-export function matches(rule: Pick<AutoRule, 'keyword' | 'mode' | 'enabled'>, description: string): boolean {
+/** 정규식 오류 문구 — 문법 오류와 위험한 식을 구분해 알려 준다 */
+export function regexError(src: string): string | null {
+  if (isUnsafeRegex(src)) return '반복 안에 반복이 든 정규식은 화면을 멈추게 할 수 있어 쓸 수 없습니다 (예: (a+)+)'
+  try { new RegExp(src, 'i'); return null } catch { return '정규식이 올바르지 않습니다' }
+}
+
+type MatchableRule = Pick<AutoRule, 'keyword' | 'mode' | 'enabled'> & Partial<Pick<AutoRule, 'category' | 'exclude' | 'txType' | 'minAmount' | 'maxAmount' | 'whenPayments'>>
+
+/** 키워드 밖의 조건(유형·금액·결제수단). 거래 쪽 값을 모르면 그 조건은 통과한다 */
+function conditionsOk(rule: MatchableRule, t: MatchTarget, ctx?: MatchCtx): boolean {
+  if (t.amount != null && (rule.minAmount != null || rule.maxAmount != null)) {
+    const a = Math.abs(t.amount)
+    if (rule.minAmount != null && a < rule.minAmount) return false
+    if (rule.maxAmount != null && a > rule.maxAmount) return false
+  }
+  if (rule.whenPayments?.length && t.paymentMethod != null && !rule.whenPayments.includes(t.paymentMethod)) return false
+  if (t.txType) {
+    if (rule.txType && rule.txType !== 'any') return t.txType === rule.txType
+    if (!rule.txType && rule.category && ctx?.categoryType) {
+      // 자동: 지출 카테고리 규칙이 수입 거래를(또는 그 반대를) 바꾸지 않게. 저축·이체 등은 파일 타입과 1:1이 아니라 막지 않는다
+      const want = ctx.categoryType(rule.category)
+      if ((want === '지출' && t.txType === '수입') || (want === '수입' && t.txType === '지출')) return false
+    }
+  }
+  return true
+}
+
+/**
+ * 규칙이 이 거래(또는 문구)에 맞는지. 문구만 넘기면 키워드·제외 키워드만 본다.
+ * ctx.categoryType을 주면 거래 유형 '자동' 조건도 판정한다.
+ */
+export function matches(rule: MatchableRule, input: MatchInput, ctx?: MatchCtx): boolean {
   if (!rule.enabled) return false
   const m = matcherOf(rule)
-  return m ? m(description ?? '') : false
+  if (!m) return false
+  if (typeof input === 'string') return m(input ?? '')
+  return m(input.description ?? '') && conditionsOk(rule, input, ctx)
 }
 
 /** 규칙 키워드를 적힌 그대로 나눈다 (정규식은 식 전체가 하나) */
@@ -108,8 +264,8 @@ export function matchedKeywords(rule: Pick<AutoRule, 'keyword' | 'mode' | 'enabl
 }
 
 /** 위에서부터 처음 맞는 규칙 (사용자가 목록 순서로 우선순위를 정한다) */
-export function firstMatch(rules: AutoRule[], description: string): AutoRule | null {
-  for (const r of rules) if (matches(r, description)) return r
+export function firstMatch(rules: AutoRule[], input: MatchInput, ctx?: MatchCtx): AutoRule | null {
+  for (const r of rules) if (matches(r, input, ctx)) return r
   return null
 }
 
@@ -120,6 +276,19 @@ export interface RuleTarget {
   paymentMethod: string
   /** 집계용(미분류 가맹점 금액 합계). 없으면 0으로 본다 */
   amount?: number
+  /** 거래 유형(파일의 '타입' 열). 모르면 비워 둔다 */
+  txType?: string
+}
+
+/**
+ * 같은 문구가 반복되므로 판정 결과를 거래별이 아니라 "판정에 쓰이는 값" 묶음별로 캐시한다.
+ * 금액 조건이 있는 규칙이 있을 때만 금액을 키에 넣는다 — 없으면 문구·결제수단·유형만으로 충분하다.
+ */
+function matchKeyFn(rules: AutoRule[]): (t: RuleTarget) => string {
+  const byAmount = rules.some((r) => r.minAmount != null || r.maxAmount != null)
+  return byAmount
+    ? (t) => `${t.description}\u0000${t.paymentMethod}\u0000${t.txType ?? ''}\u0000${Math.abs(t.amount ?? 0)}`
+    : (t) => `${t.description}\u0000${t.paymentMethod}\u0000${t.txType ?? ''}`
 }
 
 export interface RuleChange {
@@ -138,17 +307,19 @@ export interface RuleChange {
 export function planChanges(
   rules: AutoRule[],
   txs: RuleTarget[],
-  opts: { overwrite?: boolean; unclassified?: string[]; protectedCategories?: string[] } = {}
+  opts: PlanOpts = {}
 ): RuleChange[] {
-  const unclassified = new Set(opts.unclassified ?? ['기타'])
-  const protectedSet = new Set(opts.protectedCategories ?? ['환불'])
+  const unclassified = unclassifiedOf(opts)
+  const protectedSet = protectedOf(opts)
   const out: RuleChange[] = []
-  // 같은 가맹점 문구가 반복되므로 문구별로 한 번만 규칙을 훑는다
-  const firstByDesc = new Map<string, AutoRule | null>()
+  // 같은 가맹점 문구가 반복되므로 판정값 묶음별로 한 번만 규칙을 훑는다
+  const firstByKey = new Map<string, AutoRule | null>()
+  const keyOf = matchKeyFn(rules)
   for (const t of txs) {
     if (protectedSet.has(t.category)) continue
-    let rule = firstByDesc.get(t.description)
-    if (rule === undefined) { rule = firstMatch(rules, t.description); firstByDesc.set(t.description, rule) }
+    const k = keyOf(t)
+    let rule = firstByKey.get(k)
+    if (rule === undefined) { rule = firstMatch(rules, t, opts); firstByKey.set(k, rule) }
     if (!rule || !rule.category) continue
     const catChange = rule.category !== t.category && (opts.overwrite || unclassified.has(t.category))
     const payChange = !!rule.paymentMethod && rule.paymentMethod !== t.paymentMethod && (opts.overwrite || unclassified.has(t.category))
@@ -161,12 +332,12 @@ export function planChanges(
   return out
 }
 
-/** 켜져 있는 규칙 중 이 문구에 맞는 것 전부 (목록 순서대로). 첫 번째가 실제 적용되는 규칙이다. */
-export function matchingRules(rules: AutoRule[], description: string): AutoRule[] {
-  return rules.filter((r) => matches(r, description))
+/** 켜져 있는 규칙 중 이 문구(거래)에 맞는 것 전부 (목록 순서대로). 첫 번째가 실제 적용되는 규칙이다. */
+export function matchingRules(rules: AutoRule[], input: MatchInput, ctx?: MatchCtx): AutoRule[] {
+  return rules.filter((r) => matches(r, input, ctx))
 }
 
-type PlanOpts = { overwrite?: boolean; unclassified?: string[]; protectedCategories?: string[] }
+export type PlanOpts = MatchCtx & { overwrite?: boolean; unclassified?: string[]; protectedCategories?: string[] }
 const unclassifiedOf = (o: PlanOpts) => new Set(o.unclassified ?? ['기타'])
 const protectedOf = (o: PlanOpts) => new Set(o.protectedCategories ?? ['환불'])
 
@@ -189,23 +360,26 @@ export interface RuleImpact {
  */
 export function previewRuleImpact(
   rules: AutoRule[],
-  draft: Pick<AutoRule, 'keyword' | 'mode' | 'category'> & { id?: string; position?: RulePosition },
+  draft: Pick<AutoRule, 'keyword' | 'mode' | 'category'> & RuleConditions & { id?: string; position?: RulePosition },
   txs: RuleTarget[],
   opts: PlanOpts = {}
 ): RuleImpact {
   const probeId = draft.id ?? '__draft__'
-  const cand: AutoRule = { id: probeId, keyword: draft.keyword, mode: draft.mode, category: draft.category, paymentMethod: '', tags: [], enabled: true, hits: 0, createdAt: '' }
+  const cand: AutoRule = {
+    id: probeId, keyword: draft.keyword, mode: draft.mode, category: draft.category, paymentMethod: '', tags: [], enabled: true, hits: 0, createdAt: '',
+    ...cleanConditions(draft)
+  }
   const list = draft.id && rules.some((r) => r.id === draft.id)
-    ? rules.map((r) => (r.id === draft.id ? { ...r, ...cand, paymentMethod: r.paymentMethod, tags: r.tags } : r))
+    ? rules.map((r) => (r.id === draft.id ? { ...stripConditions(r), ...cand, paymentMethod: r.paymentMethod, tags: r.tags } : r))
     : draft.position === 'top' ? [cand, ...rules] : [...rules, cand]
   const un = unclassifiedOf(opts), prot = protectedOf(opts)
   const out: RuleImpact = { matched: 0, wins: 0, changes: 0, shadowed: [], samples: [] }
   const shadow = new Map<string, { rule: AutoRule; count: number }>()
   for (const t of txs) {
     if (prot.has(t.category)) continue
-    if (!matches(cand, t.description)) continue
+    if (!matches(cand, t, opts)) continue
     out.matched++
-    const win = firstMatch(list, t.description)
+    const win = firstMatch(list, t, opts)
     if (win && win.id === probeId) {
       out.wins++
       if (cand.category && cand.category !== t.category && (opts.overwrite || un.has(t.category))) {
@@ -250,12 +424,14 @@ export function auditRules(rules: AutoRule[], txs: RuleTarget[], opts: PlanOpts 
   const stat = new Map<string, RuleStat>(rules.map((r) => [r.id, { rule: r, matched: 0, wins: 0 }]))
   const byWinner = new Map<string, Map<string, number>>() // loser(가려진 규칙) id → 이긴 규칙 id → 횟수
   const pair = new Map<string, RuleConflict>()
-  // 같은 가맹점 문구가 반복되므로 문구별로 한 번만 규칙을 훑는다
-  const hitsByDesc = new Map<string, AutoRule[]>()
+  // 같은 가맹점 문구가 반복되므로 판정값 묶음별로 한 번만 규칙을 훑는다
+  const hitsByKey = new Map<string, AutoRule[]>()
+  const keyOf = matchKeyFn(rules)
   for (const t of txs) {
     if (prot.has(t.category)) continue
-    let hit = hitsByDesc.get(t.description)
-    if (!hit) { hit = enabled.filter((r) => matches(r, t.description)); hitsByDesc.set(t.description, hit) }
+    const key = keyOf(t)
+    let hit = hitsByKey.get(key)
+    if (!hit) { hit = enabled.filter((r) => matches(r, t, opts)); hitsByKey.set(key, hit) }
     if (hit.length === 0) continue
     const [win, ...rest] = hit
     stat.get(win.id)!.wins++
@@ -263,7 +439,9 @@ export function auditRules(rules: AutoRule[], txs: RuleTarget[], opts: PlanOpts 
     for (const r of rest) {
       const m = byWinner.get(r.id) ?? new Map<string, number>()
       m.set(win.id, (m.get(win.id) ?? 0) + 1); byWinner.set(r.id, m)
-      if (r.category !== win.category && !win.resolvedWith?.includes(r.id)) {
+      // 조건(금액·결제수단·유형·제외어)이 붙은 규칙이 위에서 이기는 것은 일부러 만든 예외다
+      // ("시험구독 1만 원 이상 → 문화/여가"를 "시험구독 → 식비" 위에 두는 식). 충돌로 띄우면 정리 버튼이 일반 규칙의 키워드를 지워 버린다
+      if (r.category !== win.category && !win.resolvedWith?.includes(r.id) && !hasConditions(win)) {
         const k = win.id + '>' + r.id
         const c = pair.get(k) ?? { winner: win, loser: r, count: 0, example: t.description, winnerKeys: [], loserKeys: [] }
         c.count++
@@ -284,7 +462,9 @@ export function auditRules(rules: AutoRule[], txs: RuleTarget[], opts: PlanOpts 
   }
   const dup = new Map<string, AutoRule[]>()
   for (const r of rules) {
-    const k = r.mode + '|' + (r.mode === 'regex' ? r.keyword.trim() : keywordsOf(r).slice().sort().join(','))
+    // 정규식은 대소문자를 무시하고 맞추므로 소문자로 비교한다. 조건이 다르면 같은 키워드라도 중복이 아니다
+    const kw = r.mode === 'regex' ? r.keyword.trim().toLowerCase() : keywordsOf(r).slice().sort().join(',')
+    const k = r.mode + '|' + kw + '|' + JSON.stringify(cleanConditions(r))
     dup.set(k, [...(dup.get(k) ?? []), r])
   }
   return {
@@ -335,13 +515,13 @@ export function planConflictResolution(
 
   const prot = protectedOf(opts)
   const pool = txs.filter((t) => !prot.has(t.category))
-  const clash = pool.filter((t) => matches(keep, t.description) && matches(other, t.description))
+  const clash = pool.filter((t) => matches(keep, t, opts) && matches(other, t, opts))
   const clashIds = new Set(clash.map((t) => t.id))
-  const catOf = (list: AutoRule[], d: string) => firstMatch(list, d)?.category ?? null
-  const before = new Map(pool.map((t) => [t.id, catOf(rules, t.description)]))
+  const catOf = (list: AutoRule[], t: RuleTarget) => firstMatch(list, t, opts)?.category ?? null
+  const before = new Map(pool.map((t) => [t.id, catOf(rules, t)]))
   const evaluate = (next: AutoRule[]) => ({
-    resolved: clash.every((t) => catOf(next, t.description) === keep.category),
-    sideEffects: pool.filter((t) => !clashIds.has(t.id) && catOf(next, t.description) !== before.get(t.id)).length
+    resolved: clash.every((t) => catOf(next, t) === keep.category),
+    sideEffects: pool.filter((t) => !clashIds.has(t.id) && catOf(next, t) !== before.get(t.id)).length
   })
 
   // 1) 상대 규칙에서 부딪힌 키워드 빼기 — 고른 규칙의 키워드와 겹치는 것만(같은 말이 두 카테고리에 있는 경우).
@@ -374,11 +554,63 @@ export function planConflictResolution(
   return { rules: next, method: 'reorder', removed: [], sideEffects: evaluate(next).sideEffects }
 }
 
-/** 가맹점 묶음 키: 괄호·(주)·숫자만 있는 토큰을 걷어내고 첫 토큰을 쓴다 ("(주)그린카 서울 12" → "그린카") */
+/**
+ * 결제대행(PG)·간편결제 이름 — 실제 가맹점이 아니라 결제 통로라서 가맹점 키로 쓰지 않는다.
+ * "NAVERPAY 스타벅스"를 'NAVERPAY'로 묶어 규칙을 만들면 네이버페이 결제 전체가 한 카테고리로 묶인다.
+ */
+const PG_PREFIXES = [
+  'naverpay', '네이버페이', 'npay', '카카오페이', 'kakaopay', '토스페이', 'tosspay', '토스페이먼츠', 'payco', '페이코',
+  'kg이니시스', '이니시스', 'inicis', 'nhnkcp', 'kcp', 'kicc', '나이스페이', 'nicepay', '다날', 'danal', '스마일페이', 'smilepay',
+  '삼성페이', 'samsungpay', '애플페이', 'applepay', 'paypal', '페이팔'
+].map((s) => normRaw(s))
+
+/** 가맹점 묶음 키: 괄호·(주)·숫자만 있는 토큰과 앞쪽 PG 이름을 걷어내고 첫 토큰을 쓴다 ("(주)그린카 서울 12" → "그린카", "NAVERPAY 스타벅스" → "스타벅스") */
 export function merchantKey(description: string): string {
   const cleaned = (description ?? '').normalize('NFC').replace(/\([^)]*\)|\[[^\]]*\]/g, ' ').replace(/㈜|주식회사/g, ' ')
   const tokens = cleaned.split(/\s+/).filter((tk) => tk && !/^[\d\-_*#.,/:]+$/.test(tk))
-  return tokens[0] ?? ''
+  // PG 이름 뒤에 가맹점이 이어지면 그것을 쓴다. PG 이름만 있으면 그대로 둔다(더 나은 키가 없다)
+  let i = 0
+  while (i < tokens.length - 1 && PG_PREFIXES.includes(normRaw(tokens[i]!))) i++
+  return tokens[i] ?? ''
+}
+
+/** 가맹점 키가 규칙 키워드로 쓰기에 너무 짧거나 PG 이름이라 넓게 걸릴 위험이 있는지 */
+export function isWeakMerchantKey(key: string): boolean {
+  const k = normRaw(key)
+  return !k || PG_PREFIXES.includes(k) || (/^[a-z0-9]+$/.test(k) && k.length <= 2) || k.length < 2
+}
+
+export interface RuleSuggestion {
+  keyword: string
+  category: string
+  /** 이 가맹점 키로 같은 카테고리에 있는 거래 수 (방금 고친 것 포함) */
+  count: number
+  /** 지금 이 거래를 다른 카테고리로 잡고 있는 규칙 — 있으면 새 규칙은 맨 위에 넣어야 이긴다 */
+  overriding: AutoRule | null
+}
+
+/**
+ * 사용자가 거래 카테고리를 손으로 고친 뒤 "규칙으로 만들까요?"를 물을지 정한다 (순수 함수).
+ *  - 같은 가맹점(merchantKey)이 고친 카테고리로 minCount건 이상 있어야 한다 — 한 번 고친 것은 일회성일 수 있다
+ *  - 이미 규칙이 같은 카테고리로 잡고 있으면 묻지 않는다
+ *  - 가맹점 키가 너무 짧거나 PG 이름이면 묻지 않는다
+ */
+export function suggestRuleFromEdit(
+  rules: AutoRule[],
+  txs: RuleTarget[],
+  edited: RuleTarget,
+  category: string,
+  opts: PlanOpts & { minCount?: number } = {}
+): RuleSuggestion | null {
+  const key = merchantKey(edited.description)
+  if (isWeakMerchantKey(key) || protectedOf(opts).has(category)) return null
+  const cur = firstMatch(rules, edited, opts)
+  if (cur && cur.category === category) return null
+  const probe = { keyword: key, mode: 'contains' as const, enabled: true }
+  let count = 0
+  for (const t of txs) if (t.category === category && matches(probe, t.description)) count++
+  if (count < (opts.minCount ?? 2)) return null
+  return { keyword: key, category, count, overriding: cur }
 }
 
 export interface UnclassifiedMerchant {
@@ -395,7 +627,7 @@ export function unclassifiedMerchants(rules: AutoRule[], txs: RuleTarget[], opts
   const map = new Map<string, UnclassifiedMerchant>()
   for (const t of txs) {
     if (prot.has(t.category) || !un.has(t.category)) continue
-    if (firstMatch(rules, t.description)) continue
+    if (firstMatch(rules, t, opts)) continue
     const key = merchantKey(t.description)
     if (!key) continue
     const g = map.get(key) ?? { key, count: 0, total: 0, samples: [], ids: [] }
@@ -460,8 +692,8 @@ export function ruleMatches(rules: AutoRule[], ruleId: string, txs: RuleTarget[]
   const probe = { ...rule, enabled: true } // 꺼진 규칙도 "켜면 무엇에 맞는지" 보여 준다
   const out: RuleMatchRow[] = []
   for (const t of txs) {
-    if (prot.has(t.category) || !matches(probe, t.description)) continue
-    const winner = (rule.enabled ? firstMatch(rules, t.description) : firstMatch(rules.map((r) => (r.id === ruleId ? probe : r)), t.description)) ?? probe
+    if (prot.has(t.category) || !matches(probe, t, opts)) continue
+    const winner = (rule.enabled ? firstMatch(rules, t, opts) : firstMatch(rules.map((r) => (r.id === ruleId ? probe : r)), t, opts)) ?? probe
     out.push({ id: t.id, description: t.description, category: t.category, winner })
   }
   return out
@@ -494,7 +726,8 @@ export function parseRulesImport(text: string, makeId: () => string): { ok: true
     const keyword = typeof o.keyword === 'string' ? o.keyword.trim() : ''
     const category = typeof o.category === 'string' ? o.category.trim() : ''
     const mode = MODES.includes(o.mode as RuleMode) ? (o.mode as RuleMode) : 'contains'
-    if (!keyword || !category || (mode === 'regex' && !compileRegex(keyword))) { skipped++; continue }
+    const conds = cleanConditions(o as RuleConditions)
+    if (!keyword || !category || (mode === 'regex' && !compileRegex(keyword)) || conditionsError(conds)) { skipped++; continue }
     let id = typeof o.id === 'string' && o.id ? o.id : makeId()
     if (seen.has(id)) id = makeId()
     seen.add(id)
@@ -505,7 +738,8 @@ export function parseRulesImport(text: string, makeId: () => string): { ok: true
       enabled: o.enabled !== false,
       hits: typeof o.hits === 'number' && Number.isFinite(o.hits) && o.hits >= 0 ? Math.floor(o.hits) : 0,
       createdAt: typeof o.createdAt === 'string' ? o.createdAt : new Date().toISOString(),
-      ...(Array.isArray(o.resolvedWith) ? { resolvedWith: o.resolvedWith.filter((s): s is string => typeof s === 'string') } : {})
+      ...(Array.isArray(o.resolvedWith) ? { resolvedWith: o.resolvedWith.filter((s): s is string => typeof s === 'string') } : {}),
+      ...conds
     })
   }
   return { ok: true, rules: out, skipped }

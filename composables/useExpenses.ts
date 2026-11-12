@@ -757,8 +757,10 @@ export function applyAutoRules<T extends Transaction>(list: T[]): (T & AutoRuleM
   const ar = useAutoRules()
   if (ar.rules.value.length === 0) return list
   return list.map((t) => {
-    if (t.category !== '기타') return t
-    const hit = ar.resolve(t.description)
+    // 미분류 카테고리(기본 '기타', 분류 규칙 > 거래에 적용에서 바꿀 수 있음)인 거래만
+    if (!ar.isUnclassified(t.category)) return t
+    // 금액·결제수단·파일 타입도 넘긴다 — 규칙의 추가 조건과 '자동' 유형 판정(수입 거래에 지출 규칙 금지)에 쓴다
+    const hit = ar.resolve({ description: t.description, amount: t.amount, paymentMethod: t.paymentMethod, txType: t.fileType })
     if (!hit || hit.category === t.category) return t
     return { ...t, category: hit.category, paymentMethod: hit.paymentMethod || t.paymentMethod, costType: costTypeForCategory(hit.category), autoRuleId: hit.ruleId }
   })
@@ -953,6 +955,25 @@ function updateTransaction(id: string, patch: EditablePatch): boolean {
   propagateToIncomeExpense(transactions.value, next)
   transactions.value = next
   return true
+}
+
+/**
+ * 여러 거래를 한 번에 고친다 (거래 id → 패치). 고친 거래 id를 돌려준다(없는 id는 빠진다).
+ * updateTransaction을 건마다 부르면 그때마다 배열을 새로 만들고 동기 감시자(환불 짝 정리·자동 제외)가 거래 전체를 다시 훑는다 —
+ * 규칙 일괄 적용처럼 수백 건을 고칠 때는 이 함수로 배열을 한 번만 바꾼다.
+ */
+function updateTransactions(patches: ReadonlyMap<string, EditablePatch>): string[] {
+  if (patches.size === 0) return []
+  const applied: string[] = []
+  const next = transactions.value.map((t) => {
+    const patch = patches.get(t.id)
+    if (!patch) return t
+    applied.push(t.id)
+    const { category, ...rest } = patch
+    return { ...(category && category !== t.category ? withCategory(t, category) : t), ...rest }
+  })
+  if (applied.length > 0) { propagateToIncomeExpense(transactions.value, next); transactions.value = next }
+  return applied
 }
 
 function updateByDescription(description: string, patch: EditablePatch): number {
@@ -1557,12 +1578,14 @@ function addTransaction(input: NewTransactionInput): Transaction | null {
   const description = (input.description ?? '').trim() || '(내용 없음)'
   const pickedPayment = (input.paymentMethod ?? '').trim()
   // 카테고리 결정 순서는 업로드와 같다: 고른 카테고리 > 결제수단 매핑 > 분류 규칙 > '기타'.
-  // 폼은 카테고리 기본값이 '기타'라서 '기타'는 "고르지 않음"으로 본다.
+  // 폼은 카테고리 기본값이 '기타'라서 '기타'(와 미분류로 지정한 카테고리)는 "고르지 않음"으로 본다.
+  const ar = useAutoRules()
   const picked = (input.category ?? '').trim()
-  const chosen = picked && picked !== '기타' ? picked : ''
+  const chosen = picked && picked !== '기타' && !ar.isUnclassified(picked) ? picked : ''
   const mapped = chosen ? undefined : mappedCategoryOf(pickedPayment || '기타결제')
-  const ruleHit = chosen || mapped ? null : useAutoRules().resolve(description)
-  const category = chosen || mapped || ruleHit?.category || '기타'
+  // 수기 입력은 거래 유형을 모르므로 유형 조건은 보지 않고, 금액·결제수단 조건은 본다
+  const ruleHit = chosen || mapped ? null : ar.resolve({ description, amount: Math.abs(amt), paymentMethod: pickedPayment || '기타결제' })
+  const category = chosen || mapped || ruleHit?.category || picked || '기타'
   // 규칙의 결제수단은 사용자가 결제수단을 고르지 않았을 때(기본값)만 채운다
   const paymentMethod = (pickedPayment && pickedPayment !== '기타결제' ? pickedPayment : ruleHit?.paymentMethod) || pickedPayment || '기타결제'
   // 규칙이 카테고리를 정했으면 고정/변동도 그 카테고리를 따른다 (사용자가 '고정비'를 고른 경우는 존중)
@@ -1839,6 +1862,7 @@ export function useExpenses() {
     setParseResult,
     reset,
     updateTransaction,
+    updateTransactions,
     updateByDescription,
     updatePaymentMethod,
     mappedCategoryOf,

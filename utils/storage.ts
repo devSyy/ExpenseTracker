@@ -419,6 +419,7 @@ export const APP_STORAGE_KEYS = [
   // 정기 거래 규칙 / 자동 분류 규칙
   'recurring:rules:v1',
   'rules:auto:v1',
+  'rules:unclassified:v1',
   // 순자산 월별 스냅샷 / 목표 저축 플래너
   'networth:snapshots:v1',
   'savings:goals:v1',

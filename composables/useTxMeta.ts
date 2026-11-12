@@ -27,6 +27,22 @@ function setTags(id: string, list: string[]) {
   tags.value = next
 }
 
+/** 여러 거래에 태그를 덧붙인다 (거래 id → 붙일 태그). 객체를 한 번만 바꾼다 — 규칙 일괄 적용용 */
+function addTagsMany(add: ReadonlyMap<string, string[]>) {
+  if (add.size === 0) return
+  const next = { ...tags.value }
+  let changed = false
+  for (const [id, list] of add) {
+    const k = metaKey(id)
+    const cur = next[k] ?? []
+    const clean = [...new Set([...cur, ...list].map(normalizeTag).filter(Boolean))].slice(0, 12)
+    if (clean.length === cur.length && clean.every((t, i) => t === cur[i])) continue
+    if (clean.length) next[k] = clean; else delete next[k]
+    changed = true
+  }
+  if (changed) tags.value = next
+}
+
 /** 존재하지 않는 거래를 가리키는 태그 정리 — 정리한 개수를 돌려준다 */
 function pruneOrphans(validKeys: Set<string>): number {
   let n = 0
@@ -78,5 +94,5 @@ function deleteTag(name: string): number {
 }
 
 export function useTxMeta() {
-  return { tags, allTags, tagsOf, setTags, pruneOrphans, pruneParseIdOrphans, renameTag, deleteTag }
+  return { tags, allTags, tagsOf, setTags, addTagsMany, pruneOrphans, pruneParseIdOrphans, renameTag, deleteTag }
 }

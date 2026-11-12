@@ -2,11 +2,33 @@
 // useExpenses는 이 모듈을 가져다 쓰므로 여기서 useExpenses를 가져오지 않는다(순환 방지).
 import { computed, watch } from 'vue'
 import { createId } from '~/utils/id'
-import { autoRulesRepo } from '~/repositories/featureRepositories'
-import { firstMatch, compileRegex, moveRuleTo, invalidateResolutions, mergeImportedRules, type AutoRule, type RuleMode, type RulePosition } from '~/utils/autoRules'
+import { autoRulesRepo, unclassifiedCategoriesRepo } from '~/repositories/featureRepositories'
+import { useTaxonomies } from '~/composables/useTaxonomies'
+import {
+  firstMatch, regexError, moveRuleTo, invalidateResolutions, mergeImportedRules, cleanConditions, stripConditions, conditionsError,
+  type AutoRule, type RuleMode, type RulePosition, type RuleConditions, type MatchInput, type MatchCtx
+} from '~/utils/autoRules'
 import { mergeDefaultRules, upgradeDefaultRules, defaultRuleOf } from '~/utils/defaultAutoRules'
 
 const rules = autoRulesRepo.state
+
+/** '자동' 거래 유형 조건을 판정할 카테고리 유형 — 규칙을 쓰는 모든 곳(업로드·수기·규칙 페이지)이 같은 문맥을 쓴다 */
+export const ruleMatchCtx: MatchCtx = { categoryType: (name) => useTaxonomies().categoryType(name) }
+
+// ── 미분류로 볼 카테고리 ──
+// 규칙은 이 카테고리의 거래만 바꾼다(덮어쓰기 제외). 업로드 파일이 '미분류'·'분류없음' 같은 이름을 쓰면 여기에 추가한다.
+const DEFAULT_UNCLASSIFIED = ['기타']
+const unclassifiedCategories = computed<string[]>(() => {
+  const v = unclassifiedCategoriesRepo.state.value
+  return v.length ? v : DEFAULT_UNCLASSIFIED
+})
+function setUnclassifiedCategories(list: string[]): Result {
+  const clean = [...new Set(list.map((s) => s.trim()).filter(Boolean))]
+  if (clean.length === 0) return { ok: false, error: '미분류 카테고리를 하나 이상 남겨 두세요' }
+  unclassifiedCategoriesRepo.state.value = clean
+  return { ok: true }
+}
+const isUnclassified = (category: string) => unclassifiedCategories.value.includes(category)
 
 // 고치지 않은 기본 규칙을 최신 정의로 올린다. 동기화로 다른 기기의 옛 규칙이 들어와도 다시 맞춘다(결과가 같으면 쓰지 않는다).
 watch(rules, (list) => {
@@ -14,7 +36,7 @@ watch(rules, (list) => {
   if (r.upgraded > 0) rules.value = r.rules
 }, { immediate: true })
 
-export interface RuleInput {
+export interface RuleInput extends RuleConditions {
   keyword: string
   mode: RuleMode
   category: string
@@ -25,30 +47,36 @@ export interface RuleInput {
 
 type Result = { ok: boolean; error?: string }
 
-function validate(i: Pick<AutoRule, 'keyword' | 'mode' | 'category'>): string | null {
+function validate(i: Pick<AutoRule, 'keyword' | 'mode' | 'category'> & RuleConditions): string | null {
   if (!i.keyword.trim()) return '키워드를 입력하세요'
   if (!i.category.trim()) return '카테고리를 선택하세요'
-  if (i.mode === 'regex' && !compileRegex(i.keyword.trim())) return '정규식이 올바르지 않습니다'
-  return null
+  if (i.mode === 'regex') { const e = regexError(i.keyword.trim()); if (e) return e }
+  return conditionsError(i)
 }
 
 /** 분류 결과를 바꾸는 필드 — 이것이 바뀌면 예전 충돌 확정은 더 이상 맞지 않는다 */
 const SEMANTIC_KEYS = ['keyword', 'mode', 'category'] as const
+const CONDITION_KEYS = ['exclude', 'txType', 'minAmount', 'maxAmount', 'whenPayments'] as const
+const condSig = (r: RuleConditions) => JSON.stringify(cleanConditions(r))
 
 function addRule(input: RuleInput, position: RulePosition = 'bottom'): Result & { id?: string } {
   const err = validate(input)
   if (err) return { ok: false, error: err }
-  const rule: AutoRule = { ...input, keyword: input.keyword.trim(), id: createId('ar_'), hits: 0, createdAt: new Date().toISOString() }
+  const rule: AutoRule = { ...stripConditions(input), ...cleanConditions(input), keyword: input.keyword.trim(), id: createId('ar_'), hits: 0, createdAt: new Date().toISOString() }
   rules.value = position === 'top' ? [rule, ...rules.value] : [...rules.value, rule]
   return { ok: true, id: rule.id }
 }
 
+/**
+ * 규칙을 고친다. 조건 필드는 patch에 키가 있으면(값이 undefined여도) 그 값으로 바뀐다 — 조건을 지울 때 undefined를 넘긴다.
+ */
 function updateRule(id: string, patch: Partial<AutoRule>): Result {
   const idx = rules.value.findIndex((r) => r.id === id)
   if (idx === -1) return { ok: false, error: '규칙을 찾을 수 없습니다' }
   const cur = rules.value[idx]!
-  const merged: AutoRule = { ...cur, ...patch }
+  let merged: AutoRule = { ...cur, ...patch }
   if (typeof patch.keyword === 'string') merged.keyword = patch.keyword.trim()
+  if (CONDITION_KEYS.some((k) => k in patch)) merged = { ...stripConditions(merged), ...cleanConditions(merged) }
   // 켜기/끄기만 할 때는 검사하지 않는다 — 고장 난(정규식이 깨진·카테고리가 빈) 규칙이야말로 끌 수 있어야 한다
   const toggleOnly = Object.keys(patch).every((k) => k === 'enabled')
   if (!toggleOnly) {
@@ -56,7 +84,7 @@ function updateRule(id: string, patch: Partial<AutoRule>): Result {
     if (err) return { ok: false, error: err }
   }
   let next = rules.value.slice(); next[idx] = merged
-  if (SEMANTIC_KEYS.some((k) => merged[k] !== cur[k])) next = invalidateResolutions(next, new Set([id]))
+  if (SEMANTIC_KEYS.some((k) => merged[k] !== cur[k]) || condSig(merged) !== condSig(cur)) next = invalidateResolutions(next, new Set([id]))
   rules.value = next
   return { ok: true }
 }
@@ -138,11 +166,14 @@ function setCategory(ids: Iterable<string>, category: string): number {
   return changed.size
 }
 
-/** 기본 규칙을 지금 정의(키워드·방식·카테고리·결제수단·태그)로 되돌린다. 자리·켜짐·적용 횟수는 그대로. */
+/** 기본 규칙을 지금 정의(키워드·방식·카테고리·결제수단·태그, 조건 없음)로 되돌린다. 자리·켜짐·적용 횟수는 그대로. */
 function resetToDefault(id: string): Result {
   const def = defaultRuleOf(id)
   if (!def) return { ok: false, error: '기본 규칙이 아닙니다' }
-  return updateRule(id, { keyword: def.keyword, mode: def.mode, category: def.category, paymentMethod: def.paymentMethod, tags: [...def.tags] })
+  return updateRule(id, {
+    keyword: def.keyword, mode: def.mode, category: def.category, paymentMethod: def.paymentMethod, tags: [...def.tags],
+    exclude: undefined, txType: undefined, minAmount: undefined, maxAmount: undefined, whenPayments: undefined
+  })
 }
 
 function importRules(incoming: AutoRule[], mode: 'merge' | 'replace') {
@@ -158,10 +189,10 @@ function addHits(counts: Map<string, number>) {
 
 /**
  * 새 거래 한 건에 적용할 카테고리·결제수단 (맞는 규칙이 없으면 null).
- * 호출 쪽이 "미분류일 때만" 쓸지 정한다.
+ * 호출 쪽이 "미분류일 때만" 쓸지 정한다. 거래(금액·결제수단·유형)를 넘기면 규칙의 추가 조건도 본다.
  */
-function resolve(description: string): { category: string; paymentMethod: string; tags: string[]; ruleId: string } | null {
-  const r = firstMatch(rules.value, description)
+function resolve(input: MatchInput): { category: string; paymentMethod: string; tags: string[]; ruleId: string } | null {
+  const r = firstMatch(rules.value, input, ruleMatchCtx)
   if (!r || !r.category) return null
   return { category: r.category, paymentMethod: r.paymentMethod, tags: r.tags, ruleId: r.id }
 }
@@ -179,6 +210,7 @@ function restoreDefaults(): number {
 export function useAutoRules() {
   return {
     rules, addRule, updateRule, removeRule, removeRules, undoRemove, replaceRules, move, moveTo, duplicateRule,
-    setEnabled, setCategory, resetToDefault, importRules, addHits, resolve, missingDefaultCount, restoreDefaults
+    setEnabled, setCategory, resetToDefault, importRules, addHits, resolve, missingDefaultCount, restoreDefaults,
+    unclassifiedCategories, setUnclassifiedCategories, isUnclassified
   }
 }

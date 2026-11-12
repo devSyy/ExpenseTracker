@@ -1,12 +1,16 @@
 <script setup lang="ts">
 // 분류 규칙 — 가맹점/내용에 키워드가 들어 있으면 카테고리(와 결제수단·태그)를 자동으로 정한다.
 // 업로드·수기 추가 때 자동으로 쓰이고, 이미 있는 거래에도 미리보기를 거쳐 일괄 적용할 수 있다.
-import { computed, nextTick, reactive, ref } from 'vue'
-import { useAutoRules, type RemovedRules } from '~/composables/useAutoRules'
+import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue'
+import { useAutoRules, ruleMatchCtx, type RemovedRules } from '~/composables/useAutoRules'
 import { useExpenses } from '~/composables/useExpenses'
 import { useTaxonomies } from '~/composables/useTaxonomies'
 import { useTxMeta, normalizeTag } from '~/composables/useTxMeta'
-import { MODE_LABEL, matches, matchingRules, planChanges, previewRuleImpact, auditRules, unclassifiedMerchants, compileRegex, planConflictResolution, normalizeForSearch, ruleMatches, exportRulesJson, parseRulesImport, type AutoRule, type RuleConflict, type UnclassifiedMerchant } from '~/utils/autoRules'
+import {
+  MODE_LABEL, matches, matchingRules, planChanges, previewRuleImpact, auditRules, unclassifiedMerchants, regexError, planConflictResolution,
+  normalizeForSearch, ruleMatches, exportRulesJson, parseRulesImport, conditionLabels, hasConditions, conditionsError, isWeakMerchantKey,
+  type AutoRule, type RuleConflict, type UnclassifiedMerchant, type RuleConditions
+} from '~/utils/autoRules'
 import { isDefaultRuleId, isModifiedDefault } from '~/utils/defaultAutoRules'
 import { REFUND_CATEGORY, type TxType } from '~/utils/types'
 import { withBackupHint } from '~/utils/backupHint'
@@ -18,9 +22,10 @@ useHead({ title: '분류 규칙 · 가계부' })
 
 const {
   rules, addRule, updateRule, removeRule, removeRules, undoRemove, replaceRules, move, moveTo, duplicateRule,
-  setEnabled, setCategory, resetToDefault, importRules, addHits, missingDefaultCount, restoreDefaults
+  setEnabled, setCategory, resetToDefault, importRules, addHits, missingDefaultCount, restoreDefaults,
+  unclassifiedCategories, setUnclassifiedCategories
 } = useAutoRules()
-const { transactions, updateTransaction, saveToStorage } = useExpenses()
+const { transactions, updateTransactions, saveToStorage } = useExpenses()
 const tax = useTaxonomies()
 const meta = useTxMeta()
 
@@ -53,10 +58,32 @@ const tab = ref<Tab>('rules')
 
 // ── 폼 ──
 // 새 규칙은 기본으로 맨 위에 넣는다 — 직접 만든 규칙이 넓은 기본 규칙(커피·마트…)에 가려지지 않게
-const blank = (): RuleDraft => ({ keyword: '', mode: 'contains', category: '', paymentMethod: '', tagText: '', enabled: true, position: 'top' })
+const blank = (): RuleDraft => ({
+  keyword: '', mode: 'contains', category: '', paymentMethod: '', tagText: '', enabled: true, position: 'top',
+  exclude: '', txType: 'auto', minAmount: '', maxAmount: '', whenPayments: []
+})
 const draft = reactive<RuleDraft>(blank())
 const editingId = ref<string | null>(null)
 const tagsOf = (text: string) => [...new Set(text.split(/[,\s]+/).map(normalizeTag).filter(Boolean))]
+/** 금액 입력 → 숫자. 비면 undefined, 숫자가 아니면 NaN(검사에서 걸린다). '12,900원'처럼 써도 된다 */
+const toAmount = (s: string): number | undefined => {
+  const t = String(s ?? '').replace(/[,\s원]/g, '')
+  if (!t) return undefined
+  const n = Number(t)
+  return Number.isFinite(n) ? n : NaN
+}
+/** 폼의 조건 입력값 — 빈 값도 키를 남긴다(수정할 때 조건을 지우려면 키가 있어야 한다) */
+function draftConditions(src: Pick<RuleDraft, 'exclude' | 'txType' | 'minAmount' | 'maxAmount' | 'whenPayments'> = draft): RuleConditions {
+  return {
+    exclude: src.exclude.trim() || undefined,
+    txType: src.txType === 'auto' ? undefined : src.txType,
+    minAmount: toAmount(src.minAmount),
+    maxAmount: toAmount(src.maxAmount),
+    whenPayments: src.whenPayments.length ? [...src.whenPayments] : undefined
+  }
+}
+/** 조건 칸을 하나라도 채웠는지 — 폼에서 조건 영역을 펼쳐 둘지 정한다 */
+const draftHasConditions = computed(() => !!(draft.exclude.trim() || draft.txType !== 'auto' || draft.minAmount.trim() || draft.maxAmount.trim() || draft.whenPayments.length))
 
 /** 새 규칙 폼(목록 위)이 열렸는지. 수정 폼은 editingId가 있을 때 그 규칙 행 바로 아래에 열린다 */
 const formOpen = ref(false)
@@ -89,18 +116,46 @@ function startEdit(r: AutoRule) {
   editingId.value = r.id
   formOpen.value = false
   tab.value = 'rules'
-  Object.assign(draft, { keyword: r.keyword, mode: r.mode, category: r.category, paymentMethod: r.paymentMethod, tagText: r.tags.join(' '), enabled: r.enabled })
+  Object.assign(draft, {
+    keyword: r.keyword, mode: r.mode, category: r.category, paymentMethod: r.paymentMethod, tagText: r.tags.join(' '), enabled: r.enabled,
+    exclude: r.exclude ?? '', txType: r.txType ?? 'auto',
+    minAmount: r.minAmount != null ? String(r.minAmount) : '', maxAmount: r.maxAmount != null ? String(r.maxAmount) : '',
+    whenPayments: [...(r.whenPayments ?? [])]
+  })
   revealRule(r.id, false)
 }
 function submit() {
-  const body = { keyword: draft.keyword, mode: draft.mode, category: draft.category, paymentMethod: draft.paymentMethod, tags: tagsOf(draft.tagText), enabled: draft.enabled }
+  const conds = draftConditions()
+  const condErr = conditionsError(conds)
+  if (condErr) { notify('err', condErr); return }
+  const body = { keyword: draft.keyword, mode: draft.mode, category: draft.category, paymentMethod: draft.paymentMethod, tags: tagsOf(draft.tagText), enabled: draft.enabled, ...conds }
   const id = editingId.value
+  const before = rules.value
   const r: { ok: boolean; error?: string; id?: string } = id ? updateRule(id, body) : addRule(body, draft.position)
   if (!r.ok) { notify('err', r.error ?? '저장하지 못했습니다'); return }
-  notify('ok', withBackupHint(id ? '규칙을 수정했습니다' : draft.position === 'top' ? '규칙을 맨 위에 추가했습니다' : '규칙을 맨 아래에 추가했습니다'))
+  notifyUndoable(withBackupHint(id ? '규칙을 수정했습니다' : draft.position === 'top' ? '규칙을 맨 위에 추가했습니다' : '규칙을 맨 아래에 추가했습니다'), before, id ? '수정 전으로 되돌렸습니다' : '추가를 취소했습니다')
   const newId = id ?? r.id
   reset()
   if (newId) revealRule(newId)
+}
+/**
+ * 규칙 목록을 바꾼 작업에 '되돌리기'를 붙인다. 그 사이 목록이 또 바뀌었으면(다른 편집·동기화) 되돌리지 않는다 —
+ * 통째로 되돌리면 그 사이의 변경까지 지워진다.
+ */
+function notifyUndoable(text: string, before: AutoRule[], undoneText = '되돌렸습니다') {
+  if (rules.value === before) { notify('ok', text); return }
+  // 고치지 않은 옛 기본 규칙은 감시자가 곧바로 최신 정의로 올리므로, 그 뒤의 목록을 기준으로 삼는다
+  let after = rules.value
+  nextTick(() => { after = rules.value })
+  notify('ok', text, {
+    label: '되돌리기',
+    run: () => {
+      if (rules.value !== after) { notify('err', '그 사이 규칙이 바뀌어 되돌리지 못했습니다'); return }
+      if (editingId.value) reset()
+      replaceRules(before)
+      notify('ok', undoneText)
+    }
+  })
 }
 /** 삭제 후 되돌리기 토스트 */
 function notifyRemoved(token: RemovedRules | null, label: string) {
@@ -133,10 +188,11 @@ function onDuplicate(r: AutoRule) {
 }
 function onResetDefault(r: AutoRule) {
   if (!window.confirm(`'${r.keyword}' 기본 규칙을 처음 정의로 되돌릴까요?\n키워드·방식·카테고리·결제수단·태그가 바뀌고, 순서·사용 여부·적용 횟수는 그대로입니다.`)) return
+  const before = rules.value
   const res = resetToDefault(r.id)
   if (!res.ok) { notify('err', res.error ?? '되돌리지 못했습니다'); return }
   if (editingId.value === r.id) reset()
-  notify('ok', withBackupHint('기본값으로 되돌렸습니다'))
+  notifyUndoable(withBackupHint('기본값으로 되돌렸습니다'), before, '고친 내용으로 되돌렸습니다')
 }
 function onMoveTo(r: AutoRule, index: number) {
   moveTo(r.id, index)
@@ -155,20 +211,63 @@ const probeHits = computed(() => (probe.value.trim() ? matchingRules(rules.value
 // ── 기존 거래에 적용 ──
 const overwrite = ref(false)
 const showAll = ref(false)
-const targets = computed(() => transactions.value.map((t) => ({ id: t.id, description: t.description, category: t.category, paymentMethod: t.paymentMethod, amount: t.amount })))
-const baseOpts = { unclassified: ['기타'], protectedCategories: [REFUND_CATEGORY] }
-const plan = computed(() => planChanges(rules.value, targets.value, { ...baseOpts, overwrite: overwrite.value }))
+// txType: 파일의 '타입' 열(수입·지출·이체) — 규칙의 유형 조건과 '자동' 판정(수입 거래에 지출 규칙 금지)에 쓴다
+const targets = computed(() => transactions.value.map((t) => ({ id: t.id, description: t.description, category: t.category, paymentMethod: t.paymentMethod, amount: t.amount, txType: t.fileType })))
+const baseOpts = computed(() => ({ ...ruleMatchCtx, unclassified: unclassifiedCategories.value, protectedCategories: [REFUND_CATEGORY] }))
+/** 미분류 카테고리 이름 (안내 문구용) — "'기타'" 또는 "'기타'·'미분류'" */
+const unclassifiedLabel = computed(() => unclassifiedCategories.value.map((c) => `'${c}'`).join('·'))
+const unclassifiedPick = ref('')
+/** 추가 후보 — 이미 있는 카테고리 + 흔한 미분류 이름 (환불·이미 고른 것 제외) */
+const unclassifiedChoices = computed(() =>
+  [...new Set([...tax.categoryNames.value, '미분류', '분류없음', '기타지출'])]
+    .filter((n) => !unclassifiedCategories.value.includes(n) && n !== REFUND_CATEGORY)
+)
+function addUnclassified() {
+  const c = unclassifiedPick.value.trim()
+  unclassifiedPick.value = ''
+  if (!c || unclassifiedCategories.value.includes(c)) return
+  if (c === REFUND_CATEGORY) { notify('err', '환불은 미분류로 볼 수 없습니다 — 환불 거래는 규칙이 건드리지 않습니다'); return }
+  const r = setUnclassifiedCategories([...unclassifiedCategories.value, c])
+  if (!r.ok) notify('err', r.error ?? '바꾸지 못했습니다')
+}
+function removeUnclassified(c: string) {
+  const r = setUnclassifiedCategories(unclassifiedCategories.value.filter((x) => x !== c))
+  if (!r.ok) notify('err', r.error ?? '바꾸지 못했습니다')
+}
+const plan = computed(() => planChanges(rules.value, targets.value, { ...baseOpts.value, overwrite: overwrite.value }))
 
 // ── 저장 전 영향 미리보기 (폼에 입력 중인 규칙이 과거 거래에 미칠 영향) ──
+// 미리보기는 모든 거래를 훑으므로 입력이 멈춘 뒤에 계산한다 — 키를 누를 때마다 돌면 거래가 많을 때 입력이 끊긴다
+const IMPACT_DELAY = 250
+const impactDraft = ref<({ id?: string; keyword: string; mode: RuleDraft['mode']; category: string; position: RuleDraft['position'] } & RuleConditions) | null>(null)
+let impactTimer: ReturnType<typeof setTimeout> | undefined
+watch(
+  () => [draft.keyword, draft.mode, draft.category, draft.position, editingId.value, draft.exclude, draft.txType, draft.minAmount, draft.maxAmount, draft.whenPayments.join('\u0000')] as const,
+  () => {
+    if (impactTimer) clearTimeout(impactTimer)
+    impactTimer = setTimeout(() => {
+      const conds = draftConditions()
+      impactDraft.value = conditionsError(conds)
+        ? null
+        : { id: editingId.value ?? undefined, keyword: draft.keyword.trim(), mode: draft.mode, category: draft.category, position: draft.position, ...conds }
+    }, IMPACT_DELAY)
+  },
+  { immediate: true }
+)
+/** 조건 입력 오류 — 금액 칸은 바로 알려 준다 */
+const draftConditionError = computed(() => conditionsError(draftConditions()))
+onBeforeUnmount(() => { if (impactTimer) clearTimeout(impactTimer) })
+/** 정규식 오류 — 정적 검사라 바로 보여 준다 */
+const draftRegexError = computed(() => (draft.mode === 'regex' && draft.keyword.trim() ? regexError(draft.keyword.trim()) : null))
 const impact = computed(() => {
-  const kw = draft.keyword.trim()
-  if (!kw || !draft.category) return null
-  if (draft.mode === 'regex' && !compileRegex(kw)) return null
-  return previewRuleImpact(rules.value, { id: editingId.value ?? undefined, keyword: kw, mode: draft.mode, category: draft.category, position: draft.position }, targets.value, { ...baseOpts, overwrite: overwrite.value })
+  const d = impactDraft.value
+  if (!d || !d.keyword || !d.category) return null
+  if (d.mode === 'regex' && regexError(d.keyword)) return null
+  return previewRuleImpact(rules.value, d, targets.value, { ...baseOpts.value, overwrite: overwrite.value })
 })
 
 // ── 규칙 점검 (가려진 규칙 · 충돌 · 미사용 · 중복) ──
-const audit = computed(() => auditRules(rules.value, targets.value, baseOpts))
+const audit = computed(() => auditRules(rules.value, targets.value, baseOpts.value))
 const auditIssueCount = computed(() => audit.value.shadowed.length + audit.value.conflicts.length + audit.value.duplicates.length)
 function editRule(r: AutoRule) { startEdit(r) }
 const shadowedIds = computed(() => new Set(audit.value.shadowed.map((x) => x.rule.id)))
@@ -177,20 +276,25 @@ const dupIds = computed(() => new Set(audit.value.duplicates.flat().map((r) => r
 const conflictIds = computed(() => new Set(audit.value.conflicts.flatMap((c) => [c.winner.id, c.loser.id])))
 /** 충돌 한 쌍을 keep 규칙의 카테고리 하나로 정리한다 — 부딪힌 키워드를 상대 규칙에서 빼거나, 순서를 올리거나, 확정한다 */
 function resolveConflict(c: RuleConflict, keep: AutoRule) {
-  const plan = planConflictResolution(rules.value, c, keep.id, targets.value, baseOpts)
+  const plan = planConflictResolution(rules.value, c, keep.id, targets.value, baseOpts.value)
   if (!plan) return
   const other = keep.id === c.winner.id ? c.loser : c.winner
   if (plan.sideEffects > 0 && !window.confirm(
     `'${keep.category}' 규칙을 '${other.category}' 규칙 위로 올립니다.\n충돌한 ${c.count}건 말고도 다른 거래 ${plan.sideEffects}건의 분류가 바뀝니다. 계속할까요?`
   )) return
+  const before = rules.value
   replaceRules(plan.rules)
   const msg = plan.method === 'strip'
     ? `'${other.category}' 규칙에서 키워드 '${plan.removed.join(', ')}' 삭제 — 이제 '${keep.category}' 카테고리로만 분류됩니다`
     : plan.method === 'reorder'
       ? `'${keep.category}' 규칙을 위로 올렸습니다 — 이제 '${keep.category}' 카테고리로 분류됩니다`
       : `지금처럼 '${keep.category}' 카테고리로 분류하도록 확정했습니다`
-  notify('ok', withBackupHint(`${msg}. 이미 있는 거래는 '기존 거래에 적용'에서 반영하세요`))
+  notifyUndoable(withBackupHint(`${msg}. 이미 있는 거래는 '거래에 적용' 탭에서 반영하세요`), before, '충돌 정리 전으로 되돌렸습니다')
 }
+/** 점검 탭의 충돌 목록 — 기본 10건, 더 보기로 전부 */
+const CONFLICT_LIMIT = 10
+const showAllConflicts = ref(false)
+const shownConflicts = computed(() => (showAllConflicts.value ? audit.value.conflicts : audit.value.conflicts.slice(0, CONFLICT_LIMIT)))
 type Issue = { key: string; label: string; cls: string; title: string }
 /** 규칙별 점검 배지 — 행마다 여러 번 계산하지 않게 한 번에 만든다 */
 const issuesById = computed(() => {
@@ -326,13 +430,15 @@ function togglePickAll() {
 function clearPicked() { picked.value = new Set() }
 const bulkCat = ref('')
 function bulkEnable(on: boolean) {
+  const before = rules.value
   const n = setEnabled(pickedIds.value, on)
-  notify('ok', withBackupHint(n ? `규칙 ${n}개를 ${on ? '켰' : '껐'}습니다` : `이미 모두 ${on ? '켜져' : '꺼져'} 있습니다`))
+  notifyUndoable(withBackupHint(n ? `규칙 ${n}개를 ${on ? '켰' : '껐'}습니다` : `이미 모두 ${on ? '켜져' : '꺼져'} 있습니다`), before)
 }
 function bulkSetCategory() {
   if (!bulkCat.value) return
+  const before = rules.value
   const n = setCategory(pickedIds.value, bulkCat.value)
-  notify('ok', withBackupHint(n ? `규칙 ${n}개의 카테고리를 '${bulkCat.value}'(으)로 바꿨습니다. 이미 있는 거래는 '거래에 적용'에서 반영하세요` : '바뀐 규칙이 없습니다'))
+  notifyUndoable(withBackupHint(n ? `규칙 ${n}개의 카테고리를 '${bulkCat.value}'(으)로 바꿨습니다. 이미 있는 거래는 '거래에 적용' 탭에서 반영하세요` : '바뀐 규칙이 없습니다'), before, '카테고리 변경 전으로 되돌렸습니다')
   bulkCat.value = ''
 }
 function bulkRemove() {
@@ -349,7 +455,7 @@ const DETAIL_LIMIT = 15
 const detail = computed(() => {
   const id = detailId.value
   if (!id) return null
-  const list = ruleMatches(rules.value, id, targets.value, baseOpts)
+  const list = ruleMatches(rules.value, id, targets.value, baseOpts.value)
   const own = list.filter((x) => x.winner.id === id).length
   const sorted = list.slice().sort((a, b) => (txById.value.get(b.id)?.date.getTime() ?? 0) - (txById.value.get(a.id)?.date.getTime() ?? 0))
   return { total: list.length, own, shadowed: list.length - own, items: sorted.slice(0, DETAIL_LIMIT) }
@@ -396,7 +502,7 @@ function doImport(mode: 'merge' | 'replace') {
 }
 
 // ── 미분류 가맹점 → 규칙 만들기 ──
-const unclassified = computed(() => unclassifiedMerchants(rules.value, targets.value, baseOpts))
+const unclassified = computed(() => unclassifiedMerchants(rules.value, targets.value, baseOpts.value))
 const pickCat = reactive<Record<string, string>>({})
 const showAllUn = ref(false)
 const shownUn = computed(() => (showAllUn.value ? unclassified.value : unclassified.value.slice(0, 10)))
@@ -406,7 +512,7 @@ function createFromMerchant(g: UnclassifiedMerchant) {
   const r = addRule({ keyword: g.key, mode: 'contains', category, paymentMethod: '', tags: [], enabled: true })
   if (!r.ok) { notify('err', r.error ?? '저장하지 못했습니다'); return }
   delete pickCat[g.key]
-  notify('ok', withBackupHint(`'${g.key}' 규칙을 추가했습니다 — 아래 '이미 있는 거래에 적용'에서 반영하세요`))
+  notify('ok', withBackupHint(`'${g.key}' 규칙을 추가했습니다 — '거래에 적용' 탭에서 반영하세요`))
 }
 
 const txById = computed(() => new Map(transactions.value.map((t) => [t.id, t])))
@@ -508,22 +614,28 @@ function onApply() {
   const list = selected.value
   if (list.length === 0) return
   if (!window.confirm(`${list.length}건의 카테고리를 변경할까요?\n변경은 바로 저장됩니다.`)) return
-  const hits = new Map<string, number>()
-  const applied: typeof list = []
+  // 한 번에 고친다 — 건마다 고치면 그때마다 거래 전체를 다시 훑어 수백 건 적용이 몇 초씩 걸린다.
+  // 카테고리를 바꾸면 고정/변동 구분은 updateTransactions(withCategory)가 새 카테고리에 맞춘다
+  const patches = new Map<string, { category?: string; paymentMethod?: string }>()
   for (const c of list) {
-    const patch: { category?: string; paymentMethod?: string; costType?: '고정비' | '변동비' } = {}
-    if (c.to !== c.from) { patch.category = c.to; patch.costType = tax.isFixedCategory(c.to) ? '고정비' : '변동비' }
+    const patch: { category?: string; paymentMethod?: string } = {}
+    if (c.to !== c.from) patch.category = c.to
     if (c.paymentMethod) patch.paymentMethod = c.paymentMethod
-    if (updateTransaction(c.id, patch)) applied.push(c)
+    patches.set(c.id, patch)
   }
+  const done = new Set(updateTransactions(patches))
+  const applied = list.filter((c) => done.has(c.id))
   if (applied.length === 0) return
   // 거래를 바로 저장한다 — 적용 횟수·태그는 즉시 저장되므로, 거래만 메모리에 남으면 새로고침 때 서로 어긋난다
   const r = saveToStorage()
   if (!r.ok) { notify('err', r.reason ?? '저장에 실패했습니다 — 거래내역에서 저장을 눌러 주세요'); return }
+  const hits = new Map<string, number>()
+  const tagAdds = new Map<string, string[]>()
   for (const c of applied) {
     hits.set(c.rule.id, (hits.get(c.rule.id) ?? 0) + 1)
-    if (c.rule.tags.length) meta.setTags(c.id, [...meta.tagsOf(c.id), ...c.rule.tags])
+    if (c.rule.tags.length) tagAdds.set(c.id, c.rule.tags)
   }
+  meta.addTagsMany(tagAdds)
   addHits(hits)
   notify('ok', withBackupHint(`${applied.length}건에 규칙을 적용했습니다`))
 }
@@ -562,7 +674,7 @@ function onApply() {
       <button type="button" class="x-kpi text-left hover:border-brand-300 transition-colors" :class="tab === 'unclassified' ? '!border-brand-500 ring-1 ring-brand-500/30' : ''" @click="tab = 'unclassified'">
         <div class="x-kpi-label">미분류 가맹점</div>
         <div class="x-kpi-num">{{ unclassified.length }}<span class="text-sm font-bold text-slate-400 ml-1">곳</span></div>
-        <div class="text-[11px] text-slate-500 mt-0.5">'기타'이고 규칙 없음</div>
+        <div class="text-[11px] text-slate-500 mt-0.5 truncate">{{ unclassifiedLabel }}이고 규칙 없음</div>
       </button>
       <button type="button" class="x-kpi text-left hover:border-brand-300 transition-colors" :class="tab === 'apply' ? '!border-brand-500 ring-1 ring-brand-500/30' : ''" @click="tab = 'apply'">
         <div class="x-kpi-label">적용 대기 거래</div>
@@ -575,7 +687,7 @@ function onApply() {
     <AutoRuleForm
       v-if="formOpen && !editingId"
       :draft="draft" :editing="false" :category-groups="categoryGroups" :extra-category-label="extraCategoryLabel"
-      :payment-options="paymentOptions" :impact="impact" @submit="submit" @cancel="reset"
+      :payment-options="paymentOptions" :impact="impact" :regex-error="draftRegexError" :condition-error="draftConditionError" :has-conditions="draftHasConditions" @submit="submit" @cancel="reset"
     />
 
     <!-- 탭 -->
@@ -597,6 +709,7 @@ function onApply() {
             <div v-if="probeHits.length > 1" class="mt-1 text-xs text-slate-600">함께 맞지만 적용 안 됨:
               <button v-for="r in probeHits.slice(1)" :key="r.id" type="button" class="x-chip ml-1 hover:bg-slate-200" @click="revealRule(r.id)">{{ rules.indexOf(r) + 1 }}번 · {{ r.keyword }} → {{ r.category }}</button>
             </div>
+            <div v-if="probeHits.some(hasConditions)" class="mt-1 text-[11px] text-slate-500" data-test="probe-cond-note">조건이 붙은 규칙은 실제 거래의 유형·금액·결제수단도 맞아야 적용됩니다 (분류 시험은 가맹점명만 봅니다).</div>
           </template>
           <template v-else>맞는 규칙이 없습니다.</template>
         </div>
@@ -686,6 +799,9 @@ function onApply() {
                 <span v-for="(k, ki) in keywordChips(r)" :key="ki" class="inline-flex items-center px-2 py-0.5 rounded-md bg-white border border-slate-300 text-slate-800 font-bold text-[13px] break-all">{{ k }}</span>
                 <span class="text-[11px] font-bold text-slate-400">{{ MODE_LABEL[r.mode] }}</span>
                 <span v-if="isDefaultRuleId(r.id)" class="x-chip !text-[10px] !py-0" :title="isModifiedDefault(r) ? '기본 규칙을 고친 것' : '기본 규칙'">기본{{ isModifiedDefault(r) ? '·수정' : '' }}</span>
+              </div>
+              <div v-if="hasConditions(r)" class="flex flex-wrap gap-1 mt-1" data-test="rule-conds">
+                <span v-for="(c, ci) in conditionLabels(r)" :key="ci" class="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 text-[10px] font-bold break-all">{{ c }}</span>
               </div>
               <div v-if="issuesOf(r).length" class="flex flex-wrap gap-1 mt-1">
                 <span v-for="b in issuesOf(r)" :key="b.key" class="px-1.5 py-0.5 rounded text-[10px] font-extrabold" :class="b.cls" :title="b.title">{{ b.label }}</span>
@@ -781,7 +897,7 @@ function onApply() {
           <div v-if="editingId === r.id" class="border-t border-amber-200 bg-amber-50/40 p-2 lg:p-3">
             <AutoRuleForm
               :draft="draft" :editing="true" :category-groups="categoryGroups" :extra-category-label="extraCategoryLabel"
-              :payment-options="paymentOptions" :impact="impact" @submit="submit" @cancel="reset"
+              :payment-options="paymentOptions" :impact="impact" :regex-error="draftRegexError" :condition-error="draftConditionError" :has-conditions="draftHasConditions" @submit="submit" @cancel="reset"
             />
           </div>
         </div>
@@ -808,7 +924,7 @@ function onApply() {
         <div class="font-bold text-sm text-rose-900">충돌 <span class="x-chip !bg-rose-100 !text-rose-700 ml-1">{{ audit.conflicts.length }}</span></div>
         <p class="text-xs text-rose-800/80 mb-2">같은 거래에 부딪힌 키워드의 카테고리가 다릅니다. 지금은 위쪽(진한 칩) 규칙이 적용됩니다. 카테고리를 하나 고르면 그 카테고리로만 분류되게 정리합니다.</p>
         <ul class="divide-y divide-rose-100 text-sm">
-          <li v-for="c in audit.conflicts.slice(0, 10)" :key="c.winner.id + c.loser.id" class="py-2 flex items-center gap-2 flex-wrap" data-test="conflict">
+          <li v-for="c in shownConflicts" :key="c.winner.id + c.loser.id" class="py-2 flex items-center gap-2 flex-wrap" data-test="conflict">
             <span class="x-chip !bg-brand-50 !text-brand-700" :title="c.winner.keyword">{{ c.winnerKeys.join(', ') }} → {{ c.winner.category }}</span><span class="text-slate-400 text-xs">vs</span><span class="x-chip" :title="c.loser.keyword">{{ c.loserKeys.join(', ') }} → {{ c.loser.category }}</span>
             <span class="text-xs text-slate-500">{{ c.count }}건 · 예: {{ c.example }}</span>
             <span class="flex-1"></span>
@@ -818,6 +934,7 @@ function onApply() {
             <button type="button" class="x-btn-sm" @click="editRule(c.loser)">수정</button>
           </li>
         </ul>
+        <button v-if="audit.conflicts.length > CONFLICT_LIMIT" type="button" class="x-btn-sm mt-2" data-test="conflict-more" @click="showAllConflicts = !showAllConflicts">{{ showAllConflicts ? '접기' : `${audit.conflicts.length - CONFLICT_LIMIT}건 더 보기` }}</button>
       </div>
       <div v-if="audit.duplicates.length" class="mt-3 rounded-xl border border-amber-200 bg-amber-50/40 p-3">
         <div class="font-bold text-sm text-amber-900">중복 규칙 <span class="x-chip !bg-amber-100 !text-amber-800 ml-1">{{ audit.duplicates.length }}</span></div>
@@ -832,7 +949,7 @@ function onApply() {
     <!-- ③ 미분류 가맹점 -->
     <section v-show="tab === 'unclassified'" class="card">
       <h3 class="font-bold text-slate-900">미분류 가맹점</h3>
-      <p class="text-xs text-slate-500 mt-0.5">'기타'로 남았고 어떤 규칙에도 안 걸린 거래를 가맹점별로 묶었습니다. 카테고리를 고르고 규칙을 만들면 이름이 포함된 모든 거래에 적용됩니다.</p>
+      <p class="text-xs text-slate-500 mt-0.5">{{ unclassifiedLabel }}(으)로 남았고 어떤 규칙에도 안 걸린 거래를 가맹점별로 묶었습니다. 카테고리를 고르고 규칙을 만들면 이름이 포함된 모든 거래에 적용됩니다. 네이버페이·카카오페이 같은 결제대행 이름은 건너뛰고 뒤의 가맹점으로 묶습니다.</p>
       <div v-if="unclassified.length === 0" class="mt-4 rounded-xl bg-emerald-50 text-emerald-800 px-4 py-6 text-center text-sm font-bold">✓ 미분류로 남은 가맹점이 없습니다</div>
       <template v-else>
         <div class="mt-3 overflow-x-auto rounded-xl border border-slate-200">
@@ -840,7 +957,7 @@ function onApply() {
             <thead class="bg-slate-50"><tr class="text-left"><th class="x-th">가맹점</th><th class="x-th text-right">건수</th><th class="x-th text-right">금액 합계</th><th class="x-th w-48">카테고리</th><th class="x-th w-28"></th></tr></thead>
             <tbody>
               <tr v-for="g in shownUn" :key="g.key" class="border-t border-slate-100 hover:bg-slate-50/60">
-                <td class="x-td"><b class="text-slate-800">{{ g.key }}</b><div class="text-[11px] text-slate-400 truncate max-w-xs">{{ g.samples.join(' · ') }}</div></td>
+                <td class="x-td"><b class="text-slate-800">{{ g.key }}</b><span v-if="isWeakMerchantKey(g.key)" class="ml-1.5 px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[10px] font-bold" title="이름이 짧거나 결제대행 이름이라 다른 가맹점까지 넓게 걸릴 수 있습니다 — 규칙을 만든 뒤 키워드를 구체적으로 고치세요" data-test="weak-key">넓게 걸릴 수 있음</span><div class="text-[11px] text-slate-400 truncate max-w-xs">{{ g.samples.join(' · ') }}</div></td>
                 <td class="x-td text-right tabular-nums font-bold">{{ g.count }}</td>
                 <td class="x-td text-right tabular-nums">{{ g.total.toLocaleString('ko-KR') }}원</td>
                 <td class="x-td"><select v-model="pickCat[g.key]" class="x-input"><option :value="undefined" disabled>카테고리 선택</option><optgroup v-for="cg in categoryGroups" :key="cg.type" :label="cg.type"><option v-for="c in cg.names" :key="c" :value="c">{{ c }}</option></optgroup></select></td>
@@ -858,9 +975,23 @@ function onApply() {
       <div class="flex items-center justify-between flex-wrap gap-3">
         <div>
           <h3 class="font-bold text-slate-900">이미 있는 거래에 적용</h3>
-          <p class="text-xs text-slate-500 mt-0.5">기본은 카테고리가 '기타'(미분류)인 거래만 바꿉니다. 직접 고른 카테고리나 환불 거래는 건드리지 않습니다.</p>
+          <p class="text-xs text-slate-500 mt-0.5">기본은 카테고리가 {{ unclassifiedLabel }}(미분류)인 거래만 바꿉니다. 직접 고른 카테고리나 환불 거래는 건드리지 않습니다.</p>
         </div>
         <button type="button" class="x-btn-primary" :disabled="selected.length === 0" data-test="apply-btn" @click="onApply">{{ selected.length }}건 적용</button>
+      </div>
+      <!-- 미분류로 볼 카테고리 — 업로드·수기 입력의 자동 분류에도 같이 쓰인다 -->
+      <div class="mt-3 flex items-center gap-1.5 flex-wrap text-sm" data-test="unclassified-setting">
+        <span class="text-xs text-slate-500" title="규칙은 이 카테고리의 거래만 바꿉니다 (업로드·수기 입력·여기서 적용 모두). 파일이 '미분류' 같은 이름을 쓰면 추가하세요">미분류로 볼 카테고리</span>
+        <span v-for="c in unclassifiedCategories" :key="c" class="x-chip inline-flex items-center gap-1">{{ c }}<button v-if="unclassifiedCategories.length > 1" type="button" class="text-slate-400 hover:text-rose-600" :aria-label="`'${c}' 미분류에서 빼기`" @click="removeUnclassified(c)">✕</button></span>
+        <!-- 목록에서 고르거나 직접 입력 — 업로드 파일의 '미분류' 같은 이름은 첫 저장 전에는 카테고리 목록에 없다 -->
+        <form class="inline-flex items-center gap-1" @submit.prevent="addUnclassified">
+          <input
+            v-model="unclassifiedPick" list="unclassified-options" class="x-input !h-[30px] !w-36 !text-xs" placeholder="+ 추가 (입력·선택)"
+            aria-label="미분류 카테고리 추가" data-test="unclassified-add"
+          />
+          <datalist id="unclassified-options"><option v-for="c in unclassifiedChoices" :key="c" :value="c" /></datalist>
+          <button v-if="unclassifiedPick.trim()" type="submit" class="x-btn-sm" data-test="unclassified-add-btn">추가</button>
+        </form>
       </div>
       <label class="inline-flex items-center gap-2 text-sm text-slate-700 mt-3"><input v-model="overwrite" type="checkbox" class="rounded border-slate-300 text-brand-600" /> 이미 분류된 거래도 규칙대로 덮어쓰기 <span class="text-xs text-amber-600">(환불 제외)</span></label>
       <div v-if="plan.length === 0" class="x-empty !py-6">{{ rules.length === 0 ? '규칙을 먼저 등록하세요.' : '적용할 거래가 없습니다.' }}</div>

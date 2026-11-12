@@ -23,7 +23,14 @@ export const autoRulesRepo = createRepository<AutoRule[]>({
   validator: isArr<AutoRule>((r) => r && typeof r.id === 'string' && typeof r.keyword === 'string' && typeof r.category === 'string')
 })
 
-export const netWorthRepo = createRepository<NetSnapshot[]>({
+/** 분류 규칙이 '미분류'로 보는 카테고리 이름들 — 규칙은 이 카테고리 거래만 바꾼다(덮어쓰기 제외). 비어 있으면 ['기타'] */
+export const unclassifiedCategoriesRepo = createRepository<string[]>({
+  key: 'rules:unclassified:v1',
+  default: () => ['기타'],
+  validator: isArr<string>((s) => typeof s === 'string')
+})
+
+export const netWorthRepo =createRepository<NetSnapshot[]>({
   key: 'networth:snapshots:v1',
   default: () => [],
   validator: isArr<NetSnapshot>((r) => r && typeof r.ym === 'string' && typeof r.assets === 'number' && typeof r.loans === 'number' && typeof r.savings === 'number')

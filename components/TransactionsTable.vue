@@ -11,8 +11,10 @@ import { useFamily } from '~/composables/useFamily'
 import { isLocalCurrencyTx } from '~/utils/localCurrency'
 import { formatDate, formatKRW } from '~/utils/format'
 import { downloadTransactionsXlsx } from '~/utils/exportTransactions'
-import type { CostType, Transaction } from '~/utils/types'
+import { REFUND_CATEGORY, type CostType, type Transaction } from '~/utils/types'
 import { withBackupHint } from '~/utils/backupHint'
+import { useAutoRules, ruleMatchCtx } from '~/composables/useAutoRules'
+import { suggestRuleFromEdit, type RuleSuggestion, type RuleTarget } from '~/utils/autoRules'
 import {
   TX_COLUMNS,
   HIDEABLE_COLUMN_KEYS,
@@ -720,13 +722,41 @@ function applyCategory(id: string, value: string, scope: UpdateScope) {
     flashMsg('변경할 내용이 없습니다.')
     return
   }
-  flashMsg(
-    withBackupHint(
-      scope === 'single'
-        ? `이 거래만 변경 · ${value} (1건)`
-        : `관련 거래 일괄 변경 · '${r.description}' ${r.updated.toLocaleString('ko-KR')}건 → ${value}`
-    )
-  )
+  const done = scope === 'single'
+    ? `이 거래만 변경 · ${value} (1건)`
+    : `관련 거래 일괄 변경 · '${r.description}' ${r.updated.toLocaleString('ko-KR')}건 → ${value}`
+  // 같은 가맹점을 같은 카테고리로 여러 번 고쳤으면 규칙으로 만들자고 묻는다 — 다음 업로드부터 손으로 고칠 일이 없게
+  const s = ruleSuggestionFor(id, value)
+  if (s) {
+    flashMsg(`${done}\n'${s.keyword}' 거래 ${s.count.toLocaleString('ko-KR')}건이 ${value}입니다 — 규칙으로 만들까요?`, 'ok', {
+      label: '규칙 만들기',
+      run: () => createSuggestedRule(s)
+    })
+    return
+  }
+  flashMsg(withBackupHint(done))
+}
+
+// ── 손으로 고친 분류 → 규칙 제안 ──
+const autoRules = useAutoRules()
+/** 이번 화면에서 "괜찮다"고 넘긴 제안 — 같은 가맹점·카테고리를 다시 묻지 않는다 */
+const dismissedSuggestions = new Set<string>()
+const toRuleTarget = (t: Transaction): RuleTarget => ({ id: t.id, description: t.description, category: t.category, paymentMethod: t.paymentMethod, amount: t.amount, txType: t.fileType })
+function ruleSuggestionFor(id: string, category: string): RuleSuggestion | null {
+  const edited = transactions.value.find((t) => t.id === id)
+  if (!edited) return null
+  const s = suggestRuleFromEdit(autoRules.rules.value, transactions.value.map(toRuleTarget), toRuleTarget(edited), category, { ...ruleMatchCtx, protectedCategories: [REFUND_CATEGORY] })
+  if (!s) return null
+  const key = `${s.keyword}\u0000${s.category}`
+  if (dismissedSuggestions.has(key)) return null
+  dismissedSuggestions.add(key) // 한 번만 묻는다 — 버튼을 누르지 않고 토스트가 사라져도
+  return s
+}
+function createSuggestedRule(s: RuleSuggestion) {
+  // 맨 위에 넣는다 — 지금 이 가맹점을 다른 카테고리로 잡는 규칙(기본 규칙 등)보다 먼저 걸려야 한다
+  const r = autoRules.addRule({ keyword: s.keyword, mode: 'contains', category: s.category, paymentMethod: '', tags: [], enabled: true }, 'top')
+  if (!r.ok) { flashMsg(`규칙을 만들지 못했습니다: ${r.error ?? ''}`, 'err'); return }
+  flashMsg(withBackupHint(`'${s.keyword}' → ${s.category} 규칙을 만들었습니다 (분류 규칙 맨 위). 다음 업로드부터 자동으로 분류됩니다`))
 }
 
 function cancelCategoryEdit() {
@@ -902,12 +932,18 @@ watch(tableFiltered, (rows) => {
 // ───────── 저장하기 ─────────
 // 안내 메시지는 표 안의 인라인 블록이 아니라 화면 우측 상단 토스트로 띄운다.
 // (인라인 블록은 나타날 때 아래 내용을 밀어내 표가 흔들렸다. 다른 페이지의 notify()와 같은 방식)
-const toast = ref<{ kind: 'ok' | 'err'; text: string } | null>(null)
+const toast = ref<{ kind: 'ok' | 'err'; text: string; action?: { label: string; run: () => void } } | null>(null)
 let toastTimer: number | undefined
-function flashMsg(msg: string, kind: 'ok' | 'err' = 'ok') {
-  toast.value = { kind, text: msg }
+function flashMsg(msg: string, kind: 'ok' | 'err' = 'ok', action?: { label: string; run: () => void }) {
+  toast.value = { kind, text: msg, action }
   if (toastTimer) window.clearTimeout(toastTimer)
-  toastTimer = window.setTimeout(() => (toast.value = null), 3600) as unknown as number
+  // 버튼이 있는 토스트는 읽고 누를 시간을 더 준다
+  toastTimer = window.setTimeout(() => (toast.value = null), action ? 8000 : 3600) as unknown as number
+}
+function runToastAction() {
+  const a = toast.value?.action
+  toast.value = null
+  a?.run()
 }
 
 function onSave() {
@@ -1154,7 +1190,10 @@ function saveMetaNote(v: string) {
         ]"
         role="status"
         aria-live="polite"
-      >{{ toast.text }}</div>
+      >{{ toast.text }}<div v-if="toast.action" class="mt-1.5 flex justify-center gap-2">
+        <button type="button" class="px-2.5 py-0.5 rounded-md bg-white text-emerald-700 font-bold text-xs hover:bg-emerald-50" data-test="toast-action" @click="runToastAction">{{ toast.action.label }}</button>
+        <button type="button" class="px-2 py-0.5 rounded-md text-white/80 text-xs underline hover:text-white" @click="toast = null">괜찮아요</button>
+      </div></div>
     </transition>
 
     <!-- 거래 검색 -->

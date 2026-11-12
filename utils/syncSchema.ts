@@ -58,6 +58,7 @@ const EXPLICIT: Record<string, Omit<KeyConfig, 'key'>> = {
   'networth:snapshots:v1': { mode: 'doc' },
   'savings:monthlyGoal:v1': { mode: 'doc' },
   'txmeta:tags:v1': { mode: 'doc' },
+  'rules:unclassified:v1': { mode: 'doc' },
   'report:memos:v1': { mode: 'doc' },
   // 기기별 보기 설정 — 동기화하지 않음
   'expense:txTableView:v1': { mode: 'local' },
@@ -223,6 +224,7 @@ const KEY_LABELS: Record<string, string> = {
   'carpurchase:state:v1': '차량 구매 비교',
   'recurring:rules:v1': '정기 거래',
   'rules:auto:v1': '분류 규칙',
+  'rules:unclassified:v1': '미분류 카테고리 설정',
   'networth:snapshots:v1': '순자산 기록',
   'savings:goals:v1': '저축 목표',
   'savings:monthlyGoal:v1': '월 저축 목표',

@@ -11,7 +11,7 @@
 //  - 건물/몰 이름(백화점, 롯데월드몰)은 그 안의 매장(카페·영화관)이 먼저 잡히도록 맨 끝에 둔다.
 // 키워드는 쉼표로 여러 개, 공백·대소문자 무시. 짧은 영문(CU, KT)은 단어 경계를 위해 regex로 쓴다.
 // PG사 이름(나이스페이, NHN KCP, KICC)은 실제 가맹점을 알 수 없어 규칙에 넣지 않는다.
-import type { AutoRule, RuleMode } from './autoRules'
+import { hasConditions, type AutoRule, type RuleMode } from './autoRules'
 
 interface DefaultRuleDef {
   key: string
@@ -186,9 +186,9 @@ export function defaultRuleOf(id: string): AutoRule | null {
   return buildDefaultRules().find((r) => r.id === id) ?? null
 }
 
-/** 기본 규칙을 사용자가 고쳤는지 — 키워드·방식·카테고리·결제수단·태그 중 하나라도 지금 정의와 다르면 true */
+/** 기본 규칙을 사용자가 고쳤는지 — 키워드·방식·카테고리·결제수단·태그 중 하나라도 지금 정의와 다르거나 조건을 붙였으면 true */
 export function isModifiedDefault(r: AutoRule): boolean {
   const d = defaultRuleOf(r.id)
   if (!d) return false
-  return d.keyword !== r.keyword || d.mode !== r.mode || d.category !== r.category || d.paymentMethod !== r.paymentMethod || d.tags.join('\u0000') !== r.tags.join('\u0000')
+  return hasConditions(r) || d.keyword !== r.keyword || d.mode !== r.mode || d.category !== r.category || d.paymentMethod !== r.paymentMethod || d.tags.join('\u0000') !== r.tags.join('\u0000')
 }
