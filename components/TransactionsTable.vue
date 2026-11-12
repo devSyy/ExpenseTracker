@@ -485,10 +485,14 @@ function footBucket(t: Transaction): FootBucket | null {
     // KPI 총수입·흐름에 들어가지 않으므로 여기서도 수입으로 더하지 않는다
     return flowKind(t) === '수입' ? 'income' : null
   }
-  // 지출 카테고리 — 사용자가 명시적으로 뺀 거래는 지출 합계에서 제외하고 별도 표시
-  if (isUserExcluded(t)) return 'excluded'
-  // 취소된 원래 결제·환불 입금은 서로 지워지므로 지출에 넣지 않고 상계분으로 따로 센다 (KPI와 동일)
+  // 지출 카테고리 — 카테고리 설정으로 빠지는 거래('환불' 카테고리의 환불 행 등)는 '제외'로 센다
+  if (isCategoryExcluded(t)) return 'excluded'
+  // 취소된 원래 결제·환불 입금은 서로 지워지므로 지출에 넣지 않고 상계분으로 따로 센다 (KPI와 동일).
+  // 거래의 제외 플래그보다 먼저 본다 — 내용이 같은 환불 짝은 자동 제외(autoExcludeTargets)로 플래그가 켜지는데,
+  // 플래그를 먼저 보면 그 짝의 원래 결제가 '제외'로 가서 상계분이 내용이 다른 짝만 세게 된다.
   if (isRefundOffset(t)) return 'offset'
+  // 사용자가 명시적으로 뺀 거래는 지출 합계에서 제외하고 별도 표시
+  if (isUserExcluded(t)) return 'excluded'
   // '음수 = 지출' 계좌에 들어온 입금(양수)은 메모 때문에 지출 카테고리여도 쓴 돈이 아니다 (KPI와 동일)
   if (isAccountInflow(t)) return null
   // 그 외 지출은 모두 합산 (음수 금액 행도 절대값으로 더한다)
