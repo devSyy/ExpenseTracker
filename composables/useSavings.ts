@@ -231,6 +231,7 @@ function syncFromDashboard(dashboardTxs: Transaction[]): { added: number; skippe
     if (!(t.date instanceof Date) || isNaN(t.date.getTime())) continue
     if (!fam.isMemberActive(t.memberId)) continue
     if (flowKind(t) === null) continue
+    if (t.savingsWithdrawal === true) continue    // 저축 인출은 납입이 아니다 (금액을 절대값으로 가져오므로 반드시 걸러야 한다)
     if (t.excluded === true && !isCategoryExcluded(t)) continue
     const amount = Math.abs(Number(t.amount) || 0)
     if (amount <= 0) continue

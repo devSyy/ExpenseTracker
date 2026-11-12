@@ -10,7 +10,7 @@
 // 주의: 여기의 지출은 '저축을 분리한' 값이라, 저축 태그 결제를 지출에 그대로 두는
 // KPI 총지출(expenseTotal)과 그 금액만큼 다를 수 있다 (kpiExpenseGap).
 import { computed, effectScope } from 'vue'
-import { useExpenses, flowKind, isSavingsFlow, isExcluded } from '~/composables/useExpenses'
+import { useExpenses, flowKind, isSavingsFlow, isExcluded, savingsAmountOf } from '~/composables/useExpenses'
 
 /** 구성 상세 팝업에 보여 줄 거래 요약 */
 export interface FlowTx { id: string; date: Date; description: string; amount: number }
@@ -21,12 +21,16 @@ interface Acc { amount: number; txs: FlowTx[] }
 
 const TOP_TX = 3
 
-function toGroups(map: Map<string, Acc>): FlowGroup[] {
-  const entries = Array.from(map.entries()).filter(([, v]) => v.amount > 0)
-  const total = entries.reduce((s, [, v]) => s + v.amount, 0) || 1
+/**
+ * signed: 저축처럼 합계가 음수가 될 수 있는 묶음 — 인출이 납입보다 큰 카테고리도 (음수 그대로) 남긴다.
+ * 비중(share)은 양수 카테고리끼리의 구성비다 — 음수 카테고리는 구성에 들어가지 않으므로 0으로 둔다.
+ */
+function toGroups(map: Map<string, Acc>, signed = false): FlowGroup[] {
+  const entries = Array.from(map.entries()).filter(([, v]) => (signed ? v.amount !== 0 : v.amount > 0))
+  const total = entries.reduce((s, [, v]) => s + Math.max(0, v.amount), 0) || 1
   return entries
     .map(([category, { amount, txs }]) => ({
-      category, amount, share: amount / total, count: txs.length,
+      category, amount, share: amount > 0 ? amount / total : 0, count: txs.length,
       top: [...txs].sort((a, b) => b.amount - a.amount).slice(0, TOP_TX)
     }))
     .sort((a, b) => b.amount - a.amount)
@@ -42,13 +46,14 @@ const buckets = computed(() => {
     if (k === null) continue
     const eff: Bucket = isSavingsFlow(t) ? '저축' : k
     if (eff === '지출' && isExcluded(t)) continue
-    const amount = Number(t.amount) || 0
+    // 저축은 인출을 음수로 더한다 (useExpenses.savingsAmountOf — KPI 총저축과 같은 값)
+    const amount = eff === '저축' ? savingsAmountOf(t) : Number(t.amount) || 0
     let acc = maps[eff].get(t.category)
     if (!acc) { acc = { amount: 0, txs: [] }; maps[eff].set(t.category, acc) }
     acc.amount += amount
     acc.txs.push({ id: t.id, date: t.date, description: t.description, amount })
   }
-  return { income: toGroups(maps.수입), expense: toGroups(maps.지출), savings: toGroups(maps.저축) }
+  return { income: toGroups(maps.수입), expense: toGroups(maps.지출), savings: toGroups(maps.저축, true) }
 })
 
 const sum = (g: FlowGroup[]) => g.reduce((s, x) => s + x.amount, 0)
@@ -73,13 +78,15 @@ const remaining = computed(() => income.value - expense.value - savings.value)
 const allocation = computed(() => {
   const inc = income.value
   const outFromIn = Math.min(expense.value, inc)
-  const savFromIn = Math.min(savings.value, Math.max(0, inc - outFromIn))
+  // 인출이 납입보다 커서 순저축이 음수면 수입에서 저축으로 간 몫은 없다 (띠 값은 음수가 될 수 없다)
+  const sav = Math.max(0, savings.value)
+  const savFromIn = Math.min(sav, Math.max(0, inc - outFromIn))
   return {
     outFromIn,
     savFromIn,
     remainFromIn: Math.max(0, inc - outFromIn - savFromIn),
     shortfallOut: expense.value - outFromIn,
-    shortfallSav: savings.value - savFromIn
+    shortfallSav: sav - savFromIn
   }
 })
 

@@ -21,6 +21,7 @@ import { useAutoRules } from '~/composables/useAutoRules'
 import { useTxMeta } from '~/composables/useTxMeta'
 import { autoExcludeTargets } from '~/utils/txTable'
 import { progressCutoff, withinCutoff, cutoffSuffix, type DayCutoff } from '~/utils/periodCompare'
+import { mirroredInflowIds, signedSavingsAmount } from '~/utils/savingsWithdrawal'
 import { linkLegacyRefundPeers, negativeConventionInflowIds, reclassifyRefunds, unlinkStaleRefunds, type ReclassifyResult } from '~/utils/refund'
 import { REFUND_CATEGORY, DEFAULT_INCOME_CATEGORIES, type TxType } from '~/utils/types'
 import type {
@@ -311,22 +312,31 @@ export type FlowKind = '수입' | '지출' | '저축'
  */
 const savingsMirrorIds = computed<Set<string>>(() => {
   const tax = useTaxonomies()
-  const negatives = new Map<string, number>() // 날짜|금액 → 아직 짝이 안 맞은 음수 저축 행 수
-  const key = (t: Transaction) => {
-    const d = t.date
-    return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}|${Math.round(Number(t.amount) || 0)}`
-  }
   const savings = transactions.value.filter((t) => tax.categoryType(t.category) === '저축' && t.excluded !== true)
-  for (const t of savings) if (isNegativeAmount(t)) negatives.set(key(t), (negatives.get(key(t)) ?? 0) + 1)
-  const out = new Set<string>()
-  for (const t of savings) {
-    if (isNegativeAmount(t)) continue
-    const k = key(t)
-    const left = negatives.get(k) ?? 0
-    if (left > 0) { negatives.set(k, left - 1); out.add(t.id) }
-  }
+  // 납입과 인출은 따로 짝짓는다. 섞으면 '해지 후 재예치'(인출 음수 + 다른 저축의 입금 양수)가 같은 돈으로 묶여
+  // 재예치가 사라진다. 인출끼리도 같은 규칙을 쓴다 — 적금 통장의 출금 행과 입출금 통장의 입금 행을 둘 다
+  // 인출로 지정했을 때 한 번만 빼기 위해서다.
+  const out = mirroredInflowIds(savings.filter((t) => t.savingsWithdrawal !== true))
+  for (const id of mirroredInflowIds(savings.filter((t) => t.savingsWithdrawal === true))) out.add(id)
   return out
 })
+
+/**
+ * 저축 인출 거래인지 — 사용자가 '저축 인출'로 지정했고 **지금도** 카테고리 유형이 저축인 거래.
+ * 표시만 보지 않고 유형을 함께 보는 이유: 설정에서 그 카테고리의 유형을 저축이 아닌 것으로 바꾸면
+ * 거래의 표시는 남지만 더 이상 저축 집계 대상이 아니다 (isRefund가 저축 카테고리를 거르는 것과 같은 방식).
+ */
+export function isSavingsWithdrawal(t: Transaction): boolean {
+  return t.savingsWithdrawal === true && isSavingsCategoryTx(t)
+}
+
+/**
+ * 저축 합계에 더할 금액 — **저축 합계를 내는 모든 곳이 이 함수를 쓴다** (KPI·저축 구성·기간 비교·월 리포트).
+ * 인출은 음수, 그 외(납입·저축 태그 결제수단 거래)는 금액 그대로다.
+ */
+export function savingsAmountOf(t: Transaction): number {
+  return signedSavingsAmount(t.amount, isSavingsWithdrawal(t))
+}
 
 /**
  * '음수 = 지출' 규약 결제수단에 **양수(입금)로 들어온** 업로드 거래 id.
@@ -459,14 +469,14 @@ const netTotal = computed<number>(() => incomeTotal.value - expenseTotal.value)
 // 저축 금액을 별도 지표로만 더한다.
 const savingsFiltered = computed<Transaction[]>(() => filteredAll.value.filter(isSavingsFlow))
 
-/** 필터 범위의 저축 합계 */
+/** 필터 범위의 저축 합계 — 저축 인출은 뺀다 (음수가 될 수 있다) */
 const savingsTotal = computed<number>(() =>
-  savingsFiltered.value.reduce((s, t) => s + (Number(t.amount) || 0), 0)
+  savingsFiltered.value.reduce((s, t) => s + savingsAmountOf(t), 0)
 )
 
 /** 저축 집계 (합계 · 월 환산 · 건수) — computeSavings와 같은 규칙 */
 const savingsSummary = computed(() =>
-  computeSavings(savingsFiltered.value, [...filtered.value, ...savingsFiltered.value].map((t) => t.monthLabel))
+  computeSavings(savingsFiltered.value, [...filtered.value, ...savingsFiltered.value].map((t) => t.monthLabel), savingsAmountOf)
 )
 
 /** 저축률 = 저축 ÷ 수입. 수입이 없으면 비율을 낼 수 없으므로 null */
@@ -565,7 +575,7 @@ function totalsFor(year: number, month: number | null, label: string, cutoff: Da
     const kind = flowKind(t)
     if (kind === null) continue // 이체·환불 상계 행은 어느 쪽 합계에도 넣지 않는다
     if (kind === '수입') { out.income += amount; continue } // 수입은 excluded 플래그를 보지 않는다 (incomeFiltered와 동일)
-    if (kind === '저축') { out.savings += amount; continue } // 저축 유형 카테고리 — 지출과 별개
+    if (kind === '저축') { out.savings += savingsAmountOf(t); continue } // 저축 유형 카테고리 — 지출과 별개 (인출은 뺀다)
     if (isExcluded(t)) continue
     out.expense += amount
     out.count += 1
@@ -874,6 +884,9 @@ function costTypeForCategory(category: Category): CostType {
 function withCategory<T extends Transaction>(t: T, category: Category): T {
   const tax = useTaxonomies()
   const next: T = { ...t, category, costType: costTypeForCategory(category) }
+  // 저축 인출 표시는 '저축 인출 > 그 카테고리'로 지정한 것이다 — 카테고리가 바뀌면 함께 푼다
+  // (인출로 다시 지정하는 경로는 setSavingsWithdrawal이 이 함수 뒤에 표시를 다시 붙인다)
+  if (t.savingsWithdrawal) delete next.savingsWithdrawal
   if (t.excluded === true && !t.autoExcludeApplied && tax.isIncomeCategory(t.category) && !tax.isIncomeCategory(category)) {
     next.excluded = false
   }
@@ -1410,6 +1423,35 @@ function updateCategoryScoped(id: string, category: Category, scope: UpdateScope
 }
 
 /**
+ * 거래 1건을 저축 인출로 지정하거나(on) 인출 지정을 푼다(off). 카테고리가 다르면 함께 바꾼다.
+ *
+ * **항상 단건이다.** 카테고리 변경과 달리 '내용이 같은 거래 일괄 적용'을 두지 않는다 — 매달 납입 행과
+ * 해지 행은 내용이 같은 경우가 많아, 일괄로 적용하면 납입까지 인출로 뒤집혀 저축 합계가 크게 틀어진다.
+ */
+function setSavingsWithdrawal(id: string, category: Category, on: boolean): { ok: boolean; changed: boolean; reason?: string } {
+  const fail = (reason: string) => ({ ok: false, changed: false, reason })
+  const name = (category ?? '').trim()
+  if (!name) return fail('카테고리 값이 비어 있습니다.')
+  const target = transactions.value.find((t) => t.id === id)
+  if (!target) return fail('거래를 찾을 수 없습니다. 목록을 새로고침해 주세요.')
+  if (on && useTaxonomies().categoryType(name) !== '저축') return fail(`'${name}'은(는) 저축 카테고리가 아닙니다.`)
+  if (on && target.ieSourceId) return fail('수입/지출 관리에서 입력한 거래는 저축 인출로 지정할 수 없습니다.')
+  if (target.category === name && (target.savingsWithdrawal === true) === on) return { ok: true, changed: false }
+
+  const snapshot = transactions.value
+  const next = snapshot.map((t) => {
+    if (t.id !== id) return t
+    const moved = t.category === name ? { ...t } : withCategory(t, name)
+    if (on) moved.savingsWithdrawal = true
+    else delete moved.savingsWithdrawal
+    return moved
+  })
+  propagateToIncomeExpense(snapshot, next)
+  transactions.value = next
+  return { ok: true, changed: true }
+}
+
+/**
  * 여러 거래의 카테고리를 한 번에 바꾼다 (데이터 점검의 일괄 분류용). 대상은 넘겨받은 id 목록으로만 정해진다.
  * 구분(고정비/변동비)도 새 카테고리 설정을 따른다. 바뀐 건수를 돌려준다.
  */
@@ -1806,6 +1848,9 @@ export function useExpenses() {
     relatedTransactions,
     countRelated,
     updateCategoryScoped,
+    setSavingsWithdrawal,
+    isSavingsWithdrawal,
+    savingsAmountOf,
     updateCategoryMany,
     remapCategory,
     remapPayment,

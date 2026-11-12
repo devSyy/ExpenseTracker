@@ -1,7 +1,7 @@
 // 월 마감 리포트 컴포저블 — 대시보드 거래(미러링 포함)를 리포트용 거래(ReportTx)로 바꾸고 월별 리포트를 만든다.
 // 집계 규칙은 대시보드 KPI와 같다: 지출 = 제외되지 않은 flowKind '지출', 수입 = flowKind '수입', 저축 = 저축 흐름.
 import { computed } from 'vue'
-import { useExpenses, flowKind, isExcluded, isSavingsFlow } from '~/composables/useExpenses'
+import { useExpenses, flowKind, isExcluded, isSavingsFlow, savingsAmountOf } from '~/composables/useExpenses'
 import { useFamily } from '~/composables/useFamily'
 import { useTaxonomies } from '~/composables/useTaxonomies'
 import { spendingGoalsRepo } from '~/repositories/spendingGoalsRepository'
@@ -24,7 +24,7 @@ export function useMonthReport() {
       const base = { date: t.date, amount: Number(t.amount) || 0, category: t.category, paymentMethod: t.paymentMethod, costType: t.costType, description: t.description, oneOff: t.oneOff === true }
       const kind = flowKind(t)
       if (kind === '수입') out.push({ ...base, kind: '수입' })
-      else if (kind === '저축') out.push({ ...base, kind: '저축' })
+      else if (kind === '저축') out.push({ ...base, amount: savingsAmountOf(t), kind: '저축' }) // 저축 인출은 음수 — 저축 합계에서 빠진다
       else if (kind === '지출' && !isExcluded(t)) {
         out.push({ ...base, kind: '지출' })
         if (isSavingsFlow(t)) out.push({ ...base, kind: '저축' }) // 저축 태그 결제수단: 지출에도 남고 저축으로도 센다 (대시보드와 동일)

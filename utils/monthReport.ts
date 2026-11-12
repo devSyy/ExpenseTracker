@@ -217,7 +217,9 @@ export function buildReport(txs: ReportTx[], y: number, m: number, monthlyGoal =
     const overBudget = categories.filter((c) => c.budget !== null && c.amount > c.budget)
     if (overBudget.length) ins.push(`예산을 넘긴 카테고리: ${overBudget.slice(0, 3).map((c) => `'${c.name}' ${won(c.amount - c.budget!)} 초과`).join(', ')}${overBudget.length > 3 ? ` 외 ${overBudget.length - 3}개` : ''}.`)
     if (categories[0] && current.expense > 0) ins.push(`'${categories[0].name}'이(가) 지출의 ${pct(categories[0].share * 100)}로 가장 큽니다.`)
-    if (current.savingsRate !== null) ins.push(`저축률 ${pct(current.savingsRate * 100)} (수입 ${won(current.income)} 중 ${won(current.savings)} 저축).`)
+    // 저축 인출이 납입보다 크면 순저축이 음수다 — '저축'이 아니라 꺼낸 금액으로 적는다
+    if (current.savings < 0) ins.push(`저축에서 ${won(-current.savings)}을 꺼냈습니다 (납입보다 인출이 많은 달).`)
+    else if (current.savingsRate !== null) ins.push(`저축률 ${pct(current.savingsRate * 100)} (수입 ${won(current.income)} 중 ${won(current.savings)} 저축).`)
     else if (current.income === 0 && current.expense > 0) ins.push('이 달 수입 기록이 없어 저축률은 계산하지 않았습니다.')
     if (current.net < 0) ins.push(`수입보다 지출이 ${won(current.net)} 많았습니다.`)
     if (peakDay) ins.push(`지출이 가장 컸던 날은 ${m}월 ${(peakDay as { day: number }).day}일 (${won((peakDay as { amount: number }).amount)}).`)
@@ -236,8 +238,8 @@ export function buildReport(txs: ReportTx[], y: number, m: number, monthlyGoal =
 export function reportToText(r: MonthReport): string {
   const L: string[] = []
   L.push(`[${r.y}년 ${r.m}월 마감 리포트]`)
-  L.push(`수입 ${won(r.current.income)} / 지출 ${won(r.current.expense)} / 저축 ${won(r.current.savings)} / 순수입 ${r.current.net < 0 ? '-' : ''}${won(r.current.net)}`)
-  if (r.current.savingsRate !== null) L.push(`저축률 ${pct(r.current.savingsRate * 100)}`)
+  L.push(`수입 ${won(r.current.income)} / 지출 ${won(r.current.expense)} / 저축 ${r.current.savings < 0 ? '-' : ''}${won(r.current.savings)} / 순수입 ${r.current.net < 0 ? '-' : ''}${won(r.current.net)}`)
+  if (r.current.savingsRate !== null) L.push(`저축률 ${r.current.savingsRate < 0 ? '-' : ''}${pct(r.current.savingsRate * 100)}`)
   L.push(`데이터 완결성: ${r.completeness.message}`)
   L.push('')
   L.push('카테고리 TOP5')

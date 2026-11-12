@@ -28,6 +28,7 @@ import {
   type ColumnKey,
   type StatusFilter
 } from '~/utils/txTable'
+import { parseCategoryOption, withdrawOptionValue } from '~/utils/savingsWithdrawal'
 import { txTableViewRepo, VISIBLE_ROW_OPTIONS, type VisibleRows } from '~/repositories'
 
 const {
@@ -52,6 +53,8 @@ const {
   mappedCategoryOf,
   countRelated,
   updateCategoryScoped,
+  setSavingsWithdrawal,
+  isSavingsWithdrawal,
   addTransaction,
   updateTransaction,
   saveToStorage,
@@ -632,11 +635,44 @@ const pendingCategory = ref<PendingCategoryEdit | null>(null)
  */
 const selectRev = ref(0)
 
-function onChangeCategory(id: string, value: string) {
+/** 카테고리 select의 현재 값 — 저축 인출 거래는 '저축 인출' 그룹의 option을 가리킨다 */
+function categoryOptionValue(t: Transaction): string {
+  return isSavingsWithdrawal(t) ? withdrawOptionValue(t.category) : t.category
+}
+
+/**
+ * 저축 인출 지정/해제 — 항상 이 거래 1건만 (관련 거래 일괄 적용 없음, useExpenses.setSavingsWithdrawal 참고).
+ * 같은 카테고리의 납입 ↔ 인출 전환도 여기로 온다 (카테고리 값이 같아 일반 변경 경로로는 '변경 없음'이 된다).
+ */
+function applyWithdrawal(id: string, category: string, on: boolean) {
+  pendingCategory.value = null
+  const r = setSavingsWithdrawal(id, category, on)
+  selectRev.value++
+  if (!r.ok) {
+    flashMsg(`저축 인출 지정 실패: ${r.reason ?? '알 수 없는 오류'}`)
+    return
+  }
+  if (!r.changed) return
+  flashMsg(withBackupHint(on
+    ? `저축 인출로 지정 · ${category} (1건) — 저축 합계에서 뺍니다`
+    : `저축 인출 해제 · ${category} (1건)`))
+}
+
+function onChangeCategory(id: string, rawValue: string) {
   const tx = transactions.value.find((t) => t.id === id)
   if (!tx) {
     selectRev.value++
     flashMsg('거래를 찾을 수 없습니다.')
+    return
+  }
+  const { category: value, withdrawal } = parseCategoryOption(rawValue)
+  if (withdrawal) {
+    applyWithdrawal(id, value, true)
+    return
+  }
+  // 인출 거래를 같은 카테고리의 일반 저축(납입)으로 되돌리는 경우
+  if (value && value === tx.category && isSavingsWithdrawal(tx)) {
+    applyWithdrawal(id, value, false)
     return
   }
   if (!value || value === tx.category) {
@@ -1531,6 +1567,11 @@ function saveMetaNote(v: string) {
                     title="계좌이체입니다 — 내 통장 간 이동이라 수입·지출 어느 합계에도 반영되지 않습니다"
                   >이체</span>
                   <span
+                    v-else-if="isSavingsWithdrawal(t)"
+                    class="tx-badge tx-badge-withdraw"
+                    :title="`저축 인출입니다 — '${t.category}' 저축 합계에서 이 금액을 뺍니다 (수입·지출 합계에는 반영되지 않습니다)`"
+                  >인출</span>
+                  <span
                     v-else-if="isSavingsCategory(t.category)"
                     class="tx-badge tx-badge-savings"
                     title="저축 카테고리입니다 — 수입·지출 어느 합계에도 반영되지 않습니다"
@@ -1575,16 +1616,16 @@ function saveMetaNote(v: string) {
             <!-- 카테고리: 인라인 select (chip 스타일) — 숨김 항목은 옵션에서 제외하되 현재값은 보존 -->
             <td v-if="showCol('category')" class="py-2 pr-3">
               <select
-                :key="`${t.id}:${t.category}:${selectRev}`"
+                :key="`${t.id}:${categoryOptionValue(t)}:${selectRev}`"
                 :class="[
                   'cell-select bg-slate-100 text-slate-700',
                   pendingCategory && pendingCategory.field === 'category' && pendingCategory.id === t.id ? 'cell-select-pending' : ''
                 ]"
-                :value="pendingCategory && pendingCategory.field === 'category' && pendingCategory.id === t.id ? pendingCategory.value : t.category"
+                :value="pendingCategory && pendingCategory.field === 'category' && pendingCategory.id === t.id ? pendingCategory.value : categoryOptionValue(t)"
                 @change="onChangeCategory(t.id, ($event.target as HTMLSelectElement).value)"
               >
-                <option v-if="!visibleCategoryNames.includes(t.category)" :value="t.category">
-                  {{ catLabel(t.category) }} (숨김/외부)
+                <option v-if="!visibleCategoryNames.includes(t.category)" :value="categoryOptionValue(t)">
+                  {{ catLabel(t.category) }}{{ isSavingsWithdrawal(t) ? ' 인출' : '' }} (숨김/외부)
                 </option>
                 <optgroup label="지출">
                   <option v-for="c in visibleExpenseCategoryNames" :key="`e-${c}`" :value="c">{{ catLabel(c) }}</option>
@@ -1597,6 +1638,10 @@ function saveMetaNote(v: string) {
                 </optgroup>
                 <optgroup v-if="visibleSavingsCategoryNames.length > 0" label="저축">
                   <option v-for="c in visibleSavingsCategoryNames" :key="`s-${c}`" :value="c">{{ catLabel(c) }}</option>
+                </optgroup>
+                <!-- 저축 인출: 같은 저축 카테고리를 한 번 더 보여 준다 — 고르면 이 거래 1건이 그 카테고리의 저축 합계에서 빠진다 -->
+                <optgroup v-if="visibleSavingsCategoryNames.length > 0" label="저축 인출">
+                  <option v-for="c in visibleSavingsCategoryNames" :key="`w-${c}`" :value="withdrawOptionValue(c)">{{ c }} 인출</option>
                 </optgroup>
                 <optgroup v-if="visibleChargeCategoryNames.length > 0" label="충전">
                   <option v-for="c in visibleChargeCategoryNames" :key="`c-${c}`" :value="c">{{ catLabel(c) }}</option>
@@ -2395,6 +2440,10 @@ function saveMetaNote(v: string) {
 .tx-badge-savings {
   background: rgb(204 251 241);
   color: rgb(15 118 110);
+}
+.tx-badge-withdraw {
+  background: rgb(254 243 199);
+  color: rgb(146 64 14);
 }
 .tx-badge-charge {
   background: rgb(224 242 254);

@@ -61,6 +61,11 @@ const periodHasData = computed(() => filteredAll.value.length > 0)
 const totalIncome = computed(() => incomeGroups.value.reduce((s, g) => s + g.amount, 0))
 const totalExpense = computed(() => expenseGroups.value.reduce((s, g) => s + g.amount, 0))
 const totalSavings = computed(() => savingsGroups.value.reduce((s, g) => s + g.amount, 0))
+// 흐름도는 음수 띠를 그릴 수 없다 — 순저축이 양수인 카테고리만 그리고, 순인출 카테고리의 합은 '저축 인출' 노드로 보탠다
+const savingsPositive = computed<Group[]>(() => savingsGroups.value.filter((g) => g.amount > 0))
+const savingsIn = computed(() => savingsPositive.value.reduce((s, g) => s + g.amount, 0))
+/** 순인출 카테고리의 인출액 합 (양수) */
+const withdrawnTotal = computed(() => savingsGroups.value.reduce((s, g) => s + Math.max(0, -g.amount), 0))
 const net = computed(() => totalIncome.value - totalExpense.value)
 // 수입으로 채우지 못한 지출·저축 — 샌키에서 회색 띠(수입 초과 지출)로 합류시킨다
 const deficit = computed(() => (totalIncome.value > 0 ? flow.allocation.value.shortfallOut + flow.allocation.value.shortfallSav : 0))
@@ -74,9 +79,10 @@ const savingsPct = computed(() => (totalIncome.value > 0 ? (totalSavings.value /
 // ── 구성 막대 (수입·지출·저축 구성 패널) ──
 interface Bar { name: string; amount: number; share: number; pct: number; count: number; top: FlowTx[]; detail?: Group[] }
 function toBars(groups: Group[]): Bar[] {
-  const max = Math.max(...groups.map((g) => g.amount), 1)
+  // 저축 구성은 인출이 납입보다 큰 카테고리가 음수로 온다 — 막대 길이는 크기(절대값)로 재고 색으로 구분한다
+  const max = Math.max(...groups.map((g) => Math.abs(g.amount)), 1)
   return groups.map((g) => ({
-    name: g.category, amount: g.amount, share: g.share, pct: (g.amount / max) * 100,
+    name: g.category, amount: g.amount, share: g.share, pct: (Math.abs(g.amount) / max) * 100,
     count: g.count ?? 0, top: g.top ?? [], detail: g.detail
   }))
 }
@@ -115,6 +121,7 @@ const TOTAL_OUT = '__total_out__'
 const TOTAL_SAV = '__total_sav__'
 const DEFICIT = '__deficit__'
 const REMAIN = '__remain__'
+const WITHDRAW = '__withdraw__'
 
 function shade(hue: number, sat: number, base: number, step: number, i: number, n: number): string {
   const t = n <= 1 ? 0 : i / (n - 1)
@@ -126,8 +133,9 @@ const meta = computed<Record<string, NodeMeta>>(() => {
   const m: Record<string, NodeMeta> = {}
   incomeGroups.value.forEach((g) => { m['in:' + g.category] = { label: g.category, amount: g.amount, share: g.share, kind: 'in' } })
   expenseGroups.value.forEach((g) => { m['out:' + g.category] = { label: g.category, amount: g.amount, share: g.share, kind: 'out' } })
-  savingsGroups.value.forEach((g) => { m['sav:' + g.category] = { label: g.category, amount: g.amount, share: g.share, kind: 'sav' } })
+  savingsPositive.value.forEach((g) => { m['sav:' + g.category] = { label: g.category, amount: g.amount, share: g.share, kind: 'sav' } })
   m[TOTAL_SAV] = { label: '총저축', amount: totalSavings.value, share: null, kind: 'total' }
+  m[WITHDRAW] = { label: '저축 인출', amount: withdrawnTotal.value, share: null, kind: 'def' }
   m[REMAIN] = { label: '남은 금액', amount: remainFromIn.value, share: totalIncome.value > 0 ? remainFromIn.value / totalIncome.value : null, kind: 'rem' }
   m[DEFICIT] = { label: '수입 초과 지출', amount: deficit.value, share: null, kind: 'def' }
   m[TOTAL_IN] = { label: '총수입', amount: totalIncome.value, share: null, kind: 'total' }
@@ -157,9 +165,19 @@ const sankeyData = computed(() => {
   if (hasIncome && al.outFromIn > 0) {
     links.push({ source: TOTAL_IN, target: TOTAL_OUT, value: al.outFromIn, lineStyle: { color: '#fb7185', opacity: 0.35 } })
   }
-  if (hasIncome && totalSavings.value > 0) {
+  // 총저축 노드는 납입이 있는 카테고리가 하나라도 있으면 그린다 (순저축이 0 이하여도 카테고리 띠의 출발점이 필요하다)
+  const sG = savingsPositive.value
+  const hasSav = sG.length > 0
+  if (hasSav) {
     nodes.push({ name: TOTAL_SAV, depth: 2, itemStyle: { color: '#0f766e' } })
-    if (al.savFromIn > 0) links.push({ source: TOTAL_IN, target: TOTAL_SAV, value: al.savFromIn, lineStyle: { color: '#5eead4', opacity: 0.6 } })
+    if (hasIncome && al.savFromIn > 0) links.push({ source: TOTAL_IN, target: TOTAL_SAV, value: al.savFromIn, lineStyle: { color: '#5eead4', opacity: 0.6 } })
+    // 다른 저축 카테고리에서 꺼낸 돈 — 총저축(순액)과 카테고리 띠 합계의 차이를 메워 들어오는 양 = 나가는 양을 맞춘다
+    const fromWithdraw = Math.min(withdrawnTotal.value, savingsIn.value)
+    // 수입이 없으면 왼쪽 열을 당겨 쓰므로(shift) 가운데 열 노드를 둘 자리가 없다 — 그때는 생략한다
+    if (hasIncome && fromWithdraw > 0) {
+      nodes.push({ name: WITHDRAW, depth: 1, itemStyle: { color: '#d97706' }, label: { position: 'bottom', distance: 6 } })
+      links.push({ source: WITHDRAW, target: TOTAL_SAV, value: fromWithdraw, lineStyle: { color: '#fbbf24', opacity: 0.45 } })
+    }
   }
   if (hasIncome && al.remainFromIn > 0) {
     nodes.push({ name: REMAIN, depth: 2, itemStyle: { color: '#94a3b8' } })
@@ -168,16 +186,14 @@ const sankeyData = computed(() => {
   if (deficit.value > 0) {
     nodes.push({ name: DEFICIT, depth: 1, itemStyle: { color: '#94a3b8' }, label: { position: 'bottom', distance: 6 } })
     if (al.shortfallOut > 0) links.push({ source: DEFICIT, target: TOTAL_OUT, value: al.shortfallOut, lineStyle: { color: '#94a3b8', opacity: 0.4 } })
-    if (al.shortfallSav > 0) links.push({ source: DEFICIT, target: TOTAL_SAV, value: al.shortfallSav, lineStyle: { color: '#94a3b8', opacity: 0.4 } })
+    if (hasSav && al.shortfallSav > 0) links.push({ source: DEFICIT, target: TOTAL_SAV, value: al.shortfallSav, lineStyle: { color: '#94a3b8', opacity: 0.4 } })
   }
   outG.forEach((g, i) => {
     const color = shade(0, 78, 60, 15, i, outG.length)
     nodes.push({ name: 'out:' + g.category, depth: 3, itemStyle: { color } })
     links.push({ source: TOTAL_OUT, target: 'out:' + g.category, value: g.amount, lineStyle: { color, opacity: 0.5 } })
   })
-  // 저축 카테고리 (총저축 → 카테고리). 총수입이 없으면 총저축 노드를 직접 만든다.
-  const sG = savingsGroups.value
-  if (sG.length > 0 && !(totalIncome.value > 0)) nodes.push({ name: TOTAL_SAV, depth: 2, itemStyle: { color: '#0f766e' } })
+  // 저축 카테고리 (총저축 → 카테고리) — 순저축이 양수인 카테고리만
   sG.forEach((g, i) => {
     const color = shade(174, 70, 32, 18, i, sG.length)
     nodes.push({ name: 'sav:' + g.category, depth: 3, itemStyle: { color } })
@@ -300,11 +316,11 @@ function buildOption() {
   }
 }
 
-const hasChart = computed(() => periodHasData.value && (incomeGroups.value.length > 0 || expenseGroups.value.length > 0 || savingsGroups.value.length > 0))
+const hasChart = computed(() => periodHasData.value && (incomeGroups.value.length > 0 || expenseGroups.value.length > 0 || savingsPositive.value.length > 0))
 // 노드 수에 맞춰 높이를 키워 라벨이 겹치지 않게 한다 (좁은 화면에서는 가로 스크롤 없이 세로로 늘어난다)
 // 상·하한을 두어 데이터가 많아도 화면을 과하게 차지하지 않는다.
 const chartHeight = computed(() => {
-  const rows = Math.max(incomeGroups.value.length, expenseGroups.value.length + savingsGroups.value.length)
+  const rows = Math.max(incomeGroups.value.length, expenseGroups.value.length + savingsPositive.value.length)
   // 모바일은 폭 대신 세로로 늘린다 — 오른쪽(지출·저축) 범주가 많으면 범주마다 띠 두께가 보이도록
   // 간격(NODE_GAP_NARROW)에 띠 몫(ROW_BAND_NARROW)을 더한 만큼 키운다
   if (narrow.value) return Math.min(900, Math.max(360, rows * (NODE_GAP_NARROW + ROW_BAND_NARROW) + 140))
@@ -372,13 +388,16 @@ function escapeHtml(s: string): string {
 }
 // ₩1,000,000 형식
 function fmtKRW(n: number): string {
-  return '₩' + Math.round(n).toLocaleString('ko-KR')
+  // 음수(저축 인출이 납입보다 큰 경우)는 부호를 통화 기호 앞에 둔다: −₩1,000
+  const r = Math.round(n)
+  return (r < 0 ? '−₩' : '₩') + Math.abs(r).toLocaleString('ko-KR')
 }
 // 모바일 샌키 라벨용 짧은 금액: ₩8,500 / ₩1,907.8만 / ₩1.23억
 function fmtKRWShort(n: number): string {
   const a = Math.abs(n)
-  if (a >= 1e8) return '₩' + (n / 1e8).toLocaleString('ko-KR', { maximumFractionDigits: 2 }) + '억'
-  if (a >= 1e4) return '₩' + (n / 1e4).toLocaleString('ko-KR', { maximumFractionDigits: 1 }) + '만'
+  const sign = n < 0 ? '−₩' : '₩'
+  if (a >= 1e8) return sign + (a / 1e8).toLocaleString('ko-KR', { maximumFractionDigits: 2 }) + '억'
+  if (a >= 1e4) return sign + (a / 1e4).toLocaleString('ko-KR', { maximumFractionDigits: 1 }) + '만'
   return fmtKRW(n)
 }
 function fmtPct(n: number): string {
@@ -485,6 +504,7 @@ function pickTx(id: string) {
         띠 두께는 금액에 비례합니다.
         회색은 수입 중 남은 금액입니다.
         <template v-if="deficit > 0">수입으로 채우지 못한 지출·저축({{ fmtKRW(deficit) }})은 '수입 초과 지출'로 이어집니다.</template>
+        <template v-if="withdrawnTotal > 0">인출이 납입보다 많은 저축 카테고리({{ fmtKRW(withdrawnTotal) }})는 띠로 그리지 않고 아래 저축 구성에 음수로 표시합니다.</template>
         위 필터바에서 연도/월을 지정하면 즉시 반영됩니다.
       </p>
     </div>
@@ -497,21 +517,21 @@ function pickTx(id: string) {
           <div v-for="b in p.bars" :key="b.name"
                class="group relative grid grid-cols-[5.5rem_1fr_auto] items-center gap-2.5 rounded-md cursor-default outline-none focus-visible:ring-2 focus-visible:ring-slate-300"
                tabindex="0"
-               :aria-label="`${b.name} ${fmtKRW(b.amount)} · ${p.title}의 ${fmtPct(b.share)} · ${b.count}건`"
+               :aria-label="`${b.name} ${fmtKRW(b.amount)} · ${b.amount < 0 ? '순인출' : `${p.title}의 ${fmtPct(b.share)}`} · ${b.count}건`"
                @click="toggleDetail(p.key + ':' + b.name)"
                @focusout="onRowBlur($event, p.key + ':' + b.name)"
                @keydown.esc="openDetail = null; ($event.currentTarget as HTMLElement).blur()">
             <div class="min-w-0">
               <div class="text-sm font-medium text-slate-800 truncate">{{ b.name }}</div>
-              <div class="text-[11px] text-slate-500">{{ fmtPct(b.share) }}</div>
+              <div class="text-[11px] text-slate-500">{{ b.amount < 0 ? '순인출' : fmtPct(b.share) }}</div>
             </div>
             <div :class="['h-4 rounded-md', p.track]">
               <div
-                :class="['h-4 rounded-md min-w-[4px]', p.fill, p.key === 'out' && b.name === OTHER_LABEL ? 'opacity-50' : '']"
+                :class="['h-4 rounded-md', b.amount === 0 ? '' : 'min-w-[4px]', b.amount < 0 ? 'bg-amber-500' : p.fill, p.key === 'out' && b.name === OTHER_LABEL ? 'opacity-50' : '']"
                 :style="{ width: b.pct + '%' }"
               ></div>
             </div>
-            <div class="text-sm font-bold text-slate-800 tabular-nums text-right">{{ fmtKRW(b.amount) }}</div>
+            <div :class="['text-sm font-bold tabular-nums text-right', b.amount < 0 ? 'text-amber-700' : 'text-slate-800']">{{ fmtKRW(b.amount) }}</div>
             <!-- 항목 상세 — 금액·비중·건수·상위 거래, 기타는 합쳐진 카테고리까지
                  (위쪽으로 띄워 카드의 overflow에 잘리지 않게 한다) -->
             <div :class="['hidden [@media(hover:hover)]:group-hover:block group-focus-visible:block absolute right-0 bottom-full z-30 pb-1',
@@ -520,7 +540,7 @@ function pickTx(id: string) {
               <div class="w-72 max-w-[calc(100vw-2rem)] max-h-80 overflow-y-auto rounded-lg bg-white shadow-lg ring-1 ring-slate-200 p-3 text-left">
                 <div class="flex items-baseline justify-between gap-3">
                   <span :class="['text-sm font-bold truncate', p.head]">{{ b.name }}</span>
-                  <span class="text-[11px] text-slate-500 shrink-0">{{ p.title }}의 {{ fmtPct(b.share) }}</span>
+                  <span class="text-[11px] text-slate-500 shrink-0">{{ b.amount < 0 ? '납입보다 인출이 많음' : `${p.title}의 ${fmtPct(b.share)}` }}</span>
                 </div>
                 <div class="mt-1 flex items-baseline justify-between gap-3">
                   <span class="text-base font-bold text-slate-900 tabular-nums">{{ fmtKRW(b.amount) }}</span>

@@ -242,6 +242,12 @@ export interface Transaction {
    */
   negativeAmount?: boolean
   /**
+   * **저축 인출** — 저축 유형 카테고리에서 모은 돈을 꺼낸 거래. 거래내역의 '저축 인출' 그룹에서 사용자가 지정한다.
+   * 카테고리는 그대로 두고(예: '정기적금') 저축 합계에서 이 금액을 뺀다. 수입·지출 합계에는 들어가지 않는다.
+   * 카테고리 유형이 저축일 때만 의미가 있고(useExpenses.isSavingsWithdrawal), 카테고리를 바꾸면 풀린다.
+   */
+  savingsWithdrawal?: boolean
+  /**
    * **환불로 분류된 거래**인지.
    * 음수라고 무조건 true가 아니다 — 유형이 지출이고, 같은 금액의 양수 지출 거래가
    * 짝으로 존재할 때만 true가 되며 그때 카테고리가 REFUND_CATEGORY('환불')로 바뀐다.

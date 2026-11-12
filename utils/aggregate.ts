@@ -133,10 +133,12 @@ export interface SavingsSummary {
 
 export function computeSavings(
   savingsTx: Transaction[],
-  rangeMonthLabels: Iterable<string>
+  rangeMonthLabels: Iterable<string>,
+  /** 저축 합계에 더할 금액 — 저축 인출은 음수로 넘긴다 (기본: 거래 금액 그대로) */
+  amountOf: (t: Transaction) => number = (t) => Number(t.amount) || 0
 ): SavingsSummary {
   let total = 0
-  for (const t of savingsTx) total += Number(t.amount) || 0
+  for (const t of savingsTx) total += amountOf(t)
   // 월 환산의 분모는 **전체 필터 범위의 개월 수**다.
   // 저축이 있었던 달만 세면 "한 달만 저축해도 월 저축액이 그 금액"이 되어 과대평가된다.
   const allMonths = new Set(rangeMonthLabels)
