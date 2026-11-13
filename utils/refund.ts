@@ -352,36 +352,154 @@ function classifyTypedRefunds(
     .sort((a, b) => a.t.date.getTime() - b.t.date.getTime())
 
   const refunded = new Map<number, Transaction>()
-  const originPeer = new Map<number, string>()   // 결제 행 인덱스 → 환불 행 id
-  for (const { t, i, kind } of deposits) {
+  const originPeer = new Map<number, string[]>()   // 결제 행 인덱스 → 환불 행 id (나눠서 받은 환불이면 여러 개)
+  const link = (origin: number, parts: number[]) => {
+    consumed.add(origin); origins.add(origin)
+    originPeer.set(origin, parts.map((i) => txs[i]!.id))
+    for (const i of parts) refunded.set(i, { ...refunded.get(i)!, refundPeer: txs[origin]!.id })
+  }
+  /** 같은 금액의 미사용 결제 중 짝 — 결제수단이 같은 것, 그다음 날짜가 가까운 것 */
+  const pickOne = (t: Transaction, sameShop: boolean): number | null => {
     const time = t.date.getTime()
-    const cands = (pool.get(amountKey(t.amount)) ?? []).filter((j) =>
-      !consumed.has(j) && txs[j]!.date.getTime() <= time && (kind !== 'paired' || sameMerchant(txs[j]!.description, t.description)))
-    if (kind === 'paired' && cands.length === 0) continue   // 짝 없는 일반 입금은 환불이 아니다
     let pick: number | null = null
     let best: [number, number] = [2, Infinity]   // [결제수단 불일치 여부, 날짜 간격]
-    for (const j of cands) {
+    for (const j of pool.get(amountKey(t.amount)) ?? []) {
       const c = txs[j]!
+      if (consumed.has(j) || c.date.getTime() > time) continue
+      if (sameShop && !sameMerchant(c.description, t.description)) continue
       const score: [number, number] = [c.paymentMethod === t.paymentMethod ? 0 : 1, time - c.date.getTime()]
       if (score[0] < best[0] || (score[0] === best[0] && score[1] < best[1])) { best = score; pick = j }
     }
-    if (pick !== null) { consumed.add(pick); origins.add(pick); originPeer.set(pick, t.id) }
+    return pick
+  }
+
+  // ① 같은 가맹점·같은 금액의 결제와 1:1로 짝짓는다 ('paired' 입금은 여기서 짝이 없으면 환불이 아니다)
+  const later: number[] = []   // 같은 가맹점 결제를 못 찾은 환불 행 ('always'만)
+  for (const { t, i, kind } of deposits) {
+    const pick = pickOne(t, true)
+    if (pick === null && kind === 'paired') continue   // 짝 없는 일반 입금은 환불이 아니다
     const original = t.category
     const note = original && original !== REFUND_CATEGORY
       ? [t.note, `원본 카테고리: ${original}`].filter(Boolean).join(' / ')
       : t.note
-    refunded.set(i, {
-      ...t, refund: true, refundPair: 'deposit', category: REFUND_CATEGORY, note,
-      ...(pick !== null ? { refundPeer: txs[pick]!.id } : {})
-    })
+    refunded.set(i, { ...t, refund: true, refundPair: 'deposit', category: REFUND_CATEGORY, note })
+    if (pick !== null) link(pick, [i])
+    else later.push(i)
+  }
+  // ② 나눠서 받은 환불 — 남은 환불 여러 건의 합이 같은 가맹점 결제 1건과 같으면 그 결제와 짝짓는다
+  const split = matchSplitRefunds(txs, later, pool, consumed)
+  const splitParts = new Set<number>()
+  for (const [origin, parts] of split) { link(origin, parts); parts.forEach((i) => splitParts.add(i)) }
+  // ③ 그래도 남은 환불은 종전처럼 금액만 같은 결제와 짝짓는다 (가맹점 표기가 결제와 다른 환불 — 예: 간편결제 경유)
+  for (const i of later) {
+    if (splitParts.has(i)) continue
+    const pick = pickOne(txs[i]!, false)
+    if (pick !== null) link(pick, [i])
   }
 
   const out = txs.map((t, i) => {
     const r = refunded.get(i)
     if (r) return r
-    return origins.has(i) ? { ...t, refundPair: 'origin' as const, refundPeer: originPeer.get(i)! } : t
+    if (!origins.has(i)) return t
+    const peers = originPeer.get(i)!
+    return { ...t, refundPair: 'origin' as const, refundPeer: peers[0]!, ...(peers.length > 1 ? { refundPeers: peers } : {}) }
   })
   return { transactions: out, result: { refundCount: refunded.size, unmatchedNegativeCount: 0 } }
+}
+
+/** 나눠서 받은 환불 한 묶음의 최대 건수 */
+const SPLIT_MAX_PARTS = 4
+/** 한 묶음의 환불이 흩어져 있을 수 있는 최대 기간(일) — 첫 환불부터 */
+const SPLIT_SPAN_DAYS = 31
+/** 결제부터 첫 환불까지 허용하는 최대 기간(일) */
+const SPLIT_LOOKBACK_DAYS = 120
+const DAY_MS = 86_400_000
+
+/**
+ * 나눠서 받은 환불을 원래 결제와 짝짓는다. 반환: 결제 행 인덱스 → 환불 행 인덱스들.
+ *
+ * 결제 1건을 여러 번에 나눠 환불받으면(예: 기차표 62,700원 → 30,500원 + 32,200원) 금액이 같은 결제가 없어
+ * 1:1 짝짓기에서 빠지고, 원래 결제가 지출에 그대로 남는다. 원래 결제 행은 금액 전체가 상계되므로
+ * **환불 합계가 결제 금액과 정확히 같을 때만** 짝짓는다 (일부만 환불받은 결제는 그대로 둔다).
+ *
+ * 잘못 짝짓지 않도록 조건을 좁게 둔다:
+ *  - 같은 결제수단·같은 가맹점(merchantKey)의 환불끼리만 묶는다 — 간편결제 내역과 카드 내역에 같은 환불이
+ *    두 번 기록돼 있어도 결제수단이 다른 쪽은 섞이지 않으므로, 결제 하나가 두 번 상계되지 않는다
+ *  - 결제도 같은 결제수단·같은 가맹점이고, 첫 환불일 이전(같은 날 포함) SPLIT_LOOKBACK_DAYS 안이어야 한다
+ *  - 한 묶음은 2~SPLIT_MAX_PARTS건, 첫 환불부터 SPLIT_SPAN_DAYS 안
+ * 후보가 여러 개면 건수가 적은 묶음, 그다음 결제일이 가장 가까운 것을 고른다.
+ */
+function matchSplitRefunds(
+  txs: Transaction[],
+  unmatched: number[],
+  pool: Map<number, number[]>,
+  consumed: Set<number>
+): Map<number, number[]> {
+  const result = new Map<number, number[]>()
+  const groups = new Map<string, number[]>()
+  for (const i of unmatched) {
+    const t = txs[i]!
+    const mk = merchantKey(t.description)
+    if (mk.length < 2) continue
+    const k = `${t.paymentMethod}\u0001${mk}`
+    const list = groups.get(k)
+    if (list) list.push(i)
+    else groups.set(k, [i])
+  }
+  const timeOf = (i: number) => txs[i]!.date.getTime()
+
+  for (const list of groups.values()) {
+    if (list.length < 2) continue
+    list.sort((a, b) => timeOf(a) - timeOf(b))
+    const used = new Set<number>()
+    for (let a = 0; a < list.length; a++) {
+      const anchor = list[a]!
+      if (used.has(anchor)) continue
+      const start = timeOf(anchor)
+      // 첫 환불(anchor) 뒤 기간 안의 다른 환불 — 조합 폭발을 막기 위해 가까운 7건까지만
+      const rest = list.slice(a + 1).filter((j) => !used.has(j) && timeOf(j) - start <= SPLIT_SPAN_DAYS * DAY_MS).slice(0, 7)
+      const found = bestSplit(txs, anchor, rest, pool, consumed)
+      if (!found) continue
+      consumed.add(found.origin)
+      for (const i of found.parts) used.add(i)
+      result.set(found.origin, found.parts)
+    }
+  }
+  return result
+}
+
+/** anchor를 포함하는 2~SPLIT_MAX_PARTS건 조합 중 합이 결제 1건과 같은 것 (건수 적은 것 → 결제일 가까운 것 우선) */
+function bestSplit(
+  txs: Transaction[],
+  anchor: number,
+  rest: number[],
+  pool: Map<number, number[]>,
+  consumed: Set<number>
+): { origin: number; parts: number[] } | null {
+  const a = txs[anchor]!
+  const start = a.date.getTime()
+  for (let size = 2; size <= SPLIT_MAX_PARTS; size++) {
+    let best = null as { origin: number; parts: number[]; gap: number } | null
+    const pick = (from: number, chosen: number[]) => {
+      if (chosen.length === size - 1) {
+        const parts = [anchor, ...chosen]
+        const sum = parts.reduce((s, i) => s + amountKey(txs[i]!.amount), 0)
+        for (const j of pool.get(sum) ?? []) {
+          if (consumed.has(j)) continue
+          const p = txs[j]!
+          const gap = start - p.date.getTime()
+          if (gap < 0 || gap > SPLIT_LOOKBACK_DAYS * DAY_MS) continue
+          if (p.paymentMethod !== a.paymentMethod || !sameMerchant(p.description, a.description)) continue
+          if (!best || gap < best.gap) best = { origin: j, parts, gap }
+        }
+        return
+      }
+      for (let k = from; k < rest.length; k++) pick(k + 1, [...chosen, rest[k]!])
+    }
+    pick(0, [])
+    if (best) return { origin: best.origin, parts: best.parts }
+  }
+  return null
 }
 
 // ───────── 짝 표시 정리 ─────────
@@ -441,7 +559,7 @@ const ORIGINAL_NOTE = /(?:^|\s\/\s)원본 카테고리: (.+?)\s*$/
 
 /** 환불 분류를 되돌린 행 — 카테고리는 비고의 원본 카테고리로, 비고의 표시는 지운다 */
 function unclassified(t: Transaction): Transaction {
-  const { refund: _r, refundPair: _p, refundPeer: _q, ...rest } = t
+  const { refund: _r, refundPair: _p, refundPeer: _q, refundPeers: _qs, ...rest } = t
   const out = rest as Transaction
   if (t.refund !== true || t.category !== REFUND_CATEGORY) return out
   const m = ORIGINAL_NOTE.exec(t.note ?? '')
@@ -493,10 +611,12 @@ export function reclassifyRefunds(txs: Transaction[], opts: RefundMatchOptions =
     const now = n.refund === true && n.category === REFUND_CATEGORY
     if (was && !now) unrefunded.push(t.id)
     else if (!was && now) refunded.push(t.id)
-    else if (t.refundPair !== n.refundPair) relinked.push(t.id)
+    // 짝 표시가 바뀐 행 + 짝 없던 환불이 원래 결제를 새로 찾은 행(나눠서 받은 환불 등 — 표시는 그대로 'deposit')
+    else if (t.refundPair !== n.refundPair || (now && !t.refundPeer && !!n.refundPeer)) relinked.push(t.id)
   })
   // 판정 결과가 같은 행은 원래 객체를 그대로 쓴다 (짝 상대 id가 새로 정해진 행만 바꾼다)
-  const sig = (t: Transaction) => [t.category, t.note ?? '', t.refund === true, t.refundPair ?? '', t.refundPeer ?? ''].join('\u0001')
+  const sig = (t: Transaction) =>
+    [t.category, t.note ?? '', t.refund === true, t.refundPair ?? '', t.refundPeer ?? '', (t.refundPeers ?? []).join(',')].join('\u0001')
   let any = false
   const transactions = txs.map((t, i) => {
     if (sig(t) === sig(out[i]!)) return t
@@ -515,23 +635,41 @@ export function reclassifyRefunds(txs: Transaction[], opts: RefundMatchOptions =
  * 바뀐 것이 없으면 입력 배열을 그대로 돌려준다.
  */
 export function unlinkStaleRefunds(txs: Transaction[]): Transaction[] {
-  const ids = new Set(txs.map((t) => t.id))
+  const byId = new Map(txs.map((t) => [t.id, t]))
   const unrefund = new Set<string>()   // refund 까지 지울 행
-  const unpair = new Set<string>()     // refundPair·refundPeer만 지울 행
+  const unpair = new Set<string>()     // refundPair·refundPeer(s)만 지울 행
   for (const t of txs) {
     if (t.refund === true && t.category !== REFUND_CATEGORY) {
       unrefund.add(t.id)
-      if (t.refundPeer) unpair.add(t.refundPeer)
+      unpair.add(t.id)
     }
-    if ((t.refundPair || t.refundPeer) && t.refundPeer && !ids.has(t.refundPeer)) unpair.add(t.id)
+    if ((t.refundPair || t.refundPeer) && peerIdsOf(t).some((p) => !byId.has(p))) unpair.add(t.id)
   }
   if (unrefund.size === 0 && unpair.size === 0) return txs
+  // 짝이 풀린 행의 상대도 함께 푼다. 나눠서 받은 환불은 결제 1건 ↔ 환불 여러 건이라
+  // 한 건만 빠져도 합계가 맞지 않으므로 묶음 전체(결제와 나머지 환불)를 푼다.
+  const queue = [...unpair]
+  while (queue.length > 0) {
+    const t = byId.get(queue.pop()!)
+    if (!t) continue
+    for (const p of peerIdsOf(t)) {
+      if (unpair.has(p) || !byId.has(p)) continue
+      unpair.add(p)
+      queue.push(p)
+    }
+  }
   return txs.map((t) => {
     const dropRefund = unrefund.has(t.id)
     if (!dropRefund && !unpair.has(t.id)) return t
-    const { refundPair: _p, refundPeer: _q, ...rest } = t
+    const { refundPair: _p, refundPeer: _q, refundPeers: _qs, ...rest } = t
     if (!dropRefund) return rest as Transaction
     const { refund: _r, ...plain } = rest
     return plain as Transaction
   })
+}
+
+/** 짝 상대 id 전부 — 나눠서 받은 환불의 원래 결제는 refundPeers, 그 밖에는 refundPeer 하나 */
+function peerIdsOf(t: Transaction): string[] {
+  if (t.refundPeers && t.refundPeers.length > 0) return t.refundPeers
+  return t.refundPeer ? [t.refundPeer] : []
 }

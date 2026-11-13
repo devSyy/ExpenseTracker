@@ -268,6 +268,12 @@ export interface Transaction {
    */
   refundPeer?: string
   /**
+   * **나눠서 받은 환불**의 원래 결제 행에만 있다 — 짝인 환불 행 id 전부 (refundPeer는 그중 첫 번째).
+   * 결제 1건을 여러 번에 나눠 환불받아 환불 합계가 결제 금액과 같을 때 생긴다 (utils/refund.ts matchSplitRefunds).
+   * 환불 행 쪽은 refundPeer로 이 결제를 가리킨다. 한 건이라도 빠지면 묶음 전체의 짝 표시를 푼다.
+   */
+  refundPeers?: string[]
+  /**
    * **업로드 원본 중복 키** — 엑셀 업로드 직후(결제수단 매핑·분류 규칙 적용 전) 값으로 만든 dupKey.
    * 추가 저장이 이 값으로 기존 거래와 비교하므로, 저장 후 내용·결제수단을 고치거나 규칙이 결제수단을 바꿔도
    * 같은 파일을 다시 올렸을 때 중복으로 걸러진다 (utils/dupKey.ts). 구버전·수기 입력 거래에는 없다.

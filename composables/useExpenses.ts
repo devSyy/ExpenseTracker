@@ -1687,7 +1687,8 @@ function saveMemberTransactions(
     if (ruleId) ruleOf.set(id, ruleId)
     // 환불 짝이 가리키는 상대 id도 새 id로 옮긴다 (안 옮기면 짝 정리가 상대를 '삭제됨'으로 보고 표시를 푼다)
     const peer = tx.refundPeer ? newIdOf.get(tx.refundPeer) : undefined
-    return { ...tx, memberId, id, ...(tx.refundPeer ? { refundPeer: peer } : {}) }
+    const peers = tx.refundPeers?.map((p) => newIdOf.get(p)).filter((p): p is string => !!p)
+    return { ...tx, memberId, id, ...(tx.refundPeer ? { refundPeer: peer } : {}), ...(tx.refundPeers ? { refundPeers: peers } : {}) }
   })
 
   let mine: Transaction[]

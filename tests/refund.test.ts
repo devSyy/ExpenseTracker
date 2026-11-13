@@ -300,3 +300,78 @@ test('linkLegacyRefundPeers: 구버전 짝을 금액·날짜로 다시 잇고, �
   const fixed = unlinkStaleRefunds([linked[0]!, { ...linked[1]!, category: '쇼핑' }])
   assert.equal(fixed[0]!.refundPair, undefined)
 })
+
+// ── 나눠서 받은 환불 (타입 열 규약: 음수 = 결제, '지출' 타입 양수 = 환불) ──
+const pay = (date: string, desc: string, amount: number, pm: string) => T(date, desc, -amount, { paymentMethod: pm, category: '교통', fileType: '지출' })
+const back = (date: string, desc: string, amount: number, pm: string) => T(date, desc, amount, { paymentMethod: pm, category: '교통', fileType: '지출', refundDeposit: true })
+
+test('나눠서 받은 환불: 환불 합계가 결제 금액과 같으면 결제 1건과 짝짓는다', () => {
+  const txs = [pay('2026-01-25', '한국철도공사', 62700, '카카오페이'), back('2026-02-15', '한국철도공사', 30500, '카카오페이'), back('2026-02-15', '한국철도공사', 32200, '카카오페이')]
+  const { transactions: out } = classifyRefunds(txs)
+  assert.equal(out[0]!.refundPair, 'origin')
+  assert.deepEqual(out[0]!.refundPeers, [out[1]!.id, out[2]!.id])
+  assert.equal(out[1]!.refundPeer, out[0]!.id)
+  assert.equal(out[2]!.refundPeer, out[0]!.id)
+  assert.equal(out[1]!.refundPair, 'deposit')
+})
+
+test('나눠서 받은 환불: 간편결제·카드에 두 번 기록된 환불은 결제수단이 같은 쪽만 짝짓는다', () => {
+  const txs = [
+    pay('2026-01-25', '한국철도공사', 62700, '카카오페이'),
+    back('2026-02-15', '한국철도공사', 30500, '카카오페이'), back('2026-02-15', '한국철도공사', 32200, '카카오페이'),
+    back('2026-02-20', '한국철도공사_간편', 30500, '삼성카드'), back('2026-02-20', '한국철도공사_간편', 32200, '삼성카드')
+  ]
+  const { transactions: out } = classifyRefunds(txs)
+  assert.equal(out[0]!.refundPeers?.length, 2)
+  assert.equal(out[3]!.refundPeer, undefined)
+  assert.equal(out[4]!.refundPeer, undefined)
+  assert.equal(out[3]!.refund, true) // 짝이 없어도 환불 행은 환불이다
+})
+
+test('나눠서 받은 환불: 일부만 환불·다른 결제수단·다른 가맹점·기간 밖이면 짝짓지 않는다', () => {
+  const cases: Transaction[][] = [
+    [pay('2026-03-01', '쿠팡', 30000, '삼성카드'), back('2026-03-05', '쿠팡', 8000, '삼성카드'), back('2026-03-05', '쿠팡', 11900, '삼성카드')],
+    [pay('2026-03-01', '쿠팡', 19900, '국민카드'), back('2026-03-05', '쿠팡', 8000, '삼성카드'), back('2026-03-05', '쿠팡', 11900, '삼성카드')],
+    [pay('2026-03-01', '무신사', 19900, '삼성카드'), back('2026-03-05', '쿠팡', 8000, '삼성카드'), back('2026-03-05', '쿠팡', 11900, '삼성카드')],
+    [pay('2025-09-01', '쿠팡', 19900, '삼성카드'), back('2026-03-05', '쿠팡', 8000, '삼성카드'), back('2026-03-05', '쿠팡', 11900, '삼성카드')],
+    [pay('2026-03-10', '쿠팡', 19900, '삼성카드'), back('2026-03-05', '쿠팡', 8000, '삼성카드'), back('2026-03-05', '쿠팡', 11900, '삼성카드')]
+  ]
+  for (const txs of cases) assert.equal(classifyRefunds(txs).transactions[0]!.refundPair, undefined)
+})
+
+test('나눠서 받은 환불: 금액이 같은 1:1 짝이 먼저다', () => {
+  const txs = [pay('2026-04-01', '쿠팡', 8000, '삼성카드'), pay('2026-04-02', '쿠팡', 19900, '삼성카드'), back('2026-04-05', '쿠팡', 8000, '삼성카드'), back('2026-04-05', '쿠팡', 11900, '삼성카드')]
+  const { transactions: out } = classifyRefunds(txs)
+  assert.equal(out[2]!.refundPeer, out[0]!.id) // 8,000원 환불은 8,000원 결제와
+  assert.equal(out[1]!.refundPair, undefined)  // 남은 11,900원만으로는 19,900원 결제와 맞지 않는다
+})
+
+test('나눠서 받은 환불: 환불 한 건이 지워지거나 환불에서 빠지면 묶음 전체의 짝 표시를 푼다', () => {
+  const txs = [pay('2026-01-25', '한국철도공사', 62700, '카카오페이'), back('2026-02-15', '한국철도공사', 30500, '카카오페이'), back('2026-02-15', '한국철도공사', 32200, '카카오페이')]
+  const out = classifyRefunds(txs).transactions
+  const deleted = unlinkStaleRefunds([out[0]!, out[2]!])
+  assert.equal(deleted[0]!.refundPair, undefined)
+  assert.equal(deleted[0]!.refundPeers, undefined)
+  assert.equal(deleted[1]!.refundPeer, undefined)
+  assert.equal(deleted[1]!.refund, true) // 환불금은 여전히 쓴 돈이 아니다
+  const moved = unlinkStaleRefunds([out[0]!, { ...out[1]!, category: '교통' }, out[2]!])
+  assert.equal(moved[0]!.refundPair, undefined)
+  assert.equal(moved[1]!.refund, undefined)
+  assert.equal(moved[2]!.refundPeer, undefined)
+})
+
+test('환불 다시 판정: 짝 없던 환불이 나눠서 받은 환불로 짝지어지면 짝 표시 변경에 나온다', () => {
+  const stored = [
+    pay('2026-10-24', '쿠팡(쿠페이)', 19900, '삼성카드'),
+    { ...back('2026-10-25', '쿠팡(쿠페이)', 8000, '삼성카드'), refund: true, refundPair: 'deposit' as const, category: '환불', note: '원본 카테고리: 교통' },
+    { ...back('2026-10-25', '쿠팡(쿠페이)', 11900, '삼성카드'), refund: true, refundPair: 'deposit' as const, category: '환불', note: '원본 카테고리: 교통' }
+  ]
+  const r = reclassifyRefunds(stored)
+  assert.deepEqual(new Set(r.relinked), new Set(stored.map((t) => t.id)))
+  assert.equal(r.refunded.length + r.unrefunded.length, 0)
+  assert.equal(r.transactions[0]!.refundPair, 'origin')
+  assert.equal(r.transactions[1]!.refundPeer, stored[0]!.id)
+  // 다시 돌려도 바뀌는 것이 없다
+  const again = reclassifyRefunds(r.transactions)
+  assert.equal(again.relinked.length + again.refunded.length + again.unrefunded.length, 0)
+})

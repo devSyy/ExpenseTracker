@@ -253,7 +253,12 @@ const refundRows = computed(() => {
     .sort((a, b) => b.before.date.getTime() - a.before.date.getTime())
 })
 const shownRefundRows = computed(() => (showAllRefund.value ? refundRows.value : refundRows.value.slice(0, 50)))
-const pairLabel = (p?: string) => (p === 'origin' ? '원래 결제' : p === 'deposit' ? '환불 입금' : '—')
+/** 짝 표시 — 원래 결제는 나눠서 받은 환불이면 건수를, 환불 입금은 원래 결제를 못 찾았으면 '짝 없음'을 붙인다 */
+const pairLabel = (t: Transaction) => {
+  if (t.refundPair === 'origin') return (t.refundPeers?.length ?? 0) > 1 ? `원래 결제 (나눠서 환불 ${t.refundPeers!.length}건)` : '원래 결제'
+  if (t.refundPair === 'deposit') return t.refundPeer ? '환불 입금' : '환불 입금 (짝 없음)'
+  return t.refund ? '환불 (짝 없음)' : '—'
+}
 
 function applyRefundPlan() {
   const plan = refundPlan.value
@@ -363,7 +368,7 @@ function applyRefundPlan() {
                   <td class="py-1.5 pr-3 text-xs text-slate-500">{{ r.before.paymentMethod }}</td>
                   <td class="py-1.5 pr-3 text-right tabular-nums font-semibold" :class="r.before.negativeAmount ? 'text-rose-600' : 'text-emerald-700'">{{ r.before.negativeAmount ? '-' : '+' }}{{ formatKRW(r.before.amount) }}</td>
                   <td class="py-1.5 pr-3 text-xs whitespace-nowrap">
-                    <template v-if="refundTab === 'relinked'">{{ pairLabel(r.before.refundPair) }} → <b>{{ pairLabel(r.after.refundPair) }}</b> <span class="text-slate-400">({{ r.before.category }})</span></template>
+                    <template v-if="refundTab === 'relinked'">{{ pairLabel(r.before) }} → <b>{{ pairLabel(r.after) }}</b> <span class="text-slate-400">({{ r.before.category }})</span></template>
                     <template v-else>{{ r.before.category }} → <b>{{ r.after.category }}</b></template>
                   </td>
                 </tr>
