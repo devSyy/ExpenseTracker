@@ -14,6 +14,8 @@ const {
   state,
   total,
   breakdown,
+  realEstate,
+  editKeyFor,
   setEntry,
   setBaseDate,
   snapshotCurrent,
@@ -64,8 +66,13 @@ const editNote = ref<string>('')
 // CommaInput이 숫자 외 문자를 걸러낸다 → 음수/소수 입력 자체가 불가능
 const editAmountNum = computed(() => editAmount.value ?? 0)
 
+// 부동산이 주택 메뉴에서 관리 중이면 편집은 '기타 부동산(토지·상가 등)' 금액만 고친다 (editKeyFor)
+const editingManaged = computed(() => editingKey.value === 'realEstate' && realEstate.value.managed)
+/** 편집 중 행의 합계에 더해지는 고정분(주택 시세 합계) */
+const editFixedPart = computed(() => (editingManaged.value ? realEstate.value.housePrice : 0))
+
 function startEditEntry(key: string) {
-  const entry = state.value.entries[key] ?? { amount: 0, note: '' }
+  const entry = state.value.entries[editKeyFor(key)] ?? { amount: 0, note: '' }
   editingKey.value = key
   editAmount.value = entry.amount
   editNote.value = entry.note
@@ -73,7 +80,7 @@ function startEditEntry(key: string) {
 function commitEditEntry() {
   if (!editingKey.value) return
   if (editAmount.value == null) { notify('err', '금액을 입력하세요'); return }
-  setEntry(editingKey.value, editAmountNum.value, editNote.value)
+  setEntry(editKeyFor(editingKey.value), editAmountNum.value, editNote.value)
   editingKey.value = null
   notify('ok', withBackupHint('저장되었습니다'))
 }
@@ -395,8 +402,11 @@ const trendOptions = {
                   <div class="flex items-center">
                     <span class="inline-block w-3 h-3 rounded mr-2.5 flex-shrink-0" :style="{ background: b.color }"></span>
                     <div class="min-w-0">
-                      <div class="font-bold">{{ b.label }}</div>
-                      <div v-if="b.note" class="text-xs text-slate-500 truncate max-w-[220px]">{{ b.note }}</div>
+                      <div class="font-bold">
+                        {{ b.label }}
+                        <NuxtLink v-if="b.managed" to="/housing" class="ml-1 inline-block px-1.5 py-px rounded bg-amber-50 text-amber-800 text-[11px] font-bold align-middle hover:underline" @click.stop>주택 메뉴 연동</NuxtLink>
+                      </div>
+                      <div v-if="b.note" class="text-xs text-slate-500 truncate max-w-[260px]">{{ b.note }}</div>
                     </div>
                   </div>
                 </td>
@@ -423,6 +433,11 @@ const trendOptions = {
                     <span class="inline-block w-3 h-3 rounded mr-2.5 flex-shrink-0" :style="{ background: b.color }"></span>
                     <span class="font-bold">{{ b.label }}</span>
                   </div>
+                  <p v-if="editingManaged" class="text-xs text-slate-600 mb-2 max-w-[280px] leading-relaxed">
+                    주택 {{ realEstate.houseCount }}채 시세 합계 <b class="tabular-nums">{{ fmtKRW(realEstate.housePrice) }}원</b>은 주택 메뉴에서 자동으로 더해져요.
+                    여기에는 <b>토지·상가 등 기타 부동산</b> 금액만 입력하세요.
+                    <template v-if="realEstate.ignoredManual"><br />예전에 직접 입력한 부동산 {{ fmtKRW(realEstate.ignoredManual) }}원은 이중 반영을 막으려고 합계에서 뺐어요.</template>
+                  </p>
                   <input
                     v-model="editNote"
                     type="text"
@@ -444,10 +459,10 @@ const trendOptions = {
                     @keydown.enter="commitEditEntry"
                     @keydown.esc="cancelEditEntry"
                   />
-                  <div class="text-xs text-brand-800 mt-1 tabular-nums">{{ fmtBigKRW(editAmountNum) }}</div>
+                  <div class="text-xs text-brand-800 mt-1 tabular-nums">{{ fmtBigKRW(editAmountNum) }}<template v-if="editingManaged"> · 부동산 합계 {{ fmtBigKRW(editFixedPart + editAmountNum) }}</template></div>
                 </td>
                 <td class="py-3 px-3 text-right text-slate-400 tabular-nums">
-                  {{ total - b.amount + editAmountNum > 0 ? fmtPct(editAmountNum / (total - b.amount + editAmountNum)) : '0.0%' }}
+                  {{ total - b.amount + editFixedPart + editAmountNum > 0 ? fmtPct((editFixedPart + editAmountNum) / (total - b.amount + editFixedPart + editAmountNum)) : '0.0%' }}
                 </td>
                 <td class="py-3 px-3">
                   <div class="flex gap-2 justify-end">

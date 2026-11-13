@@ -2,6 +2,8 @@
 import { computed } from 'vue'
 import { assetsRepo, defaultAssetsState } from '~/repositories/assetsRepository'
 import { localOnly } from '~/utils/syncEngine'
+import { useHousing } from '~/composables/useHousing'
+import { REAL_ESTATE_KEY, editableAssetKey, realEstateView, type RealEstateView } from '~/utils/assetsRealEstate'
 
 export interface AssetCategoryDef {
   key: string
@@ -36,18 +38,36 @@ export interface AssetState {
 
 const state = assetsRepo.state
 
+/** 부동산 — 주택이 등록돼 있으면 주택 시세 합계(+기타 부동산)로 자동 계산 (utils/assetsRealEstate.ts) */
+const realEstate = computed<RealEstateView>(() => {
+  const t = useHousing().totals.value
+  return realEstateView(state.value.entries, { count: t.count, price: t.price })
+})
+
+function amountOf(key: string): number {
+  return key === REAL_ESTATE_KEY ? realEstate.value.amount : state.value.entries[key]?.amount ?? 0
+}
+
 const total = computed<number>(() =>
-  ASSET_CATEGORIES.reduce((s, c) => s + (state.value.entries[c.key]?.amount ?? 0), 0)
+  ASSET_CATEGORIES.reduce((s, c) => s + amountOf(c.key), 0)
 )
 
 const breakdown = computed(() =>
   ASSET_CATEGORIES.map((c) => {
-    const amount = state.value.entries[c.key]?.amount ?? 0
-    const note = state.value.entries[c.key]?.note ?? ''
+    const amount = amountOf(c.key)
+    const re = realEstate.value
+    const managed = c.key === REAL_ESTATE_KEY && re.managed
+    const otherPart = re.other ? ` + 기타 부동산${re.otherNote ? `(${re.otherNote})` : ''}` : ''
+    const note = managed ? `주택 ${re.houseCount}채 시세 합계${otherPart}` : state.value.entries[c.key]?.note ?? ''
     const share = total.value > 0 ? amount / total.value : 0
-    return { ...c, amount, note, share }
+    return { ...c, amount, note, share, managed }
   })
 )
+
+/** 편집할 항목 키 — 부동산이 주택 메뉴에서 관리 중이면 '기타 부동산' */
+function editKeyFor(key: string): string {
+  return editableAssetKey(key, realEstate.value.managed)
+}
 
 function setEntry(key: string, amount: number, note: string) {
   state.value = {
@@ -112,6 +132,8 @@ export function useAssets() {
     state,
     total,
     breakdown,
+    realEstate,
+    editKeyFor,
     setEntry,
     setBaseDate,
     snapshotCurrent,

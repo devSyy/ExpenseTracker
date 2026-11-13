@@ -79,3 +79,21 @@ export function formatKoreanAmount(value: number | string | null | undefined): s
   }
   return `${neg ? '마이너스 ' : ''}${groups.join('')} 원`
 }
+
+/**
+ * 큰 금액을 억·만 단위로 — 927,419,259 → "9억 2,741만원", 3,500,000 → "350만원", 9,800 → "9,800원".
+ * 만 원 미만은 버린다(1만 원 이상일 때). 음수는 앞에 '−'.
+ */
+export function formatEokMan(value: number): string {
+  if (!Number.isFinite(value)) return '0원'
+  const n = Math.round(value)
+  const sign = n < 0 ? '−' : ''
+  const a = Math.abs(n)
+  if (a < 10_000) return `${sign}${a.toLocaleString('ko-KR')}원`
+  const eok = Math.floor(a / 100_000_000)
+  const man = Math.floor((a % 100_000_000) / 10_000)
+  const parts: string[] = []
+  if (eok > 0) parts.push(`${eok.toLocaleString('ko-KR')}억`)
+  if (man > 0) parts.push(`${man.toLocaleString('ko-KR')}만`)
+  return `${sign}${parts.join(' ')}원`
+}

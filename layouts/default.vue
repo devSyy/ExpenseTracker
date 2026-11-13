@@ -450,6 +450,7 @@ const navSub = 'block px-3 py-1.5 rounded-md text-xs text-slate-500 hover:text-s
           <div class="ml-7 mt-1 space-y-0.5 collapsible-section">
             <NuxtLink v-if="isVisible('/assets')" to="/assets" :class="navSub" active-class="bg-brand-50 text-brand-700 font-semibold">자산 현황</NuxtLink>
             <NuxtLink v-if="isVisible('/savings')" to="/savings" :class="navSub" active-class="bg-brand-50 text-brand-700 font-semibold">예금/적금</NuxtLink>
+            <NuxtLink v-if="isVisible('/housing')" to="/housing" :class="navSub" active-class="bg-brand-50 text-brand-700 font-semibold">주택</NuxtLink>
             <NuxtLink v-if="isVisible('/loans')" to="/loans" :class="navSub" active-class="bg-brand-50 text-brand-700 font-semibold">대출</NuxtLink>
             <NuxtLink v-if="isVisible('/savings-goals')" to="/savings-goals" :class="navSub" active-class="bg-brand-50 text-brand-700 font-semibold">저축 목표</NuxtLink>
             <NuxtLink v-if="isVisible('/car-plan')" to="/car-plan" :class="navSub" active-class="bg-brand-50 text-brand-700 font-semibold">차량 구매</NuxtLink>

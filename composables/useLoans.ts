@@ -26,6 +26,30 @@ export interface Loan {
   payDay?: number | null
   /** 가족 멤버 ID — 활성 멤버 필터/합산에 사용 */
   memberId?: string
+
+  // ── 주택 기능(/housing) 연결용 선택 필드 — 없어도 대출 메뉴는 그대로 동작한다 ──
+  /** 연결된 주택 id (utils/housingData.ts House.id) */
+  houseId?: string
+  /** 최초 대출 금액 — 상환 진행률·누적 원금 계산에 필요 */
+  originalAmount?: number
+  /** 대출 실행일 'YYYY-MM-DD' */
+  startDate?: string
+  /** 첫 상환일. 없으면 실행일 다음 달 상환일 */
+  firstPayDate?: string
+  /** 거치 회차 수 */
+  graceMonths?: number
+  rateType?: '고정' | '변동' | '혼합'
+  /** 혼합금리 고정 종료일 */
+  fixedUntil?: string
+  /** 중도상환수수료율(%) / 면제일 / 잔존기간 비례 여부 */
+  prepayFeePct?: number
+  prepayFeeUntil?: string
+  prepayFeeSliding?: boolean
+  interestBasis?: 'monthly' | 'daily365' | 'dailyActual'
+  /** balance가 몇 일자 잔액인지. 없으면 대출 메뉴 기준일(baseDate) */
+  balanceAsOf?: string
+  /** 대환으로 만들어진 대출이면 이전 대출 id */
+  refinancedFrom?: string
 }
 
 export interface LoanState {

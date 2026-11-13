@@ -21,6 +21,7 @@ export const MENU_DEFS: readonly MenuDef[] = [
   { key: '/spending-goals', label: '지출 목표/추이' },
   { key: '/assets', label: '자산 현황', group: '자산' },
   { key: '/savings', label: '예금/적금', group: '자산' },
+  { key: '/housing', label: '주택', group: '자산' },
   { key: '/loans', label: '대출', group: '자산' },
   { key: '/savings-goals', label: '저축 목표', group: '자산' },
   { key: '/car-plan', label: '차량 구매', group: '자산' },

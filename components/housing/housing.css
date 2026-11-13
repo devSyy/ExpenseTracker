@@ -1,0 +1,34 @@
+/* 주택 화면 공통 스타일 — 각 컴포넌트에서 <style scoped src="./housing.css"> 로 불러 쓴다 (대출 화면과 같은 모양) */
+.form-input-md {
+  @apply block w-full h-10 rounded-lg border-slate-300 text-sm leading-5 py-0 px-3 focus:border-brand-500 focus:ring-brand-500;
+}
+select.form-input-md { @apply pr-9; }
+input[type='date'].form-input-md { @apply pr-2; }
+.form-input-md::placeholder { @apply text-slate-400; }
+.form-input-md.num { @apply text-right pr-9; }
+textarea.form-input-md { @apply h-auto py-2; }
+.form-panel { @apply rounded-xl border border-brand-200 bg-brand-50/50 p-4; }
+.fld { @apply flex flex-col gap-1; }
+.fld > span { @apply text-xs font-bold text-slate-500; }
+.sfx { @apply absolute right-3 top-0 h-10 flex items-center text-xs not-italic text-slate-400 pointer-events-none; }
+.count-pill { @apply px-2 py-0.5 rounded-full bg-slate-100 text-slate-500 text-xs font-bold; }
+.btn-primary {
+  @apply inline-flex items-center justify-center gap-1.5 min-h-[40px] px-4 rounded-lg bg-brand-600 text-white text-sm font-bold whitespace-nowrap hover:bg-brand-700 transition-colors disabled:opacity-40 disabled:cursor-not-allowed;
+}
+.btn-outline {
+  @apply inline-flex items-center justify-center gap-1.5 min-h-[40px] px-4 rounded-lg border border-slate-300 bg-white text-sm font-bold whitespace-nowrap hover:bg-slate-50 transition-colors disabled:opacity-40 disabled:cursor-not-allowed;
+}
+.btn-mini {
+  @apply inline-flex items-center px-2 py-1 rounded-md border border-slate-300 bg-white text-xs font-bold text-slate-600 hover:bg-slate-50 whitespace-nowrap;
+}
+.badge { @apply inline-block px-2 py-0.5 rounded-full text-[11px] font-bold whitespace-nowrap; }
+.badge-warn { @apply bg-amber-50 text-amber-800; }
+.badge-muted { @apply bg-slate-100 text-slate-500; }
+.badge-ok { @apply bg-teal-50 text-teal-700; }
+.badge-danger { @apply bg-rose-50 text-rose-700; }
+.th { @apply py-2.5 px-3 text-xs font-bold text-slate-500 border-b border-slate-200 whitespace-nowrap; }
+.td { @apply py-2.5 px-3 border-t border-slate-100 whitespace-nowrap; }
+.err { @apply text-xs text-rose-600; }
+.hint { @apply text-xs text-slate-500; }
+.neg { @apply text-rose-600; }
+.pos { @apply text-teal-700; }

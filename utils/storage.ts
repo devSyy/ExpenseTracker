@@ -398,6 +398,8 @@ export const APP_STORAGE_KEYS = [
   'assets:state:v1',
   // loans
   'loans:state:v1',
+  // 주택 자산 (주택·시세 이력·대출 조건 변경·실제 납부) — 대출 본체는 loans:state:v1
+  'housing:state:v1',
   // 차량 구매 시뮬레이터 (후보·공통 조건)
   'carplan:state:v1',
   // 차량 구매 비용 비교 · 혜택 체크리스트
