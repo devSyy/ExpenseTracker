@@ -130,6 +130,8 @@ textarea.x-input { @apply h-auto; }
 .x-toast-ok { @apply bg-emerald-600 text-white; }
 .x-toast-err { @apply bg-rose-600 text-white; }
 .x-empty { @apply py-12 text-center text-sm text-slate-500; }
+/* 누르면 대시보드 거래내역으로 이동하는 거래 행 (composables/useOpenTx) */
+.x-tx-row { @apply cursor-pointer transition-colors hover:bg-brand-50/60 focus-visible:bg-brand-50/60 focus-visible:outline-none; }
 .x-seg { @apply inline-flex bg-slate-100 rounded-xl p-1 gap-1; }
 .x-seg button { @apply min-h-[34px] px-3.5 rounded-lg text-sm font-bold text-slate-500 transition-colors; }
 .x-seg button.on { @apply bg-white text-slate-900 shadow-sm; }

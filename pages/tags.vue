@@ -6,6 +6,7 @@ import { useFamily } from '~/composables/useFamily'
 import { useTxMeta, metaKey } from '~/composables/useTxMeta'
 import { formatGrouped, formatDate } from '~/utils/format'
 import { withBackupHint } from '~/utils/backupHint'
+import { onTxRow, TX_ROW_ATTRS } from '~/composables/useOpenTx'
 import type { Transaction } from '~/utils/types'
 
 useHead({ title: '태그 · 가계부' })
@@ -156,7 +157,10 @@ function doPrune() {
             <table class="w-full text-sm tabular-nums min-w-[34rem]">
               <thead class="bg-slate-50"><tr class="text-left"><th class="x-th">날짜</th><th class="x-th">내용</th><th class="x-th">카테고리</th><th class="x-th text-right">금액</th><th class="x-th w-12"></th></tr></thead>
               <tbody>
-                <tr v-for="r in activeRows" :key="r.tx.id" class="border-t border-slate-100" :class="r.counted ? '' : 'opacity-50'">
+                <tr
+                  v-for="r in activeRows" :key="r.tx.id" v-bind="TX_ROW_ATTRS" class="x-tx-row border-t border-slate-100" :class="r.counted ? '' : 'opacity-50'"
+                  @click="onTxRow($event, r.tx.id)" @keydown.enter.self="onTxRow($event, r.tx.id)"
+                >
                   <td class="x-td whitespace-nowrap text-slate-600">{{ formatDate(r.tx.date) }}</td>
                   <td class="x-td font-medium text-slate-800">{{ r.tx.description }}<span v-if="!r.counted" class="x-chip ml-1.5">제외</span></td>
                   <td class="x-td"><span class="x-chip">{{ r.tx.category }}</span></td>

@@ -8,6 +8,7 @@ import '~/utils/chartSetup'
 import { useCards, type CardItem, type CardBenefitTier } from '~/composables/useCards'
 import { PAYMENT_KINDS, PAYMENT_KIND_COLORS, type PaymentKind } from '~/utils/types'
 import { withBackupHint } from '~/utils/backupHint'
+import { onTxRow, TX_ROW_ATTRS } from '~/composables/useOpenTx'
 
 useHead({ title: '카드 관리 · 가계부' })
 
@@ -758,7 +759,11 @@ function lightenColor(hex: string, amount = 30): string {
               </tr>
             </thead>
             <tbody>
-              <tr v-for="r in usageRows.slice(0, usageLimit)" :key="r.tx.id" :class="['border-b border-slate-100', r.counted ? '' : 'text-slate-400 bg-slate-50/60']">
+              <tr
+                v-for="r in usageRows.slice(0, usageLimit)" :key="r.tx.id" v-bind="TX_ROW_ATTRS"
+                :class="['x-tx-row border-b border-slate-100', r.counted ? '' : 'text-slate-400 bg-slate-50/60']"
+                @click="onTxRow($event, r.tx.id)" @keydown.enter.self="onTxRow($event, r.tx.id)"
+              >
                 <td class="py-1.5 px-1 tabular-nums whitespace-nowrap">{{ fmtDate(r.tx.date) }}</td>
                 <td class="py-1.5 px-1 truncate max-w-[260px]">
                   {{ r.tx.description }}

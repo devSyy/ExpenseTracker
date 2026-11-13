@@ -14,6 +14,7 @@ import { useExpenses } from '~/composables/useExpenses'
 import { useTaxonomies } from '~/composables/useTaxonomies'
 import { useTxMeta, normalizeTag } from '~/composables/useTxMeta'
 import { withBackupHint } from '~/utils/backupHint'
+import { isRowClick } from '~/composables/useOpenTx'
 import type { Transaction } from '~/utils/types'
 
 useHead({ title: '수입/지출 관리 · 가계부' })
@@ -423,21 +424,35 @@ function detailsOf(g: CategoryGroup): DetailRow[] {
         })
       }
     } else {
-      // 사용내역에서 1건씩 가져온 항목은 sourceId가 원본 거래 id, 수기 입력은 대시보드 미러(ie::<id>)로 찾는다
-      const dashTxId = t.source === 'dashboard' && t.sourceId && !t.sourceId.startsWith('agg::') ? t.sourceId : `ie::${t.id}`
-      rows.push({ id: t.id, date: t.date, description: t.description, paymentMethod: t.paymentMethod, note: t.note, amount: t.amount, entry: t, dashTxId })
+      rows.push({ id: t.id, date: t.date, description: t.description, paymentMethod: t.paymentMethod, note: t.note, amount: t.amount, entry: t, dashTxId: dashTxIdOf(t)! })
     }
   }
   return rows.sort((a, b) => b.date.localeCompare(a.date))
 }
 
-/** 카테고리 합산의 펼친 거래 행 클릭 → 대시보드 거래내역 표에서 그 거래를 보여 준다 */
-function showInDashboard(r: DetailRow) {
+/**
+ * 수입/지출 항목에 해당하는 대시보드 거래 id.
+ * 사용내역에서 1건씩 가져온 항목은 sourceId가 원본 거래 id, 수기 입력은 대시보드 미러(ie::<id>)다.
+ * 월·카테고리 합산으로 가져온 항목(agg::)은 여러 거래를 묶은 것이라 한 거래로 갈 수 없다 → null.
+ */
+function dashTxIdOf(t: IncomeExpenseTx): string | null {
+  if (t.source === 'dashboard' && t.sourceId) return t.sourceId.startsWith('agg::') ? null : t.sourceId
+  return `ie::${t.id}`
+}
+
+/** 거래 행 클릭 → 대시보드 거래내역 표에서 그 거래를 보여 준다 */
+function showInDashboard(r: Pick<DetailRow, 'dashTxId'>) {
   if (!allDashboardTxs.value.some((t) => t.id === r.dashTxId)) {
     notify('err', '대시보드 거래내역에서 이 거래를 찾지 못했습니다')
     return
   }
   navigateTo({ path: '/', query: { tx: r.dashTxId } })
+}
+/** 목록의 항목 행 클릭 — 수정·삭제 버튼을 누른 것은 제외. 합산 항목은 한 거래가 아니라 이동하지 않는다 */
+function onEntryRow(e: Event, t: IncomeExpenseTx) {
+  const id = dashTxIdOf(t)
+  if (!id || !isRowClick(e)) return
+  showInDashboard({ dashTxId: id })
 }
 
 // 펼친 그룹 키 추적 — 클릭하면 그 카테고리의 개별 거래 보기
@@ -1046,7 +1061,13 @@ function fmtNet(n: number): string {
           <tbody>
             <template v-for="t in visibleRows" :key="t.id">
               <!-- 일반 행 -->
-              <tr v-if="editingId !== t.id" class="border-t border-slate-100 hover:bg-slate-50/60">
+              <tr
+                v-if="editingId !== t.id"
+                :class="['border-t border-slate-100', dashTxIdOf(t) ? 'x-tx-row' : 'hover:bg-slate-50/60']"
+                :tabindex="dashTxIdOf(t) ? 0 : undefined"
+                :title="dashTxIdOf(t) ? '대시보드 거래내역에서 보기' : '월·카테고리 합산 항목 — 위 카테고리 합산에서 펼쳐 개별 거래를 볼 수 있습니다'"
+                @click="onEntryRow($event, t)" @keydown.enter.self="onEntryRow($event, t)"
+              >
                 <td class="py-2 px-3 tabular-nums text-slate-700">{{ t.date }}</td>
                 <td class="py-2 px-3">
                   <span :class="['kind-badge', t.kind === '수입' ? 'kind-income' : 'kind-expense']">{{ t.kind }}</span>

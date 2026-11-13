@@ -7,6 +7,7 @@ import { useMonthReport } from '~/composables/useMonthReport'
 import { useCalendarSources } from '~/composables/useCalendarSources'
 import { formatGrouped } from '~/utils/format'
 import { reportToText } from '~/utils/monthReport'
+import { onTxRow, TX_ROW_ATTRS } from '~/composables/useOpenTx'
 import { EVENT_META } from '~/utils/calendarEvents'
 
 useHead({ title: '월 마감 리포트 · 가계부' })
@@ -274,7 +275,10 @@ const maxCat = computed(() => Math.max(1, ...report.value.categories.map((c) => 
         <h3 class="font-bold text-slate-900 mb-3">가장 큰 지출 5건</h3>
         <div v-if="report.topTx.length === 0" class="x-empty">데이터가 없습니다.</div>
         <ol v-else class="divide-y divide-slate-100">
-          <li v-for="(t, i) in report.topTx" :key="i" class="py-2.5 flex items-center gap-3 text-sm">
+          <li
+            v-for="(t, i) in report.topTx" :key="i" v-bind="TX_ROW_ATTRS" class="x-tx-row py-2.5 flex items-center gap-3 text-sm"
+            @click="onTxRow($event, t.id)" @keydown.enter.self="onTxRow($event, t.id)"
+          >
             <span class="w-5 text-slate-400 font-bold">{{ i + 1 }}</span>
             <div class="flex-1 min-w-0"><div class="font-bold text-slate-800 truncate">{{ t.description }}</div><div class="text-xs text-slate-500">{{ t.date.getMonth() + 1 }}/{{ t.date.getDate() }} · {{ t.category }} · {{ t.paymentMethod }}</div></div>
             <span class="font-extrabold tabular-nums">{{ won(t.amount) }}</span>

@@ -18,6 +18,7 @@ import { TRANSFER_CATEGORY } from '~/utils/types'
 import { formatKRW, formatDate } from '~/utils/format'
 import { todayYmd } from '~/utils/recurring'
 import { withBackupHint } from '~/utils/backupHint'
+import { onTxRow, TX_ROW_ATTRS } from '~/composables/useOpenTx'
 
 useHead({ title: '데이터 점검 · 가계부' })
 
@@ -362,7 +363,10 @@ function applyRefundPlan() {
                 </tr>
               </thead>
               <tbody>
-                <tr v-for="r in shownRefundRows" :key="r.id" class="border-b border-slate-100">
+                <tr
+                  v-for="r in shownRefundRows" :key="r.id" v-bind="TX_ROW_ATTRS" class="x-tx-row border-b border-slate-100"
+                  @click="onTxRow($event, r.id)" @keydown.enter.self="onTxRow($event, r.id)"
+                >
                   <td class="py-1.5 pr-3 tabular-nums text-slate-600 whitespace-nowrap">{{ formatDate(r.before.date) }}</td>
                   <td class="py-1.5 pr-3">{{ r.before.description }}</td>
                   <td class="py-1.5 pr-3 text-xs text-slate-500">{{ r.before.paymentMethod }}</td>
@@ -426,8 +430,11 @@ function applyRefundPlan() {
             <div v-if="open[g.key]" class="mt-2 max-h-64 overflow-y-auto rounded-lg border border-slate-200">
               <table class="w-full text-xs">
                 <tbody>
-                  <tr v-for="t in rowsOf(g)" :key="t.id" class="border-b border-slate-100 last:border-0">
-                    <td class="px-2 py-1.5 w-8"><input type="checkbox" class="rounded border-slate-300 text-brand-600" :checked="picked[g.key]?.includes(t.id)" :aria-label="`${formatDate(t.date)} ${formatKRW(t.amount)} 선택`" @change="togglePick(g, t.id, ($event.target as HTMLInputElement).checked)" /></td>
+                  <tr
+                    v-for="t in rowsOf(g)" :key="t.id" v-bind="TX_ROW_ATTRS" class="x-tx-row border-b border-slate-100 last:border-0"
+                    @click="onTxRow($event, t.id)" @keydown.enter.self="onTxRow($event, t.id)"
+                  >
+                    <td class="px-2 py-1.5 w-8" @click.stop><input type="checkbox" class="rounded border-slate-300 text-brand-600" :checked="picked[g.key]?.includes(t.id)" :aria-label="`${formatDate(t.date)} ${formatKRW(t.amount)} 선택`" @change="togglePick(g, t.id, ($event.target as HTMLInputElement).checked)" /></td>
                     <td class="px-2 py-1.5 tabular-nums text-slate-600">{{ formatDate(t.date) }}</td>
                     <td class="px-2 py-1.5 text-right tabular-nums font-semibold" :class="t.negativeAmount ? 'text-rose-600' : 'text-emerald-700'">{{ t.negativeAmount ? '-' : '+' }}{{ formatKRW(t.amount) }}</td>
                     <td class="px-2 py-1.5 text-slate-500">

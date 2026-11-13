@@ -3,6 +3,8 @@
 // (제외·이체·환불 상계 등은 이미 걸러진 상태).
 
 export interface ReportTx {
+  /** 원본 거래 id — 리포트에서 거래를 누르면 대시보드 거래내역으로 이동할 때 쓴다 */
+  id?: string
   date: Date
   amount: number
   category: string

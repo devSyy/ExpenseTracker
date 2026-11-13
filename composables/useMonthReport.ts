@@ -21,7 +21,7 @@ export function useMonthReport() {
     const out: ReportTx[] = []
     for (const t of transactions.value) {
       if (!fam.isMemberActive(t.memberId) || hidden.has(t.category)) continue
-      const base = { date: t.date, amount: Number(t.amount) || 0, category: t.category, paymentMethod: t.paymentMethod, costType: t.costType, description: t.description, oneOff: t.oneOff === true }
+      const base = { id: t.id, date: t.date, amount: Number(t.amount) || 0, category: t.category, paymentMethod: t.paymentMethod, costType: t.costType, description: t.description, oneOff: t.oneOff === true }
       const kind = flowKind(t)
       if (kind === '수입') out.push({ ...base, kind: '수입' })
       else if (kind === '저축') out.push({ ...base, amount: savingsAmountOf(t), kind: '저축' }) // 저축 인출은 음수 — 저축 합계에서 빠진다
