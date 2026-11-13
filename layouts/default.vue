@@ -561,6 +561,10 @@ const navSub = 'block px-3 py-1.5 rounded-md text-xs text-slate-500 hover:text-s
           <span class="topbar-app">가계부</span>
           <span class="topbar-family">{{ familyName }}</span>
         </div>
+
+        <div class="ml-auto flex-none">
+          <UpdateNotesButton />
+        </div>
       </header>
       <slot />
       <footer class="px-fluid-6 pb-6 pt-2 text-xs text-slate-400 flex justify-between flex-wrap gap-2">
