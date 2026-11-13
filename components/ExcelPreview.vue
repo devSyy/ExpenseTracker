@@ -123,7 +123,7 @@ function sizeLabel(bytes: number): string {
       >
         <li v-for="w in upload.warnings" :key="w">· {{ w }}</li>
         <li v-if="upload.duplicateInFile > 0">
-          · 파일 안에 동일한 (날짜 · 내용 · 금액) 행이 {{ upload.duplicateInFile.toLocaleString('ko-KR') }}건 있습니다.
+          · 파일 안에 날짜 · 내용 · 금액 · 결제수단이 같은 행이 {{ upload.duplicateInFile.toLocaleString('ko-KR') }}건 있습니다. (모두 저장됩니다)
         </li>
       </ul>
 

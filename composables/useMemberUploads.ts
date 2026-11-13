@@ -8,7 +8,7 @@
 //  - 리셋(Reset)은 그 멤버의 임시 상태만 비운다. 이미 저장된 데이터는 건드리지 않는다.
 //
 // 기존 아키텍처(모듈 스코프 상태 + use* 접근자)를 그대로 따르며 새 상태관리 라이브러리는 도입하지 않는다.
-import { dupKey } from '~/utils/dupKey'
+import { countDuplicatesInFile, withImportKey } from '~/utils/dupKey'
 import { computed, reactive } from 'vue'
 import { joinURL } from 'ufo'
 import { tryUseNuxtApp } from '#app'
@@ -49,7 +49,7 @@ export interface MemberUpload {
   refundCount: number
   /** 음수지만 짝이 없어 환불로 분류하지 않은 건수 */
   unmatchedNegativeCount: number
-  /** 파일 내부 중복(날짜+내용+금액 동일) 건수 */
+  /** 파일 내부 중복(날짜·내용·금액·부호·결제수단 동일) 건수 — 안내용, 저장 시 걸러지지 않는다 */
   duplicateInFile: number
   /** 저장 방식 — 교체(기본) / 추가 */
   saveMode: SaveMode
@@ -91,17 +91,6 @@ function emptyUpload(): MemberUpload {
 function uploadOf(memberId: string): MemberUpload {
   if (!uploads[memberId]) uploads[memberId] = emptyUpload()
   return uploads[memberId]
-}
-
-function countDuplicates(txs: Transaction[]): number {
-  const seen = new Set<string>()
-  let dup = 0
-  for (const t of txs) {
-    const k = dupKey(t)
-    if (seen.has(k)) dup++
-    else seen.add(k)
-  }
-  return dup
 }
 
 /**
@@ -185,10 +174,11 @@ async function handleFile(memberId: string | null | undefined, file: File): Prom
   // 파싱이 끝난 뒤(= 환불 짝짓기까지 끝난 뒤)에 적용하므로 환불로 분류된 거래는 보호되며,
   // 미리보기에도 실제로 저장될 카테고리가 그대로 보인다. 매핑이 없으면 원본 그대로다.
   // 그 다음 분류 규칙(설정 > 분류 규칙, 기본 규칙 포함) — 아직 '기타'인 거래만 채운다. 파일에 적힌 카테고리·결제수단 매핑 결과는 덮어쓰지 않는다.
-  const mapped = applyAutoRules(applyPaymentMappings(result.transactions))
+  // 매핑·규칙이 결제수단을 바꾸기 전에 업로드 원본 중복 키를 남긴다 — 추가 저장이 이 값으로 비교한다.
+  const mapped = applyAutoRules(applyPaymentMappings(withImportKey(result.transactions)))
 
   slot.transactions = mapped
-  slot.duplicateInFile = countDuplicates(mapped)
+  slot.duplicateInFile = countDuplicatesInFile(mapped)
   slot.status = 'ready'
   slot.error = ''
   slot.message = ''

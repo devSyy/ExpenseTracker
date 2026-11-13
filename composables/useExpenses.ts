@@ -3,7 +3,7 @@
 import { computed, reactive, ref, toRaw, watch } from 'vue'
 import { classifyCategory, deriveFields } from '~/utils/classify'
 import { computeSavings } from '~/utils/aggregate'
-import { dupKey, countByKey } from '~/utils/dupKey'
+import { pickAppendable } from '~/utils/dupKey'
 import { incomeExpenseRepo } from '~/repositories/incomeExpenseRepository'
 import {
   transactionsRepo,
@@ -1656,7 +1656,7 @@ export interface MemberSaveResult {
 /**
  * 업로드된 임시 거래를 "해당 멤버에게만" 영속화한다.
  * - replace: 그 멤버의 기존 거래를 새 데이터로 교체 (다른 멤버 데이터는 그대로)
- * - append : 그 멤버의 기존 거래에 추가 (날짜+내용+금액이 같은 중복 행은 건너뜀)
+ * - append : 그 멤버의 기존 거래에 추가 (날짜·내용·금액·부호·결제수단이 같은 행은 기존 건수만큼 건너뜀 — 업로드 원본 값 기준)
  */
 function saveMemberTransactions(
   memberId: string | null | undefined,
@@ -1694,16 +1694,10 @@ function saveMemberTransactions(
   let replaced = 0
   let skipped = 0
   if (mode === 'append') {
-    // 기존에 같은 키가 n건 있으면 새 파일의 같은 키는 n건까지만 중복으로 본다.
-    // (같은 날 같은 가게 같은 금액의 정상 2건, 결제/취소 쌍이 하나로 합쳐지지 않게)
-    const budget = countByKey(existing)
-    mine = existing.slice()
-    for (const t of tagged) {
-      const k = dupKey(t)
-      const left = budget.get(k) ?? 0
-      if (left > 0) { budget.set(k, left - 1); skipped++; continue }
-      mine.push(t)
-    }
+    // 기존에 같은 키가 n건 있으면 새 파일의 같은 키는 n건까지만 중복으로 본다 (utils/dupKey.ts)
+    const picked = pickAppendable(existing, tagged)
+    mine = [...existing, ...picked.added]
+    skipped = picked.skipped
   } else {
     replaced = existing.length
     mine = tagged
