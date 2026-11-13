@@ -8,7 +8,7 @@ import { useTaxonomies } from '~/composables/useTaxonomies'
 import { useTxMeta, normalizeTag } from '~/composables/useTxMeta'
 import {
   MODE_LABEL, matches, matchingRules, planChanges, previewRuleImpact, auditRules, unclassifiedMerchants, regexError, planConflictResolution,
-  normalizeForSearch, ruleMatches, exportRulesJson, parseRulesImport, conditionLabels, hasConditions, conditionsError, isWeakMerchantKey,
+  normalizeForSearch, ruleMatches, matchedKeywords, exportRulesJson, parseRulesImport, conditionLabels, hasConditions, conditionsError, isWeakMerchantKey,
   type AutoRule, type RuleConflict, type UnclassifiedMerchant, type RuleConditions
 } from '~/utils/autoRules'
 import { isDefaultRuleId, isModifiedDefault } from '~/utils/defaultAutoRules'
@@ -554,8 +554,16 @@ function setApplyRange(kind: 'thisMonth' | 'lastMonth' | 'last3') {
   else if (kind === 'lastMonth') { applyDateFrom.value = ymdOf(new Date(y, m - 1, 1)); applyDateTo.value = ymdOf(new Date(y, m, 0)) }
   else { applyDateFrom.value = ymdOf(new Date(y, m - 2, 1)); applyDateTo.value = ymdOf(new Date(y, m + 1, 0)) }
 }
+/**
+ * 이 거래를 바꾸는 규칙 키워드 중 **실제로 맞은 것**. 규칙 키워드 칸 전체('보험, 연회비, 대출이자, …')로 찾으면
+ * '이자' 검색에 '보험료' 거래가 걸리므로, 검색·규칙 칸 표시는 맞은 키워드만 쓴다. 못 찾으면(조건 규칙 등) 키워드 칸 그대로.
+ */
+function hitKeywordsOf(c: (typeof plan.value)[number]): string[] {
+  const hit = matchedKeywords({ ...c.rule, enabled: true }, descOf(c.id))
+  return hit.length ? hit : [c.rule.keyword]
+}
 const filteredPlan = computed(() => {
-  const kw = applyQ.value.trim().toLowerCase()
+  const kw = normalizeForSearch(applyQ.value)
   const lo = applyDateFrom.value, hi = applyDateTo.value
   return plan.value.filter((c) => {
     if (applyFrom.value && c.from !== applyFrom.value) return false
@@ -567,7 +575,7 @@ const filteredPlan = computed(() => {
       if (lo && ymd < lo) return false
       if (hi && ymd > hi) return false
     }
-    return !kw || descOf(c.id).toLowerCase().includes(kw) || c.rule.keyword.toLowerCase().includes(kw)
+    return !kw || normalizeForSearch(descOf(c.id)).includes(kw) || hitKeywordsOf(c).some((k) => normalizeForSearch(k).includes(kw))
   })
 })
 const sortedPlan = computed(() => {
@@ -581,7 +589,7 @@ const sortedPlan = computed(() => {
       case 'description': return t?.description ?? ''
       case 'from': return c.from
       case 'to': return c.to
-      case 'rule': return c.rule.keyword
+      case 'rule': return hitKeywordsOf(c).join(', ')
     }
   }
   return [...filteredPlan.value].sort((a, b) => {
@@ -1034,7 +1042,7 @@ function onApply() {
                 <td class="x-td text-right tabular-nums whitespace-nowrap">{{ (txById.get(c.id)?.amount ?? 0).toLocaleString('ko-KR') }}원</td>
                 <td class="x-td"><span class="x-chip line-through opacity-60">{{ c.from }}</span></td>
                 <td class="x-td"><span class="x-chip !bg-brand-50 !text-brand-700">{{ c.to }}</span></td>
-                <td class="x-td text-[11px] text-slate-400"><div class="truncate max-w-[9rem]">{{ c.rule.keyword }}</div></td>
+                <td class="x-td text-[11px] text-slate-400"><div class="truncate max-w-[9rem]" :title="c.rule.keyword">{{ hitKeywordsOf(c).join(', ') }}</div></td>
               </tr>
             </tbody>
           </table>
