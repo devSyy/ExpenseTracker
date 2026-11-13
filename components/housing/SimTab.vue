@@ -9,7 +9,7 @@ import { useHousing } from '~/composables/useHousing'
 import { useLoans } from '~/composables/useLoans'
 import type { PriceSegment } from '~/utils/housingData'
 import {
-  MAX_SIM_YEARS, PRICE_PERIODS, SCENARIO_KEYS, SCENARIO_LABEL, isExtremeRate, loanPath, pastHoldingCost, priceAfterMonths,
+  MAX_SIM_YEARS, PRICE_PERIODS, SCENARIO_KEYS, SCENARIO_LABEL, isExtremeRate, houseLoanPaths, pastHoldingCost, priceAfterMonths,
   priceTable, recentHoldingCost, scenarioPath, segmentsError, simulateFuture, type ScenarioKey
 } from '~/utils/housingSim'
 import type { ChartSeries } from './SimLineChart.vue'
@@ -67,9 +67,10 @@ const edited = computed(() => over.price0 !== null || over.years !== null || !!o
 const houseLoans = computed(() => loans.state.value.loans.filter((l) => l.houseId && l.houseId === houseId.value && l.status !== '만기' && l.balance > 0))
 /** 추가 상환 대상: 지정이 없으면 금리가 가장 높은 대출 */
 const extraTarget = computed(() => houseLoans.value.find((l) => l.id === over.extraLoanId) ?? [...houseLoans.value].sort((a, b) => b.rate - a.rate)[0] ?? null)
-const paths = computed(() => houseLoans.value.map((l) =>
-  loanPath(l, housing.state.value, loans.state.value.baseDate, today, l.id === extraTarget.value?.id ? over.extraMonthly ?? 0 : 0, assumptions.value)))
-const pathErrors = computed(() => paths.value.filter((p) => p.error).map((p) => `${p.loan.product || p.loan.institution}: ${p.error}`))
+// 만기 처리된(대환 전) 대출도 넣는다 — 지난 이자가 실질 손익에 들어가야 한다
+const paths = computed(() => houseId.value ? houseLoanPaths(loans.state.value.loans, houseId.value, housing.state.value, loans.state.value.baseDate, today, assumptions.value,
+  extraTarget.value && over.extraMonthly ? { loanId: extraTarget.value.id, amount: over.extraMonthly } : null) : [])
+const pathErrors = computed(() => paths.value.filter((p) => p.error && p.loan.status !== '만기').map((p) => `${p.loan.product || p.loan.institution}: ${p.error}`))
 const pathNotes = computed(() => [...new Set(paths.value.flatMap((p) => p.notes))])
 
 // ── 시세 시뮬레이션 ──

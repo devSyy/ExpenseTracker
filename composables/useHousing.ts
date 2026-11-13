@@ -17,8 +17,14 @@ import {
   type HousingScenarios,
   type HousingAssumptions,
   type PricePoint,
-  type PriceSource
+  type PriceSource,
+  type LoanEvent,
+  type HoldingCost,
+  type HoldingCostKind
 } from '~/utils/housingData'
+import { eventFromDraft, refinancedLoan, revertPatch, type EventDraft, type RefinanceDraft } from '~/utils/housingHistory'
+import { splitKey } from '~/utils/housingLedger'
+import type { Loan } from '~/composables/useLoans'
 
 const state = housingRepo.state
 
@@ -125,6 +131,95 @@ function removePayment(id: string): boolean {
   return state.value.payments.length < before
 }
 
+// ── 대출 조건 변경 이력 (설계 §4-4) ──
+
+/** 이력 기록 — 이미 일어난 금리·방식 변경과 만기 연장은 대출 메뉴 값도 함께 바꾼다(utils/housingHistory.ts) */
+function addLoanEvent(loan: Loan, draft: EventDraft): LoanEvent | null {
+  const r = eventFromDraft(draft, loan, todayYmd())
+  if (!r) return null
+  const ev = { id: createId('le_'), loanId: loan.id, ...r.body } as LoanEvent
+  state.value = { ...state.value, loanEvents: [...state.value.loanEvents, ev] }
+  if (Object.keys(r.loanPatch).length) useLoans().updateLoan(loan.id, r.loanPatch)
+  return ev
+}
+
+/** 이력 삭제 — 그 이력이 바꾼 대출 값이 그대로면 되돌린다 */
+function removeLoanEvent(id: string): boolean {
+  const ev = state.value.loanEvents.find((e) => e.id === id)
+  if (!ev) return false
+  const loans = useLoans()
+  const loan = loans.state.value.loans.find((l) => l.id === ev.loanId)
+  const patch = loan ? revertPatch(ev, loan, state.value.loanEvents) : {}
+  state.value = { ...state.value, loanEvents: state.value.loanEvents.filter((e) => e.id !== id) }
+  if (loan && Object.keys(patch).length) loans.updateLoan(loan.id, patch)
+  return true
+}
+
+/** 계획으로 저장한 이력을 '실제로 함'으로 바꾼다(날짜가 오늘 이전일 때만 의미가 있다) */
+function markEventDone(id: string): boolean {
+  const idx = state.value.loanEvents.findIndex((e) => e.id === id && e.planned)
+  if (idx === -1) return false
+  const next = state.value.loanEvents.slice()
+  next[idx] = { ...next[idx], planned: undefined }
+  state.value = { ...state.value, loanEvents: next }
+  return true
+}
+
+/**
+ * 대환 — 새 대출을 만들고(실행일부터 계산), 기존 대출은 만기 처리(잔액 0)한 뒤 두 대출을 잇는다.
+ * 기존 대출의 이력에 '대환' 기록을 남긴다. 새 대출을 돌려준다.
+ */
+function refinance(old: Loan, d: RefinanceDraft): Loan {
+  const loans = useLoans()
+  const created = loans.addLoan(refinancedLoan(old, d))
+  loans.updateLoan(old.id, {
+    status: '만기', balance: 0, balanceAsOf: d.date,
+    note: [old.note, `${d.date} 대환 → ${created.institution || created.product}`].filter(Boolean).join(' · ')
+  })
+  const ev: LoanEvent = { id: createId('le_'), loanId: old.id, date: d.date, kind: 'refinance', newLoanId: created.id }
+  // 대환 뒤로 잡아 둔 기존 대출의 계획(예정 중도상환 등)은 더 이상 의미가 없어 지운다
+  const kept = state.value.loanEvents.filter((e) => !(e.loanId === old.id && e.planned && e.date > d.date))
+  state.value = { ...state.value, loanEvents: [...kept, ev] }
+  return created
+}
+
+// ── 가계부 거래 연동 (설계 §8) ──
+
+/**
+ * 원리금 한 건 출금을 원금/이자로 나누고, 그 회차의 실납부 기록으로도 연결한다.
+ * 같은 회차에 직접 입력한 기록이 있으면 거래 연결로 바꾼다(거래 연결 우선 — §8-4).
+ */
+function splitTx(txId: string, date: string, loanId: string, seq: number, s: { principal: number; interest: number; fee: number }) {
+  const key = splitKey(txId)
+  const payments = state.value.payments.filter((p) => !(p.loanId === loanId && p.seq === seq) && p.txId !== key)
+  const rec: LoanPayment = { id: createId('lp_'), loanId, seq, date, principal: s.principal, interest: s.interest, ...(s.fee ? { fee: s.fee } : {}), txId: key }
+  state.value = {
+    ...state.value,
+    txSplits: { ...state.value.txSplits, [key]: { loanId, principal: s.principal, interest: s.interest, ...(s.fee ? { fee: s.fee } : {}) } },
+    payments: [...payments, rec]
+  }
+}
+
+/** 분할 해제 — 이 거래로 만든 실납부 기록도 지운다 */
+function unsplitTx(txId: string) {
+  const key = splitKey(txId)
+  const { [key]: _drop, ...rest } = state.value.txSplits
+  state.value = { ...state.value, txSplits: rest, payments: state.value.payments.filter((p) => p.txId !== key) }
+}
+
+/** 거래를 주택 보유비용(재산세·관리비 등)으로 기록. 같은 거래 기록이 있으면 바꾼다 */
+function linkCost(txId: string, houseId: string, date: string, kind: HoldingCostKind, amount: number) {
+  const key = splitKey(txId)
+  const same = state.value.costs.find((c) => c.txId === key)
+  const rec: HoldingCost = { id: same?.id ?? createId('hc_'), houseId, date, kind, amount, txId: key }
+  state.value = { ...state.value, costs: [...state.value.costs.filter((c) => c !== same), rec] }
+}
+
+function unlinkCost(txId: string) {
+  const key = splitKey(txId)
+  state.value = { ...state.value, costs: state.value.costs.filter((c) => c.txId !== key) }
+}
+
 /** 시나리오 상승률·구간 저장(시뮬레이션 탭에서 고친 값을 다음에도 쓴다) */
 function setScenarios(patch: Partial<HousingScenarios>) {
   state.value = { ...state.value, scenarios: { ...state.value.scenarios, ...patch } }
@@ -161,6 +256,14 @@ export function useHousing() {
     removePayment,
     setScenarios,
     setAssumptions,
+    addLoanEvent,
+    removeLoanEvent,
+    markEventDone,
+    splitTx,
+    unsplitTx,
+    linkCost,
+    unlinkCost,
+    refinance,
     resetToDefaults
   }
 }

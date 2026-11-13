@@ -1,5 +1,6 @@
 // 카테고리·결제수단 분류 리포지토리.
 import { createRepository } from './createRepository'
+import { LOAN_PRINCIPAL_CATEGORY } from '~/utils/housingLedger'
 import {
   DEFAULT_CATEGORIES,
   DEFAULT_EXCLUDED_CATEGORIES,
@@ -141,6 +142,9 @@ function ensureRequiredCategories(list: CategoryDef[]): CategoryDef[] {
     { name: REFUND_CATEGORY, isFixed: false, type: '지출', excludeFromCalc: true },
     // 계좌이체: 내 통장 간 이동 — 수입/지출 집계에서 빠지는 '이체' 유형
     { name: TRANSFER_CATEGORY, isFixed: false, type: '이체', excludeFromCalc: true },
+    // 대출원금상환: 원리금 출금을 원금/이자로 나눌 때 원금 쪽(주택 메뉴, utils/housingLedger.ts).
+    // 원금은 쓴 돈이 아니라 빚을 줄인 돈이라 '이체' 유형 — 지출·수입 어느 쪽에도 들어가지 않는다.
+    { name: LOAN_PRINCIPAL_CATEGORY, isFixed: false, type: '이체', excludeFromCalc: true },
     { name: FALLBACK_CATEGORY, isFixed: false, type: '지출' }
   ]
   let next = list

@@ -3,7 +3,7 @@ import { lunarToSolar, toLunar } from './schedule'
 import { occurrences, lastDayOf, ymd, parse, type RecurringRule } from './recurring'
 
 export type EventType =
-  | 'loan-pay' | 'loan-maturity'
+  | 'loan-pay' | 'loan-maturity' | 'loan-milestone'
   | 'savings-pay' | 'savings-maturity'
   | 'contract-pay' | 'contract-end' | 'contract-notice'
   | 'recurring-out' | 'recurring-in'
@@ -28,11 +28,14 @@ export interface CalendarSources {
   contracts: { id: string; title: string; counterparty: string; startDate: string; endDate: string; amount: number | null; cycle: string; noticeDays: number | null; terminated: boolean }[]
   anniversaries: { id: string; title: string; date: string; calendar: string; repeatYearly: boolean; person: string }[]
   recurring: RecurringRule[]
+  /** 주택 대출 일정(고정금리 종료·수수료 면제·계획한 중도상환 등) — utils/housingLedger.ts housingMilestones */
+  milestones?: { date: string; title: string; sub: string; amount: number | null }[]
 }
 
 export const EVENT_META: Record<EventType, { label: string; group: string; color: string }> = {
   'loan-pay':         { label: '대출 상환', group: '대출', color: '#ea580c' },
   'loan-maturity':    { label: '대출 만기', group: '대출', color: '#c2410c' },
+  'loan-milestone':   { label: '대출 일정', group: '대출', color: '#9a3412' },
   'savings-pay':      { label: '적금 납입', group: '예금/적금', color: '#0d9488' },
   'savings-maturity': { label: '예금/적금 만기', group: '예금/적금', color: '#0f766e' },
   'contract-pay':     { label: '계약 결제', group: '계약', color: '#7c3aed' },
@@ -77,6 +80,11 @@ export function eventsForMonth(src: CalendarSources, y: number, m: number): Cale
     if (mat && inMonth(l.maturityDate, y, m)) {
       push({ date: l.maturityDate, type: 'loan-maturity', title: name, sub: '만기 · 잔액 정리 필요', amount: l.balance, outflow: false, rank: 1 })
     }
+  }
+
+  // 주택 대출 일정
+  for (const ms of src.milestones ?? []) {
+    if (inMonth(ms.date, y, m)) push({ date: ms.date, type: 'loan-milestone', title: ms.title, sub: ms.sub, amount: ms.amount, outflow: ms.amount !== null, rank: 2 })
   }
 
   // 예금/적금

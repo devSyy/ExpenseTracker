@@ -33,6 +33,8 @@ import type {
 } from '~/utils/types'
 import { localOnly } from '~/utils/syncEngine'
 import { storage } from '~/utils/storage'
+import { housingRepo } from '~/repositories/housingRepository'
+import { applyLoanSplits } from '~/utils/housingLedger'
 
 interface Filters {
   year: 'all' | number
@@ -45,6 +47,13 @@ interface Filters {
 
 // 영속 상태
 const transactions = transactionsRepo.state
+
+/**
+ * 계산용 거래 목록 — 주택 메뉴에서 원리금을 원금/이자로 나눈 거래를 두 행으로 펼친다(utils/housingLedger.ts).
+ * 이자 행은 '대출이자'(지출), 원금 행은 '대출원금상환'(이체)라 원금이 지출로 잡히지 않는다.
+ * 거래 목록 표시는 원본(transactions·filteredAll)을 쓰고, 합계·차트·보고서는 이 목록을 쓴다.
+ */
+const calcTransactions = computed<Transaction[]>(() => applyLoanSplits(transactions.value, housingRepo.state.value.txSplits))
 
 // 비영속 상태
 const warnings = ref<string[]>([])
@@ -432,8 +441,11 @@ const filteredAll = computed<Transaction[]>(() => {
  * 음수 금액 거래는 저축 유형이 아니면 '지출'로 남는다 (음수 = 지출 규칙, flowKind 참고).
  * 덕분에 집계 컴포넌트를 따로 수정하지 않아도 모든 계산이 자동으로 같은 규칙을 존중한다.
  */
+/** filteredAll + 원리금 분할 반영 — 지출·수입·저축 계산은 모두 이 목록에서 시작한다 */
+const filteredAllCalc = computed<Transaction[]>(() => applyLoanSplits(filteredAll.value, housingRepo.state.value.txSplits))
+
 const filtered = computed<Transaction[]>(() =>
-  filteredAll.value.filter((t) => !isExcluded(t) && flowKind(t) === '지출')
+  filteredAllCalc.value.filter((t) => !isExcluded(t) && flowKind(t) === '지출')
 )
 
 /**
@@ -444,7 +456,7 @@ const filtered = computed<Transaction[]>(() =>
  * (음수 금액 거래는 지출 쪽과 동일하게 뺀다 — 실제로 들어온 돈이 아니다)
  */
 const incomeFiltered = computed<Transaction[]>(() =>
-  filteredAll.value.filter((t) => flowKind(t) === '수입')
+  filteredAllCalc.value.filter((t) => flowKind(t) === '수입')
 )
 
 /** 수입 합계 — 수입 카테고리 거래의 금액 합 */
@@ -467,7 +479,7 @@ const netTotal = computed<number>(() => incomeTotal.value - expenseTotal.value)
 // 주의: 저축 태그 거래도 지출 유형이므로 `filtered`에 그대로 남아 **총 지출에 포함된다.**
 // 총 지출의 정의를 바꾸면 기존 집계·차트가 전부 따라 움직이므로 여기서는 건드리지 않고,
 // 저축 금액을 별도 지표로만 더한다.
-const savingsFiltered = computed<Transaction[]>(() => filteredAll.value.filter(isSavingsFlow))
+const savingsFiltered = computed<Transaction[]>(() => filteredAllCalc.value.filter(isSavingsFlow))
 
 /** 필터 범위의 저축 합계 — 저축 인출은 뺀다 (음수가 될 수 있다) */
 const savingsTotal = computed<number>(() =>
@@ -565,7 +577,7 @@ function totalsFor(year: number, month: number | null, label: string, cutoff: Da
   const { hiddenCats, q } = filterContext()
   const out: PeriodTotals = { label, expense: 0, fixed: 0, variable: 0, income: 0, savings: 0, count: 0 }
 
-  for (const t of transactions.value) {
+  for (const t of calcTransactions.value) {
     if (t.year !== year) continue
     if (month !== null && t.month !== month) continue
     if (!withinCutoff(t, cutoff)) continue
@@ -618,7 +630,7 @@ function monthSummary(year: number, month: number): MonthSummary {
   let expense = 0
   let count = 0
 
-  for (const t of transactions.value) {
+  for (const t of calcTransactions.value) {
     if (t.year !== year || t.month !== month) continue
     if (!fam.isMemberActive(t.memberId)) continue
     if (hiddenCats.has(t.category)) continue
@@ -1810,6 +1822,8 @@ export function useExpenses() {
     planRefundReclassify,
     filtered,
     filteredAll,
+    filteredAllCalc,
+    calcTransactions,
     incomeFiltered,
     incomeTotal,
     expenseTotal,

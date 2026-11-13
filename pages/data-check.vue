@@ -38,7 +38,7 @@ function notify(kind: 'ok' | 'err', text: string, undo?: () => void) {
   tt = setTimeout(() => (toast.value = null), undo ? 8000 : 4200)
 }
 
-type Tab = 'triage' | 'pairs' | 'salary' | 'gaps' | 'refund'
+type Tab = 'triage' | 'pairs' | 'salary' | 'gaps' | 'refund' | 'loan'
 const tab = ref<Tab>('triage')
 
 // 수입/지출 관리에서 미러링된 수기 거래는 점검 대상이 아니다 (사용자가 직접 분류한 것)
@@ -364,7 +364,13 @@ function applyRefundPlan() {
         <button type="button" role="tab" :class="{ on: tab === 'salary' }" :aria-selected="tab === 'salary'" @click="tab = 'salary'">급여 탐지</button>
         <button type="button" role="tab" :class="{ on: tab === 'gaps' }" :aria-selected="tab === 'gaps'" @click="tab = 'gaps'">수집 공백</button>
         <button type="button" role="tab" :class="{ on: tab === 'refund' }" :aria-selected="tab === 'refund'" @click="tab = 'refund'">환불 다시 판정</button>
+        <button type="button" role="tab" :class="{ on: tab === 'loan' }" :aria-selected="tab === 'loan'" @click="tab = 'loan'">대출 상환 분할</button>
       </div>
+
+      <!-- ⑥ 분할 안 된 대출 상환 (주택 메뉴 연동, components/housing/LoanTxCheck.vue) -->
+      <section v-if="tab === 'loan'" class="card">
+        <HousingLoanTxCheck @notify="(k, t) => notify(k, withBackupHint(t))" />
+      </section>
 
       <!-- ④ 환불 다시 판정 -->
       <section v-show="tab === 'refund'" class="card">

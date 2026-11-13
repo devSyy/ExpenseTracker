@@ -93,6 +93,9 @@ function saveNote() { emit('save-note', noteText.value.trim()) ; message.value =
               </label>
             </section>
 
+            <!-- 주택: 대출 상환 분할 · 보유비용 연결 (주택이 등록돼 있을 때만) -->
+            <HousingTxHousingLink v-if="txId" :tx-id="txId" @message="(k, t) => (message = { kind: k, text: t })" />
+
             <!-- 메모 -->
             <section>
               <div class="x-label mb-1.5">메모</div>

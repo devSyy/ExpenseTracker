@@ -7,6 +7,8 @@ import { useAnniversaries } from '~/composables/useAnniversaries'
 import { useRecurring } from '~/composables/useRecurring'
 import { productLabel } from '~/composables/useSavings'
 import { eventsForMonth, type CalendarSources, type CalendarEvent } from '~/utils/calendarEvents'
+import { housingRepo } from '~/repositories/housingRepository'
+import { housingMilestones } from '~/utils/housingLedger'
 
 export function useCalendarSources() {
   const { visibleLoans } = useLoans()
@@ -31,7 +33,8 @@ export function useCalendarSources() {
     anniversaries: anniversaries.value.map((a) => ({
       id: a.id, title: a.title, date: a.date, calendar: a.calendar, repeatYearly: a.repeatYearly, person: a.person
     })),
-    recurring: rules.value
+    recurring: rules.value,
+    milestones: housingMilestones(visibleLoans.value, housingRepo.state.value)
   }))
 
   const eventsOf = (y: number, m: number): CalendarEvent[] => eventsForMonth(sources.value, y, m)

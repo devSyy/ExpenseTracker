@@ -261,6 +261,7 @@ const monthsLabel = (n: number) => (n >= 12 ? `${Math.floor(n / 12)}년${n % 12 
               <p v-if="v.plan" class="text-[11px] text-slate-400 mt-2">{{ footer(v) }}</p>
             </template>
             <p v-else class="hint mt-2">만기 처리되었거나 잔액이 0인 대출이에요. 순자산 계산에서 빠집니다.</p>
+            <HousingLoanHistory v-if="mode === 'none'" :loan="v.loan" @notify="(k, t) => emit('notify', k, t)" />
           </article>
         </div>
       </section>

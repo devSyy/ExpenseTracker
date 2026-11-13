@@ -5,6 +5,10 @@
 //   loans : 주택에 연결한 대출 현황 · 기존 대출 연결 · 새 대출 추가
 //   schedule : 회차별 상환 스케줄 · 실납부 기록
 //   price : 주택 가격 시뮬레이션 + 미래 자산 시뮬레이션
+//   rate : 금리 변동 시뮬레이션
+//   prepay : 조기상환 분석 A/B · 계획 저장
+//   sell : 매도 손익 · 손익분기
+//   cashflow : 월별 현금흐름 · LTV · DSR
 // 금리·조기상환·매도 분석 탭(P1)은 이후 단계에서 여기에 더한다.
 import { computed, ref } from 'vue'
 
@@ -15,7 +19,11 @@ const TABS = [
   { key: 'homes', label: '주택' },
   { key: 'loans', label: '대출' },
   { key: 'schedule', label: '상환 스케줄' },
-  { key: 'price', label: '시뮬레이션' }
+  { key: 'price', label: '시뮬레이션' },
+  { key: 'rate', label: '금리 변동' },
+  { key: 'prepay', label: '조기상환' },
+  { key: 'sell', label: '매도 손익' },
+  { key: 'cashflow', label: '현금흐름' }
 ] as const
 type TabKey = typeof TABS[number]['key']
 
@@ -74,6 +82,10 @@ function notify(kind: 'ok' | 'err', text: string) {
     <HousingLoansTab v-else-if="tab === 'loans'" @notify="notify" />
     <HousingScheduleTab v-else-if="tab === 'schedule'" @notify="notify" />
     <HousingSimTab v-else-if="tab === 'price'" />
+    <HousingRateTab v-else-if="tab === 'rate'" />
+    <HousingPrepayTab v-else-if="tab === 'prepay'" @notify="notify" />
+    <HousingSellTab v-else-if="tab === 'sell'" />
+    <HousingCashflowTab v-else-if="tab === 'cashflow'" @notify="notify" />
 
     <p class="text-[11px] text-slate-400">시세·순자산은 입력한 값 기준이에요. 외부 시세를 자동으로 가져오지 않습니다.</p>
   </div>

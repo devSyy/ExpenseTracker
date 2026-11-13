@@ -8,7 +8,7 @@
 
 import type { Loan } from '~/composables/useLoans'
 import { buildSchedule, daysBetweenYmd, type AmortRow } from './amortization'
-import { loanRecords, loanToAmort, type HousingAssumptions, type HousingState, type House, type LoanSchedulePlan } from './housingData'
+import { resolvePlan, type HousingAssumptions, type HousingState, type House, type LoanSchedulePlan } from './housingData'
 
 export const HOUSING_LOAN_METHODS = ['원리금균등', '원금균등', '만기일시상환'] as const
 export const RATE_TYPES = ['고정', '변동', '혼합'] as const
@@ -209,9 +209,9 @@ export function loanStatus(
   }
   if (closed) return base
 
-  const plan = loanToAmort(loan, baseDate, opts)
-  if ('error' in plan) return { ...base, error: plan.error }
-  const { events, actuals } = loanRecords(state, loan.id, plan, false)
+  const rp = resolvePlan(loan, state, baseDate, opts, false)
+  if ('error' in rp) return { ...base, error: rp.error }
+  const { plan, amort: events, actuals } = rp
   const res = buildSchedule(plan.loan, events, actuals)
   const future = res.rows.filter((r) => r.date > today)
   const past = res.rows.filter((r) => r.date <= today)

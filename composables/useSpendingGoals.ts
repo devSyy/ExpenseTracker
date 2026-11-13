@@ -13,7 +13,7 @@ import { buildDayMap, firstYearOf, normalizeCategoryBudgets, type DayMap, type S
 const clone = (g: SpendingGoals): SpendingGoals => ({ monthly: g.monthly, overrides: { ...g.overrides }, categories: normalizeCategoryBudgets(g.categories) })
 
 export function useSpendingGoals() {
-  const { transactions } = useExpenses()
+  const { calcTransactions: transactions } = useExpenses()
   const fam = useFamily()
   const tax = useTaxonomies()
 

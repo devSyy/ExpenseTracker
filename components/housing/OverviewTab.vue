@@ -7,6 +7,7 @@ import { formatEokMan, todayYmd } from '~/utils/format'
 import { useHousing } from '~/composables/useHousing'
 import { useLoans } from '~/composables/useLoans'
 import { buildOverview } from '~/utils/housingOverview'
+import { rateRiskPlusOne } from '~/utils/housingRate'
 import type { ChartSeries } from './SimLineChart.vue'
 import type { BarStack } from './SimBarChart.vue'
 
@@ -34,6 +35,13 @@ const years = computed(() => Math.max(1, ...scope.value.map((s) => s.house.holdY
 const ov = computed(() => scope.value.length
   ? buildOverview({ summaries: scope.value, state: housing.state.value, loans: loans.state.value.loans, baseDate: loans.state.value.baseDate, today, years: years.value })
   : null)
+
+/** 변동금리 위험: 금리 +1%p면 월 상환액이 얼마나 느나 */
+const risk = computed(() => {
+  const ids = new Set(scope.value.map((s) => s.house.id))
+  const ls = loans.state.value.loans.filter((l) => l.houseId && ids.has(l.houseId))
+  return rateRiskPlusOne(ls, housing.state.value, loans.state.value.baseDate, today, housing.state.value.assumptions)
+})
 
 const sellView = ref<'today' | 'future'>('today')
 const won = (n: number) => `${Math.round(n).toLocaleString('ko-KR')}원`
@@ -126,6 +134,9 @@ const g7 = computed(() => {
         </li>
         <li v-if="ov.staleCount" class="rounded-md bg-amber-50 text-amber-900 px-3 py-2">6개월 넘게 갱신하지 않은 시세가 있어요. <NuxtLink :to="tabTo('homes')" class="font-bold underline">시세 갱신하기</NuxtLink></li>
         <li v-if="!ov.loanCount" class="rounded-md bg-slate-100 text-slate-700 px-3 py-2">대출이 없나요? 대출이 있다면 연결해야 정확한 순자산이 나와요. <NuxtLink :to="tabTo('loans')" class="font-bold underline">대출 연결하기</NuxtLink></li>
+        <li v-if="risk.count && risk.monthlyIncrease > 0" class="rounded-md bg-amber-50 text-amber-900 px-3 py-2">
+          변동금리 대출{{ risk.count > 1 ? ` ${risk.count}건` : '' }}: 금리가 1%p 오르면 월 상환액이 약 {{ formatEokMan(risk.monthlyIncrease) }} 늘어요. <NuxtLink :to="tabTo('rate')" class="font-bold underline">금리 변동 보기</NuxtLink>
+        </li>
         <li v-for="e in ov.loanErrors" :key="e" class="rounded-md bg-rose-50 text-rose-800 px-3 py-2">{{ e }} — 그래프·예상에서 빠졌어요.</li>
       </ul>
 

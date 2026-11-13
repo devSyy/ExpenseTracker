@@ -11,7 +11,7 @@
 
 import type { Loan } from '~/composables/useLoans'
 import { buildSchedule, type AmortRow } from './amortization'
-import { loanRecords, loanToAmort, type HousingAssumptions, type HousingState, type LoanPayment, type LoanSchedulePlan } from './housingData'
+import { resolvePlan, type HousingAssumptions, type HousingState, type LoanPayment, type LoanSchedulePlan } from './housingData'
 
 export type RowState = 'paid' | 'diff' | 'unrecorded' | 'scheduled'
 
@@ -70,9 +70,9 @@ export function scheduleView(
     plan: null, error: null, rows: [], canRecord: false, recordBlockedReason: null, notes: [], warnings: [],
     counts: { paid: 0, diff: 0, unrecorded: 0, scheduled: 0 }, totals: { principal: 0, interest: 0, extra: 0, fee: 0 }
   }
-  const plan = loanToAmort(loan, baseDate, opts)
-  if ('error' in plan) return { ...empty, error: plan.error }
-  const { events, actuals } = loanRecords(state, loan.id, plan)
+  const rp = resolvePlan(loan, state, baseDate, opts)
+  if ('error' in rp) return { ...empty, error: rp.error }
+  const { plan, amort: events, actuals } = rp
   const res = buildSchedule(plan.loan, events, actuals)
   const idBySeq = new Map(actuals.map((a) => [a.seq, a.id]))
   const counts = { ...empty.counts }

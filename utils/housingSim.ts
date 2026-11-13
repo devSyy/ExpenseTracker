@@ -8,7 +8,7 @@
 
 import type { Loan } from '~/composables/useLoans'
 import { addMonthsClamped, buildSchedule, prepayFee, type AmortEvent, type AmortResult } from './amortization'
-import { loanRecords, loanToAmort, type HousingAssumptions, type HousingScenarios, type HousingState, type PriceSegment } from './housingData'
+import { resolvePlan, type HousingAssumptions, type HousingScenarios, type HousingState, type PriceSegment } from './housingData'
 
 // ── 시세 ──
 
@@ -102,6 +102,11 @@ export interface LoanPath {
   notes: string[]
   /** 실행일부터 계산했는지 — 아니면 지난 이자를 알 수 없다 */
   fromStart: boolean
+  /**
+   * 만기 처리(대환·완납)된 대출이면 그 날짜. 회차는 그 날까지만 남기고, 이후 잔액은 0으로 본다.
+   * 실질 손익·지난 이자에는 들어가지만 앞으로의 상환·잔액에는 들어가지 않는다.
+   */
+  closedOn: string | null
 }
 
 /** date 시점 잔액 — 그 날짜까지의 마지막 회차 상환 후 잔액, 회차 전이면 시작 잔액 */
@@ -112,6 +117,31 @@ export function balanceAt(result: AmortResult, startBalance: number, date: strin
     bal = r.closing
   }
   return bal
+}
+
+/** 대출 경로의 date 시점 잔액 — 만기 처리된 대출은 그 날 이후 0 */
+export function pathBalanceAt(p: LoanPath, date: string): number {
+  if (p.error) return 0
+  if (p.closedOn && date >= p.closedOn) return 0
+  return balanceAt(p.result, p.result.rows[0]?.opening ?? 0, date)
+}
+
+/**
+ * 주택에 연결된 대출 경로 — 상환 중인 대출 + 만기 처리된 대출(대환 전 대출 등, 지난 이자 집계용).
+ * extra: 월 추가 상환을 적용할 대출과 금액.
+ */
+export function houseLoanPaths(
+  loans: Loan[],
+  houseId: string,
+  state: HousingState,
+  baseDate: string,
+  today: string,
+  opts?: Pick<HousingAssumptions, 'rounding' | 'interestRound'>,
+  extra?: { loanId: string; amount: number } | null
+): LoanPath[] {
+  return loans
+    .filter((l) => l.houseId === houseId && (l.status === '만기' || l.balance > 0))
+    .map((l) => loanPath(l, state, baseDate, today, extra && extra.loanId === l.id ? extra.amount : 0, opts))
 }
 
 /**
@@ -126,11 +156,26 @@ export function loanPath(
   extraMonthly = 0,
   opts?: Pick<HousingAssumptions, 'rounding' | 'interestRound'>
 ): LoanPath {
-  const plan = loanToAmort(loan, baseDate, opts)
-  if ('error' in plan) {
-    return { loan, result: buildSchedule({ principal: 0, annualRate: 0, method: '원리금균등', termMonths: 0 }), balanceToday: 0, error: plan.error, notes: [], fromStart: false }
+  const failed = (error: string): LoanPath => ({ loan, result: buildSchedule({ principal: 0, annualRate: 0, method: '원리금균등', termMonths: 0 }), balanceToday: 0, error, notes: [], fromStart: false, closedOn: null })
+  // 만기 처리된 대출: 대환 기록일(없으면 잔액 기준일)까지만 — 실행일부터 계산할 수 있을 때만 의미가 있다
+  if (loan.status === '만기') {
+    const closedOn = state.loanEvents.find((e) => e.loanId === loan.id && e.kind === 'refinance')?.date ?? loan.balanceAsOf ?? null
+    if (!closedOn) return failed('만기 처리일을 알 수 없어 지난 이자에서 뺐어요')
+    const rp = resolvePlan({ ...loan, balance: 0 }, state, baseDate, opts)
+    if ('error' in rp || rp.plan.mode !== 'fromStart') return failed('최초 대출 금액·실행일이 없어 지난 이자를 알 수 없어요')
+    const full = buildSchedule(rp.plan.loan, rp.amort, rp.actuals)
+    const rows = full.rows.filter((r) => r.date <= closedOn)
+    const sum = (f: (r: (typeof rows)[number]) => number) => rows.reduce((s, r) => s + f(r), 0)
+    const result: AmortResult = {
+      ...full, rows,
+      totalPrincipal: sum((r) => r.principal), totalInterest: sum((r) => r.interest), totalExtra: sum((r) => r.extra), totalFee: sum((r) => r.fee),
+      totalPaid: sum((r) => r.principal + r.interest + r.extra + r.fee), months: rows.length, lastDate: rows[rows.length - 1]?.date ?? ''
+    }
+    return { loan, result, balanceToday: 0, error: null, notes: [], fromStart: true, closedOn }
   }
-  const { events, actuals } = loanRecords(state, loan.id, plan)
+  const rp = resolvePlan(loan, state, baseDate, opts)
+  if ('error' in rp) return failed(rp.error)
+  const { plan, amort: events, actuals } = rp
   const notes = [...plan.notes]
   let all: AmortEvent[] = events
   if (extraMonthly > 0) {
@@ -148,7 +193,8 @@ export function loanPath(
   return {
     loan, result, error: null, notes,
     balanceToday: balanceAt(result, plan.loan.principal, today),
-    fromStart: plan.mode === 'fromStart'
+    fromStart: plan.mode === 'fromStart',
+    closedOn: null
   }
 }
 
@@ -255,7 +301,7 @@ export function simulateFuture(paths: LoanPath[], input: FutureInput, today: str
     }
     prevDate = date
     const price = priceAfterMonths(input.price0, m, input.path)
-    const balance = okPaths.reduce((s, p) => s + balanceAt(p.result, p.balanceToday, date), 0)
+    const balance = okPaths.reduce((s, p) => s + pathBalanceAt(p, date), 0)
     const pl = price - sellCostOf(price) - tax - input.acqTotal - (pastInterest + cumInterest) - (input.pastHoldingCost + holdYear * (m / 12)) - (pastFees + cumFees)
     if (breakEvenMonth === null && pl >= 0) breakEvenMonth = m
     else if (breakEvenMonth !== null && pl < 0) relapse = true
@@ -280,7 +326,7 @@ export function simulateFuture(paths: LoanPath[], input: FutureInput, today: str
   const missing: string[] = []
   if (input.capitalGainsTax === null) missing.push('양도세 미반영')
   if (input.holdingCostYear === null) missing.push('보유비용 미입력')
-  if (okPaths.some((p) => !p.fromStart)) missing.push('지난 이자 일부 미포함(최초 대출 금액·실행일 없음)')
+  if (okPaths.some((p) => !p.fromStart) || paths.some((p) => p.error && p.loan.status === '만기')) missing.push('지난 이자 일부 미포함(최초 대출 금액·실행일 없음)')
 
   return {
     horizon: T.date,

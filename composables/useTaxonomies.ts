@@ -32,6 +32,7 @@ import {
   type TxType
 } from '~/utils/types'
 import { localOnly } from '~/utils/syncEngine'
+import { LOAN_PRINCIPAL_CATEGORY } from '~/utils/housingLedger'
 
 const categories = categoriesRepo.state
 const payments = paymentsRepo.state
@@ -493,7 +494,9 @@ function resetToDefaultsHere() {
     ...DEFAULT_INCOME_CATEGORIES.map((name) => ({ name, isFixed: false, hidden: false, type: '수입' as TxType })),
     // 환불·계좌이체는 필수 카테고리 — 초기화 후에도 유지하며 지출제외가 기본으로 켜진다
     { name: REFUND_CATEGORY, isFixed: false, hidden: false, type: '지출' as TxType, excludeFromCalc: true },
-    { name: TRANSFER_CATEGORY, isFixed: false, hidden: false, type: '이체' as TxType, excludeFromCalc: true }
+    { name: TRANSFER_CATEGORY, isFixed: false, hidden: false, type: '이체' as TxType, excludeFromCalc: true },
+    // 대출원금상환: 원리금 분할의 원금 쪽(주택 메뉴) — 이체 유형
+    { name: LOAN_PRINCIPAL_CATEGORY, isFixed: false, hidden: false, type: '이체' as TxType, excludeFromCalc: true }
   ]
   // 초기화된 결제수단은 모두 '기본' 태그이며 카테고리 매핑은 비어 있다
   payments.value = DEFAULT_PAYMENT_METHODS.map((name) => ({

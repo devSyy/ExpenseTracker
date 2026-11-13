@@ -12,14 +12,14 @@ import { detectCollectionGaps } from '~/utils/dataCheck'
 const memos = reportMemosRepo.state
 
 export function useMonthReport() {
-  const { transactions } = useExpenses()
+  const { transactions, calcTransactions } = useExpenses()
   const fam = useFamily()
   const tax = useTaxonomies()
 
   const reportTxs = computed<ReportTx[]>(() => {
     const hidden = new Set(tax.categories.value.filter((c) => c.hidden).map((c) => c.name))
     const out: ReportTx[] = []
-    for (const t of transactions.value) {
+    for (const t of calcTransactions.value) {
       if (!fam.isMemberActive(t.memberId) || hidden.has(t.category)) continue
       const base = { id: t.id, date: t.date, amount: Number(t.amount) || 0, category: t.category, paymentMethod: t.paymentMethod, costType: t.costType, description: t.description, oneOff: t.oneOff === true }
       const kind = flowKind(t)

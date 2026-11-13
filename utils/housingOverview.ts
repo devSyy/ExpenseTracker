@@ -6,7 +6,7 @@
 import type { Loan } from '~/composables/useLoans'
 import { addMonthsClamped, daysInMonth } from './amortization'
 import { currentPrice, type HouseSummary, type HousingState, type PricePoint } from './housingData'
-import { balanceAt, loanPath, scenarioPath, simulateFuture, pastHoldingCost, recentHoldingCost, type LoanPath } from './housingSim'
+import { balanceAt, houseLoanPaths, scenarioPath, simulateFuture, pastHoldingCost, recentHoldingCost, type LoanPath } from './housingSim'
 
 export interface OverviewInput {
   summaries: HouseSummary[]
@@ -77,7 +77,8 @@ export function buildOverview(inp: OverviewInput): Overview {
   const ids = new Set(held.map((s) => s.house.id))
   const linked = inp.loans.filter((l) => l.houseId && ids.has(l.houseId) && l.status !== '만기' && l.balance > 0)
   const opts = state.assumptions
-  const paths: LoanPath[] = linked.map((l) => loanPath(l, state, inp.baseDate, today, 0, opts))
+  // 일정 계산은 만기 처리된(대환 전) 대출도 포함 — 지난 이자·실질 손익에 들어간다. 잔액 카드는 linked(입력 잔액) 기준
+  const paths: LoanPath[] = held.flatMap((s) => houseLoanPaths(inp.loans, s.house.id, state, inp.baseDate, today, opts))
   const ok = paths.filter((p) => !p.error)
 
   const price = held.reduce((s, x) => s + x.current.price, 0)
@@ -220,7 +221,7 @@ export function buildOverview(inp: OverviewInput): Overview {
     timeline: { labels, todayIndex, priceActual, priceProjected, balanceActual, balanceProjected, equity, equityLow, equityHigh },
     years: [...yMap.values()].sort((a, b) => a.year - b.year),
     next12,
-    loanErrors: paths.filter((p) => p.error).map((p) => `${p.loan.product || p.loan.institution}: ${p.error}`)
+    loanErrors: paths.filter((p) => p.error && p.loan.status !== '만기').map((p) => `${p.loan.product || p.loan.institution}: ${p.error}`)
   }
 }
 
@@ -233,6 +234,7 @@ function priceOn(s: HouseSummary, prices: PricePoint[], at: string): number {
  * 잔액부터 계산하는 대출은 잔액 기준일 전을 알 수 없어 NaN(그래프에서 빈 구간).
  */
 function pastBalance(p: LoanPath, at: string, asOf: string): number {
+  if (p.closedOn && at >= p.closedOn) return 0
   const start = p.result.rows[0]?.opening ?? 0
   if (p.fromStart) return at < (p.loan.startDate ?? '') ? 0 : balanceAt(p.result, start, at)
   return at < asOf ? NaN : balanceAt(p.result, start, at)

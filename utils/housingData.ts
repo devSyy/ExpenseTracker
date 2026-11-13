@@ -60,8 +60,25 @@ export interface HoldingCost {
   txId?: string
 }
 
-/** 대출 조건 변경 이력 — 날짜 기준. 상환 엔진(AmortEvent)에 그대로 넘긴다 */
-export type LoanEvent = AmortEvent & {
+/**
+ * 대출 조건 변경 이력 7종 — 날짜 기준. 설계 §4-4.
+ * 금리 변경·추가 대출·중도상환·상환 방식 변경·거치 종료는 상환 엔진 이벤트로 재생한다(loanRecords).
+ * 만기 연장은 Loan.maturityDate를 바꾸고(이전 값은 prevMaturity에 보관), 대환은 새 대출을 만들고 기존 대출을 만기 처리한다.
+ * prevRate / prevMethod: 기록하면서 대출 메뉴의 '현재' 금리·방식을 새 값으로 바꾸므로,
+ * 실행일부터 다시 계산할 때 처음 값을 되살리는 데 쓴다(resolvePlan).
+ */
+export type LoanEventBody =
+  | { kind: 'rateChange'; rate: number; prevRate?: number }
+  | { kind: 'additional'; amount: number }
+  | { kind: 'prepay'; amount: number; mode: 'shorten' | 'reduce'; fee?: number; feePct?: number }
+  | { kind: 'extend'; maturity: string; prevMaturity: string }
+  | { kind: 'methodChange'; method: AmortMethod; prevMethod?: string }
+  | { kind: 'graceEnd' }
+  | { kind: 'refinance'; newLoanId: string }
+
+export type LoanEventKind = LoanEventBody['kind']
+
+export type LoanEvent = LoanEventBody & {
   id: string
   loanId: string
   date: string
@@ -102,6 +119,8 @@ export interface HousingAssumptions {
   sellCostPct: number
   /** 투자 수익 세율(%) */
   investTaxPct: number
+  /** DSR·주거비 비중 계산용 연 소득(세전). null = 미입력 */
+  annualIncome: number | null
   rounding: 'none' | 'won'
   interestRound: 'floor' | 'round'
 }
@@ -122,7 +141,7 @@ export function defaultScenarios(): HousingScenarios {
 }
 
 export function defaultAssumptions(): HousingAssumptions {
-  return { sellCostPct: 0.5, investTaxPct: 15.4, rounding: 'won', interestRound: 'floor' }
+  return { sellCostPct: 0.5, investTaxPct: 15.4, annualIncome: null, rounding: 'won', interestRound: 'floor' }
 }
 
 /** 주택은 예시 데이터 없이 빈 상태로 시작한다(빈 화면 안내 E-01) */
@@ -186,7 +205,8 @@ function normalizeEvent(x: unknown): LoanEvent | null {
   if (!isObj(x) || !isStr(x.id) || !isStr(x.loanId) || !isDate(x.date)) return null
   const base = { id: x.id, loanId: x.loanId, date: x.date, note: optStr(x.note), planned: x.planned === true ? true : undefined }
   switch (x.kind) {
-    case 'rateChange': return nonNeg(x.rate) ? { ...base, kind: 'rateChange', rate: x.rate } : null
+    case 'rateChange':
+      return nonNeg(x.rate) ? { ...base, kind: 'rateChange', rate: x.rate, ...(nonNeg(x.prevRate) ? { prevRate: x.prevRate } : {}) } : null
     case 'additional': return nonNeg(x.amount) && x.amount > 0 ? { ...base, kind: 'additional', amount: x.amount } : null
     case 'prepay':
       if (!(nonNeg(x.amount) && x.amount > 0)) return null
@@ -196,9 +216,12 @@ function normalizeEvent(x: unknown): LoanEvent | null {
         ...(nonNeg(x.fee) ? { fee: x.fee } : {}),
         ...(nonNeg(x.feePct) ? { feePct: x.feePct } : {})
       }
-    case 'extend': return isNum(x.termMonths) && x.termMonths >= 1 ? { ...base, kind: 'extend', termMonths: Math.floor(x.termMonths) } : null
-    case 'methodChange': return METHODS.includes(x.method) ? { ...base, kind: 'methodChange', method: x.method } : null
+    case 'extend':
+      return isDate(x.maturity) && isDate(x.prevMaturity) ? { ...base, kind: 'extend', maturity: x.maturity, prevMaturity: x.prevMaturity } : null
+    case 'methodChange':
+      return METHODS.includes(x.method) ? { ...base, kind: 'methodChange', method: x.method, ...(optStr(x.prevMethod) ? { prevMethod: x.prevMethod } : {}) } : null
     case 'graceEnd': return { ...base, kind: 'graceEnd' }
+    case 'refinance': return isStr(x.newLoanId) ? { ...base, kind: 'refinance', newLoanId: x.newLoanId } : null
     default: return null
   }
 }
@@ -251,6 +274,7 @@ function normalizeAssumptions(x: unknown): HousingAssumptions {
     sellCostPct: isNum(x.sellCostPct) && x.sellCostPct >= 0 && x.sellCostPct <= 20 ? x.sellCostPct : d.sellCostPct,
     investTaxPct: isNum(x.investTaxPct) && x.investTaxPct >= 0 && x.investTaxPct <= 100 ? x.investTaxPct : d.investTaxPct,
     rounding: x.rounding === 'none' ? 'none' : 'won',
+    annualIncome: nonNeg(x.annualIncome) && x.annualIncome > 0 ? x.annualIncome : null,
     interestRound: x.interestRound === 'round' ? 'round' : 'floor'
   }
 }
@@ -496,12 +520,63 @@ export function loanRecords(
   loanId: string,
   plan: Pick<LoanSchedulePlan, 'mode' | 'loan'>,
   includePlanned = true
-): { events: LoanEvent[]; actuals: LoanPayment[] } {
+): { events: LoanEvent[]; amort: AmortEvent[]; actuals: LoanPayment[] } {
   const since = plan.mode === 'fromBalance' ? plan.loan.startDate ?? '' : ''
+  const events = state.loanEvents
+    .filter((e) => e.loanId === loanId && ENGINE_KINDS.has(e.kind) && (includePlanned || !e.planned) && e.date > since)
+    .sort((a, b) => a.date.localeCompare(b.date))
   return {
-    events: state.loanEvents
-      .filter((e) => e.loanId === loanId && (includePlanned || !e.planned) && e.date > since)
-      .sort((a, b) => a.date.localeCompare(b.date)),
+    events,
+    amort: events.map(toAmortEvent).filter((e): e is AmortEvent => e !== null),
     actuals: plan.mode === 'fromStart' ? state.payments.filter((p) => p.loanId === loanId) : []
   }
+}
+
+/** 상환 엔진에 재생하는 이력 종류(만기 연장·대환은 대출 정보 자체를 바꾼다) */
+const ENGINE_KINDS = new Set<LoanEventKind>(['rateChange', 'additional', 'prepay', 'methodChange', 'graceEnd'])
+
+export function toAmortEvent(e: LoanEvent): AmortEvent | null {
+  switch (e.kind) {
+    case 'rateChange': return { kind: 'rateChange', date: e.date, rate: e.rate }
+    case 'additional': return { kind: 'additional', date: e.date, amount: e.amount }
+    case 'prepay': return { kind: 'prepay', date: e.date, amount: e.amount, mode: e.mode, fee: e.fee, feePct: e.feePct }
+    case 'methodChange': return { kind: 'methodChange', date: e.date, method: e.method }
+    case 'graceEnd': return { kind: 'graceEnd', date: e.date }
+    default: return null
+  }
+}
+
+export interface ResolvedPlan {
+  plan: LoanSchedulePlan
+  events: LoanEvent[]
+  amort: AmortEvent[]
+  actuals: LoanPayment[]
+}
+
+/**
+ * 대출 → 상환 엔진 입력 + 재생할 이력·실납부. 화면·시뮬레이션은 모두 이 함수로 일정을 만든다.
+ * 금리·방식 변경을 기록하면 대출 메뉴의 현재 값도 새 값으로 바뀌므로, 재생 구간의 첫 변경 기록에 남긴
+ * 이전 값(prevRate·prevMethod)으로 시작 조건을 되돌린다 — 처음부터 새 금리로 계산되는 일을 막는다.
+ */
+export function resolvePlan(
+  loan: Loan,
+  state: HousingState,
+  baseDate: string,
+  opts: Pick<HousingAssumptions, 'rounding' | 'interestRound'> = defaultAssumptions(),
+  includePlanned = true
+): ResolvedPlan | { error: string } {
+  const plan = loanToAmort(loan, baseDate, opts)
+  if ('error' in plan) return plan
+  const rec = loanRecords(state, loan.id, plan, includePlanned)
+  const firstRate = rec.events.find((e) => e.kind === 'rateChange')
+  const firstMethod = rec.events.find((e) => e.kind === 'methodChange')
+  const startLoan = { ...plan.loan }
+  if (firstRate?.kind === 'rateChange' && firstRate.prevRate !== undefined && !firstRate.planned) startLoan.annualRate = firstRate.prevRate
+  if (firstMethod?.kind === 'methodChange' && firstMethod.prevMethod && !firstMethod.planned) {
+    const m = toMethod(firstMethod.prevMethod)
+    if (m) startLoan.method = m
+  }
+  // 시작 조건을 되돌렸으면 은행 고지 월상환액(현재 조건 기준)은 쓰지 않는다
+  if (startLoan.annualRate !== plan.loan.annualRate || startLoan.method !== plan.loan.method) startLoan.quotedPayment = null
+  return { plan: { ...plan, loan: startLoan }, ...rec }
 }

@@ -37,11 +37,11 @@ function toGroups(map: Map<string, Acc>, signed = false): FlowGroup[] {
 }
 
 function build() {
-const { filteredAll, expenseTotal, incomeFiltered, filters } = useExpenses()
+const { filteredAllCalc, expenseTotal, incomeFiltered, filters } = useExpenses()
 
 const buckets = computed(() => {
   const maps: Record<Bucket, Map<string, Acc>> = { 수입: new Map(), 지출: new Map(), 저축: new Map() }
-  for (const t of filteredAll.value) {
+  for (const t of filteredAllCalc.value) {
     const k = flowKind(t)
     if (k === null) continue
     const eff: Bucket = isSavingsFlow(t) ? '저축' : k
