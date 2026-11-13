@@ -53,7 +53,7 @@ function togglePayment(p: string) {
 </script>
 
 <template>
-  <form class="x-panel" data-test="rule-form" @submit.prevent="emit('submit')" @keydown.esc="emit('cancel')">
+  <form class="x-panel max-sm:!p-3" data-test="rule-form" @submit.prevent="emit('submit')" @keydown.esc="emit('cancel')">
     <div class="flex items-center justify-between mb-3">
       <b class="text-sm text-slate-900">{{ editing ? '규칙 수정' : '새 규칙' }}</b>
       <button type="button" class="text-xs text-slate-500 hover:text-slate-800" @click="emit('cancel')">{{ editing ? '수정 취소' : '닫기' }} ✕</button>
@@ -97,7 +97,7 @@ function togglePayment(p: string) {
         <div class="x-field lg:col-span-2"><span class="x-label">이 결제수단일 때만 (비우면 모두)</span>
           <div class="flex flex-wrap gap-1.5 mt-1">
             <button
-              v-for="p in paymentOptions" :key="p" type="button" class="x-chip !text-xs" :class="draft.whenPayments.includes(p) ? '!bg-brand-600 !text-white' : 'hover:bg-slate-200'"
+              v-for="p in paymentOptions" :key="p" type="button" class="x-chip !text-xs max-sm:!py-1.5" :class="draft.whenPayments.includes(p) ? '!bg-brand-600 !text-white' : 'hover:bg-slate-200'"
               :aria-pressed="draft.whenPayments.includes(p)" @click="togglePayment(p)"
             >{{ p }}</button>
           </div>
@@ -123,6 +123,7 @@ function togglePayment(p: string) {
         </ul>
       </template>
     </div>
-    <div class="flex justify-end gap-2 mt-3"><button type="button" class="x-btn" @click="emit('cancel')">취소</button><button type="submit" class="x-btn-primary" data-test="rule-submit">{{ editing ? '저장' : '규칙 추가' }}</button></div>
+    <!-- 좁은 화면은 두 버튼을 반씩 나눠 크게 -->
+    <div class="grid grid-cols-2 sm:flex sm:justify-end gap-2 mt-3"><button type="button" class="x-btn" @click="emit('cancel')">취소</button><button type="submit" class="x-btn-primary" data-test="rule-submit">{{ editing ? '저장' : '규칙 추가' }}</button></div>
   </form>
 </template>

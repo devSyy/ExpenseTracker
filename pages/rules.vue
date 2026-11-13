@@ -326,6 +326,10 @@ type ListSort = 'priority' | 'wins' | 'hits' | 'category' | 'keyword'
 const LIST_SORT_LABEL: Record<ListSort, string> = { priority: '우선순위 순', wins: '지금 분류하는 거래 많은 순', hits: '누적 적용 많은 순', category: '카테고리 이름 순', keyword: '키워드 이름 순' }
 const listSort = ref<ListSort>('priority')
 const filterActive = computed(() => !!q.value.trim() || !!catFilter.value || !!kindFilter.value || !!stateFilter.value || onlyIssues.value)
+/** 좁은 화면에서 필터·정렬 칸을 펼쳤는지 — 접어 두면 검색창만 보인다 */
+const showListFilters = ref(false)
+/** 검색어를 뺀 필터·정렬 중 기본값이 아닌 것 수 (접힌 필터 버튼에 표시) */
+const listFilterCount = computed(() => [catFilter.value, kindFilter.value, stateFilter.value, onlyIssues.value, listSort.value !== 'priority'].filter(Boolean).length)
 /** 순서를 바꿀 수 있는지 — 일부만 보이거나 다른 기준으로 정렬하면 화면 순서가 우선순위와 달라 헷갈린다 */
 const reorderable = computed(() => !filterActive.value && listSort.value === 'priority')
 function clearListFilter() { q.value = ''; catFilter.value = ''; kindFilter.value = ''; stateFilter.value = ''; onlyIssues.value = false }
@@ -531,6 +535,19 @@ function sortBy(key: ApplySortKey) {
   else applySort.value = { key, dir: key === 'date' || key === 'amount' ? -1 : 1 }
 }
 const sortMark = (key: ApplySortKey) => (applySort.value?.key === key ? (applySort.value.dir === 1 ? '▲' : '▼') : '')
+/** 좁은 화면(표 머리글이 없는 카드 목록)용 정렬 선택 — 'key:dir' 문자열, 빈 값은 기본 순서 */
+const APPLY_SORT_OPTIONS: [string, string][] = [
+  ['', '기본 순서'], ['date:-1', '최근 날짜 순'], ['date:1', '오래된 날짜 순'], ['amount:-1', '금액 큰 순'], ['amount:1', '금액 작은 순'],
+  ['description:1', '내용 이름 순'], ['to:1', '변경 카테고리 순'], ['from:1', '현재 카테고리 순']
+]
+const applySortSel = computed({
+  get: () => (applySort.value ? `${applySort.value.key}:${applySort.value.dir}` : ''),
+  set: (v: string) => {
+    if (!v) { applySort.value = null; return }
+    const [key, dir] = v.split(':')
+    applySort.value = { key: key as ApplySortKey, dir: (Number(dir) === -1 ? -1 : 1) }
+  }
+})
 // 적용 대기 목록 필터 — 걸러진 거래만 보이고, 선택·적용도 보이는 거래에만 한다
 const applyQ = ref('')
 const applyFrom = ref('')
@@ -658,36 +675,36 @@ function onApply() {
       </div>
     </transition>
 
-    <div class="flex items-start justify-between flex-wrap gap-3">
-      <div>
+    <div class="flex items-start justify-between gap-3">
+      <div class="min-w-0">
         <div class="text-xs text-slate-500">수입/지출 › 분류 규칙</div>
-        <h2 class="text-2xl font-extrabold text-slate-900 tracking-tight">분류 규칙</h2>
-        <p class="text-sm text-slate-500 mt-0.5">가맹점·내용에 키워드가 있으면 카테고리를 자동으로 정합니다. <b class="text-slate-700">목록 위쪽 규칙이 먼저</b> 적용됩니다.</p>
+        <h2 class="text-xl sm:text-2xl font-extrabold text-slate-900 tracking-tight">분류 규칙</h2>
+        <p class="text-xs sm:text-sm text-slate-500 mt-0.5">가맹점·내용에 키워드가 있으면 카테고리를 자동으로 정합니다. <b class="text-slate-700">목록 위쪽 규칙이 먼저</b> 적용됩니다.</p>
       </div>
-      <button v-if="!formOpen" type="button" class="x-btn-primary" data-test="rule-new" @click="openNew">+ 새 규칙</button>
+      <button v-if="!formOpen" type="button" class="x-btn-primary shrink-0" data-test="rule-new" @click="openNew">+ 새 규칙</button>
     </div>
 
-    <!-- 요약 -->
-    <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
-      <button type="button" class="x-kpi text-left hover:border-brand-300 transition-colors" :class="tab === 'rules' ? '!border-brand-500 ring-1 ring-brand-500/30' : ''" @click="tab = 'rules'">
+    <!-- 요약 — 좁은 화면에서는 이 카드가 곧 탭이다 (아래 탭 줄은 sm 이상에서만) -->
+    <div class="grid grid-cols-2 lg:grid-cols-4 gap-2 sm:gap-3">
+      <button type="button" class="x-kpi text-left hover:border-brand-300 transition-colors max-sm:!px-3 max-sm:!py-2" :class="tab === 'rules' ? '!border-brand-500 ring-1 ring-brand-500/30' : ''" :aria-pressed="tab === 'rules'" @click="tab = 'rules'">
         <div class="x-kpi-label">규칙</div>
-        <div class="x-kpi-num">{{ rules.length }}<span class="text-sm font-bold text-slate-400 ml-1">개</span></div>
-        <div class="text-[11px] text-slate-500 mt-0.5">사용 중 {{ enabledCount }} · 꺼짐 {{ rules.length - enabledCount }}</div>
+        <div class="x-kpi-num max-sm:!mt-0.5">{{ rules.length }}<span class="text-sm font-bold text-slate-400 ml-1">개</span></div>
+        <div class="text-[11px] text-slate-500 mt-0.5 truncate">사용 중 {{ enabledCount }} · 꺼짐 {{ rules.length - enabledCount }}</div>
       </button>
-      <button type="button" class="x-kpi text-left hover:border-brand-300 transition-colors" :class="tab === 'audit' ? '!border-brand-500 ring-1 ring-brand-500/30' : ''" @click="tab = 'audit'">
+      <button type="button" class="x-kpi text-left hover:border-brand-300 transition-colors max-sm:!px-3 max-sm:!py-2" :class="tab === 'audit' ? '!border-brand-500 ring-1 ring-brand-500/30' : ''" :aria-pressed="tab === 'audit'" @click="tab = 'audit'">
         <div class="x-kpi-label">점검 필요</div>
-        <div class="x-kpi-num" :class="auditIssueCount ? '!text-amber-600' : '!text-emerald-600'">{{ auditIssueCount }}<span class="text-sm font-bold text-slate-400 ml-1">건</span></div>
-        <div class="text-[11px] text-slate-500 mt-0.5">{{ auditIssueCount ? '가려짐 · 충돌 · 중복' : '이상 없음' }}</div>
+        <div class="x-kpi-num max-sm:!mt-0.5" :class="auditIssueCount ? '!text-amber-600' : '!text-emerald-600'">{{ auditIssueCount }}<span class="text-sm font-bold text-slate-400 ml-1">건</span></div>
+        <div class="text-[11px] text-slate-500 mt-0.5 truncate">{{ auditIssueCount ? '가려짐 · 충돌 · 중복' : '이상 없음' }}</div>
       </button>
-      <button type="button" class="x-kpi text-left hover:border-brand-300 transition-colors" :class="tab === 'unclassified' ? '!border-brand-500 ring-1 ring-brand-500/30' : ''" @click="tab = 'unclassified'">
+      <button type="button" class="x-kpi text-left hover:border-brand-300 transition-colors max-sm:!px-3 max-sm:!py-2" :class="tab === 'unclassified' ? '!border-brand-500 ring-1 ring-brand-500/30' : ''" :aria-pressed="tab === 'unclassified'" @click="tab = 'unclassified'">
         <div class="x-kpi-label">미분류 가맹점</div>
-        <div class="x-kpi-num">{{ unclassified.length }}<span class="text-sm font-bold text-slate-400 ml-1">곳</span></div>
+        <div class="x-kpi-num max-sm:!mt-0.5">{{ unclassified.length }}<span class="text-sm font-bold text-slate-400 ml-1">곳</span></div>
         <div class="text-[11px] text-slate-500 mt-0.5 truncate">{{ unclassifiedLabel }}이고 규칙 없음</div>
       </button>
-      <button type="button" class="x-kpi text-left hover:border-brand-300 transition-colors" :class="tab === 'apply' ? '!border-brand-500 ring-1 ring-brand-500/30' : ''" @click="tab = 'apply'">
+      <button type="button" class="x-kpi text-left hover:border-brand-300 transition-colors max-sm:!px-3 max-sm:!py-2" :class="tab === 'apply' ? '!border-brand-500 ring-1 ring-brand-500/30' : ''" :aria-pressed="tab === 'apply'" @click="tab = 'apply'">
         <div class="x-kpi-label">적용 대기 거래</div>
-        <div class="x-kpi-num" :class="plan.length ? '!text-brand-700' : ''">{{ plan.length }}<span class="text-sm font-bold text-slate-400 ml-1">건</span></div>
-        <div class="text-[11px] text-slate-500 mt-0.5">{{ plan.length ? '규칙대로 바꿀 수 있음' : '모두 반영됨' }}</div>
+        <div class="x-kpi-num max-sm:!mt-0.5" :class="plan.length ? '!text-brand-700' : ''">{{ plan.length }}<span class="text-sm font-bold text-slate-400 ml-1">건</span></div>
+        <div class="text-[11px] text-slate-500 mt-0.5 truncate">{{ plan.length ? '규칙대로 바꿀 수 있음' : '모두 반영됨' }}</div>
       </button>
     </div>
 
@@ -699,7 +716,7 @@ function onApply() {
     />
 
     <!-- 탭 -->
-    <div class="x-seg self-start overflow-x-auto max-w-full" role="tablist">
+    <div class="x-seg self-start overflow-x-auto max-w-full max-sm:!hidden" role="tablist">
       <button type="button" role="tab" :class="{ on: tab === 'rules' }" :aria-selected="tab === 'rules'" @click="tab = 'rules'">규칙 목록</button>
       <button type="button" role="tab" :class="{ on: tab === 'audit' }" :aria-selected="tab === 'audit'" @click="tab = 'audit'">점검<span v-if="auditIssueCount" class="ml-1 text-[11px] text-amber-600">{{ auditIssueCount }}</span></button>
       <button type="button" role="tab" :class="{ on: tab === 'unclassified' }" :aria-selected="tab === 'unclassified'" @click="tab = 'unclassified'">미분류 가맹점<span v-if="unclassified.length" class="ml-1 text-[11px] text-slate-400">{{ unclassified.length }}</span></button>
@@ -707,7 +724,7 @@ function onApply() {
     </div>
 
     <!-- ① 규칙 목록 -->
-    <section v-show="tab === 'rules'" class="card">
+    <section v-show="tab === 'rules'" class="card" :class="pickedIds.length ? 'max-md:!pb-32' : ''">
       <!-- 분류 시험 -->
       <div class="rounded-xl border border-slate-200 bg-slate-50/60 p-3 mb-4">
         <label class="flex items-center gap-3 flex-wrap"><span class="x-label whitespace-nowrap">분류 시험</span><input v-model="probe" type="text" class="x-input flex-1 min-w-[12rem] !bg-white" placeholder="가맹점명을 입력하면 어떤 규칙이 적용되는지 보여줍니다" /></label>
@@ -724,17 +741,26 @@ function onApply() {
       </div>
 
       <!-- 필터 · 정렬 -->
+      <!-- 좁은 화면은 검색창 + '필터' 버튼만 두고, 누르면 선택 칸이 2열로 펼쳐진다 (sm 이상은 항상 한 줄에) -->
       <div class="flex items-center gap-2 flex-wrap">
-        <input v-model="q" type="search" class="x-input !w-full sm:!w-56" placeholder="키워드·카테고리·태그·가맹점명 검색" data-test="rule-q" />
-        <select v-model="catFilter" class="x-input !w-[calc(50%-0.25rem)] sm:!w-44" aria-label="카테고리"><option value="">모든 카테고리</option><option v-for="c in usedCategories" :key="c" :value="c">{{ c }} ({{ ruleCountOfCat.get(c) ?? 0 }})</option></select>
-        <select v-model="kindFilter" class="x-input !w-[calc(50%-0.25rem)] sm:!w-36" aria-label="종류" data-test="rule-kind"><option value="">모든 규칙</option><option value="user">직접 만든 규칙 ({{ userRuleCount }})</option><option value="default">기본 규칙 ({{ rules.length - userRuleCount }})</option></select>
-        <select v-model="stateFilter" class="x-input !w-[calc(50%-0.25rem)] sm:!w-32" aria-label="사용 여부"><option value="">사용·꺼짐</option><option value="on">사용 중만</option><option value="off">꺼진 것만</option></select>
-        <select v-model="listSort" class="x-input !w-[calc(50%-0.25rem)] sm:!w-52" aria-label="정렬" data-test="rule-sort"><option v-for="(l, k) in LIST_SORT_LABEL" :key="k" :value="k">{{ l }}</option></select>
-        <label class="inline-flex items-center gap-1.5 text-sm text-slate-700"><input v-model="onlyIssues" type="checkbox" class="rounded border-slate-300 text-brand-600" /> 점검 필요만</label>
-        <button v-if="filterActive" type="button" class="x-btn-sm" @click="clearListFilter">필터 해제</button>
+        <div class="flex items-center gap-2 w-full sm:w-auto">
+          <input v-model="q" type="search" class="x-input flex-1 min-w-0 sm:!w-56 sm:flex-none" placeholder="키워드·카테고리·태그·가맹점명 검색" data-test="rule-q" />
+          <button
+            type="button" class="x-btn-sm !min-h-10 !px-3 sm:!hidden" :class="listFilterCount ? '!border-brand-400 !text-brand-700 !bg-brand-50' : ''"
+            :aria-expanded="showListFilters" data-test="rule-filter-toggle" @click="showListFilters = !showListFilters"
+          >필터<span v-if="listFilterCount" class="ml-1 tabular-nums">{{ listFilterCount }}</span><span class="ml-1 text-[10px]">{{ showListFilters ? '▴' : '▾' }}</span></button>
+        </div>
+        <div class="w-full grid-cols-2 gap-2 sm:contents" :class="showListFilters ? 'grid' : 'hidden'">
+          <select v-model="catFilter" class="x-input sm:!w-44" aria-label="카테고리"><option value="">모든 카테고리</option><option v-for="c in usedCategories" :key="c" :value="c">{{ c }} ({{ ruleCountOfCat.get(c) ?? 0 }})</option></select>
+          <select v-model="kindFilter" class="x-input sm:!w-36" aria-label="종류" data-test="rule-kind"><option value="">모든 규칙</option><option value="user">직접 만든 규칙 ({{ userRuleCount }})</option><option value="default">기본 규칙 ({{ rules.length - userRuleCount }})</option></select>
+          <select v-model="stateFilter" class="x-input sm:!w-32" aria-label="사용 여부"><option value="">사용·꺼짐</option><option value="on">사용 중만</option><option value="off">꺼진 것만</option></select>
+          <select v-model="listSort" class="x-input sm:!w-52" aria-label="정렬" data-test="rule-sort"><option v-for="(l, k) in LIST_SORT_LABEL" :key="k" :value="k">{{ l }}</option></select>
+          <label class="inline-flex items-center gap-1.5 text-sm text-slate-700 max-sm:h-9"><input v-model="onlyIssues" type="checkbox" class="rounded border-slate-300 text-brand-600" /> 점검 필요만</label>
+          <button v-if="filterActive" type="button" class="x-btn-sm max-sm:!min-h-9" @click="clearListFilter">필터 해제</button>
+        </div>
       </div>
       <div class="flex items-center gap-2 flex-wrap mt-2 mb-3">
-        <span class="text-xs text-slate-500">
+        <span class="text-xs text-slate-500 max-sm:basis-full">
           <template v-if="filterActive">{{ rows.length }} / {{ rules.length }}개 · </template>
           <template v-if="reorderable"><span class="hidden lg:inline">⠿를 끌거나 </span>번호를 눌러 순서를 바꿉니다</template>
           <template v-else>필터·정렬 중에는 ↑↓·끌기가 꺼집니다 (번호 입력·맨 위로는 됩니다)</template>
@@ -758,11 +784,16 @@ function onApply() {
       </div>
 
       <!-- 일괄 작업 -->
-      <div v-if="pickedIds.length" class="sticky top-2 z-20 mb-3 flex items-center gap-2 flex-wrap rounded-xl border border-brand-200 bg-white/95 backdrop-blur px-3 py-2 shadow-sm text-sm" data-test="bulk-bar">
+      <!-- 좁은 화면(상단 바가 붙어 있는 md 미만)에서는 화면 아래에 띄워 엄지로 누르기 쉽게 한다 -->
+      <div
+        v-if="pickedIds.length"
+        class="fixed inset-x-3 bottom-3 z-30 md:sticky md:inset-x-auto md:bottom-auto md:top-2 md:z-20 mb-3 flex items-center gap-2 flex-wrap rounded-xl border border-brand-200 bg-white/95 backdrop-blur px-3 py-2 shadow-lg md:shadow-sm text-sm"
+        data-test="bulk-bar"
+      >
         <b class="text-brand-700">{{ pickedIds.length }}개 선택</b>
         <button type="button" class="x-btn-sm" @click="bulkEnable(true)">켜기</button>
         <button type="button" class="x-btn-sm" @click="bulkEnable(false)">끄기</button>
-        <select v-model="bulkCat" class="x-input !h-[30px] !w-40 !text-xs" aria-label="바꿀 카테고리">
+        <select v-model="bulkCat" class="x-input !h-[30px] !w-36 sm:!w-40 !text-xs" aria-label="바꿀 카테고리">
           <option value="">카테고리 바꾸기…</option>
           <optgroup v-for="g in categoryGroups" :key="g.type" :label="g.type"><option v-for="c in g.names" :key="c" :value="c">{{ c }}</option></optgroup>
         </select>
@@ -800,7 +831,7 @@ function onApply() {
         >
           <div class="rule-row flex flex-wrap items-center gap-x-2 gap-y-1.5 p-3 lg:grid rule-grid lg:gap-0 lg:p-0 hover:bg-slate-50/60">
             <!-- 선택 -->
-            <div class="order-1 lg:order-none lg:col-start-1 lg:row-start-1 lg:px-3 lg:py-3"><input type="checkbox" :checked="picked.has(r.id)" class="rounded border-slate-300 text-brand-600" :aria-label="`'${r.keyword}' 선택`" @change="togglePick(r.id)" /></div>
+            <div class="order-1 lg:order-none lg:col-start-1 lg:row-start-1 lg:px-3 lg:py-3"><input type="checkbox" :checked="picked.has(r.id)" class="rounded border-slate-300 text-brand-600 max-lg:h-5 max-lg:w-5" :aria-label="`'${r.keyword}' 선택`" @change="togglePick(r.id)" /></div>
             <!-- 키워드 · 점검 배지 -->
             <div class="order-2 lg:order-none lg:col-start-3 lg:row-start-1 flex-1 min-w-0 lg:px-3 lg:py-3" :class="r.enabled ? '' : 'opacity-50'">
               <div class="flex flex-wrap items-center gap-1">
@@ -851,14 +882,14 @@ function onApply() {
                 class="x-input !h-7 !w-14 !text-xs text-center tabular-nums" :aria-label="`'${r.keyword}' 순서 번호`"
                 @keydown.enter.prevent="commitPosEdit(r)" @keydown.esc="posEditId = null" @blur="commitPosEdit(r)"
               />
-              <button v-else type="button" class="inline-grid place-items-center min-w-7 h-7 px-1 rounded-md bg-slate-100 text-xs font-extrabold text-slate-600 tabular-nums hover:bg-brand-100 hover:text-brand-700" :title="`${no}번 — 눌러서 순서 번호 입력`" data-test="rule-no" @click="startPosEdit(r, no)">{{ no }}</button>
-              <button type="button" class="x-btn-sm !px-1.5" :disabled="!reorderable || no === 1" :aria-label="`'${r.keyword}' 위로`" @click="move(r.id, -1)">↑</button>
-              <button type="button" class="x-btn-sm !px-1.5" :disabled="!reorderable || no === rules.length" :aria-label="`'${r.keyword}' 아래로`" @click="move(r.id, 1)">↓</button>
-              <!-- 좁은 화면은 관리 버튼을 같은 줄 오른쪽에 -->
+              <button v-else type="button" class="inline-grid place-items-center min-w-9 h-9 lg:min-w-7 lg:h-7 px-1 rounded-md bg-slate-100 text-xs font-extrabold text-slate-600 tabular-nums hover:bg-brand-100 hover:text-brand-700" :title="`${no}번 — 눌러서 순서 번호 입력`" data-test="rule-no" @click="startPosEdit(r, no)">{{ no }}</button>
+              <button type="button" class="x-btn-sm !px-1.5 max-lg:!min-h-9 max-lg:!min-w-9" :disabled="!reorderable || no === 1" :aria-label="`'${r.keyword}' 위로`" @click="move(r.id, -1)">↑</button>
+              <button type="button" class="x-btn-sm !px-1.5 max-lg:!min-h-9 max-lg:!min-w-9" :disabled="!reorderable || no === rules.length" :aria-label="`'${r.keyword}' 아래로`" @click="move(r.id, 1)">↓</button>
+              <!-- 좁은 화면은 관리 버튼을 같은 줄 오른쪽에 (손가락으로 누르기 쉽게 높이를 키운다) -->
               <span class="flex-1 lg:hidden"></span>
               <span class="lg:hidden whitespace-nowrap">
-                <button type="button" class="x-btn-sm" @click="startEdit(r)">수정</button>
-                <button type="button" class="x-btn-sm ml-1" :aria-expanded="detailId === r.id" :aria-label="`'${r.keyword}' 더 보기`" @click="toggleDetail(r)">{{ detailId === r.id ? '▴' : '▾' }}</button>
+                <button type="button" class="x-btn-sm !min-h-9 !px-3" @click="startEdit(r)">수정</button>
+                <button type="button" class="x-btn-sm !min-h-9 !min-w-9 ml-1" :aria-expanded="detailId === r.id" :aria-label="`'${r.keyword}' 더 보기`" @click="toggleDetail(r)">{{ detailId === r.id ? '▴' : '▾' }}</button>
               </span>
             </div>
             <!-- 관리 (넓은 화면) -->
@@ -922,7 +953,7 @@ function onApply() {
         <p class="text-xs text-amber-800/80 mb-2">맞는 거래는 있지만 위쪽 규칙이 항상 먼저 잡아 한 번도 적용되지 않습니다. 순서를 바꾸거나 키워드를 구체화하세요.</p>
         <ul class="divide-y divide-amber-100 text-sm">
           <li v-for="x in audit.shadowed" :key="x.rule.id" class="py-2 flex items-center gap-2 flex-wrap">
-            <b class="text-slate-800">{{ x.rule.keyword }}</b><span class="text-slate-400">→ {{ x.rule.category }}</span>
+            <b class="text-slate-800 break-all">{{ x.rule.keyword }}</b><span class="text-slate-400">→ {{ x.rule.category }}</span>
             <span class="text-xs text-amber-800">{{ x.matched }}건 전부 '{{ x.by.keyword }}' → {{ x.by.category }} 에 가려짐</span>
             <span class="flex-1"></span><button type="button" class="x-btn-sm" @click="editRule(x.rule)">수정</button>
           </li>
@@ -933,9 +964,10 @@ function onApply() {
         <p class="text-xs text-rose-800/80 mb-2">같은 거래에 부딪힌 키워드의 카테고리가 다릅니다. 지금은 위쪽(진한 칩) 규칙이 적용됩니다. 카테고리를 하나 고르면 그 카테고리로만 분류되게 정리합니다.</p>
         <ul class="divide-y divide-rose-100 text-sm">
           <li v-for="c in shownConflicts" :key="c.winner.id + c.loser.id" class="py-2 flex items-center gap-2 flex-wrap" data-test="conflict">
-            <span class="x-chip !bg-brand-50 !text-brand-700" :title="c.winner.keyword">{{ c.winnerKeys.join(', ') }} → {{ c.winner.category }}</span><span class="text-slate-400 text-xs">vs</span><span class="x-chip" :title="c.loser.keyword">{{ c.loserKeys.join(', ') }} → {{ c.loser.category }}</span>
-            <span class="text-xs text-slate-500">{{ c.count }}건 · 예: {{ c.example }}</span>
-            <span class="flex-1"></span>
+            <!-- 키워드가 길면 좁은 화면에서 칩이 화면 밖으로 나가므로 줄바꿈을 허용한다 -->
+            <span class="x-chip !bg-brand-50 !text-brand-700 max-w-full !whitespace-normal break-all" :title="c.winner.keyword">{{ c.winnerKeys.join(', ') }} → {{ c.winner.category }}</span><span class="text-slate-400 text-xs">vs</span><span class="x-chip max-w-full !whitespace-normal break-all" :title="c.loser.keyword">{{ c.loserKeys.join(', ') }} → {{ c.loser.category }}</span>
+            <span class="text-xs text-slate-500 max-sm:basis-full break-all">{{ c.count }}건 · 예: {{ c.example }}</span>
+            <span class="flex-1 max-sm:hidden"></span>
             <span class="text-xs text-slate-500">하나로 정리:</span>
             <button type="button" class="x-btn-sm" :title="`부딪힌 거래를 '${c.winner.category}' 카테고리로만 분류`" @click="resolveConflict(c, c.winner)">{{ c.winner.category }}</button>
             <button type="button" class="x-btn-sm" :title="`부딪힌 거래를 '${c.loser.category}' 카테고리로만 분류`" @click="resolveConflict(c, c.loser)">{{ c.loser.category }}</button>
@@ -950,7 +982,7 @@ function onApply() {
       </div>
       <details v-if="audit.unused.length" class="mt-3 text-sm rounded-xl border border-slate-200 p-3">
         <summary class="cursor-pointer font-bold text-slate-700">어떤 거래에도 맞지 않는 규칙 <span class="x-chip ml-1">{{ audit.unused.length }}</span> <span class="text-xs font-medium text-slate-400">· 문제는 아니며 정리 후보입니다</span></summary>
-        <div class="mt-2 flex flex-wrap gap-1.5"><button v-for="r in audit.unused" :key="r.id" type="button" class="x-chip hover:bg-brand-50" @click="editRule(r)">{{ r.keyword }} <span class="text-slate-400 font-medium">→ {{ r.category }}</span></button></div>
+        <div class="mt-2 flex flex-wrap gap-1.5"><button v-for="r in audit.unused" :key="r.id" type="button" class="x-chip hover:bg-brand-50 max-w-full !whitespace-normal break-all text-left" @click="editRule(r)">{{ r.keyword }} <span class="text-slate-400 font-medium">→ {{ r.category }}</span></button></div>
       </details>
     </section>
 
@@ -960,7 +992,27 @@ function onApply() {
       <p class="text-xs text-slate-500 mt-0.5">{{ unclassifiedLabel }}(으)로 남았고 어떤 규칙에도 안 걸린 거래를 가맹점별로 묶었습니다. 카테고리를 고르고 규칙을 만들면 이름이 포함된 모든 거래에 적용됩니다. 네이버페이·카카오페이 같은 결제대행 이름은 건너뛰고 뒤의 가맹점으로 묶습니다.</p>
       <div v-if="unclassified.length === 0" class="mt-4 rounded-xl bg-emerald-50 text-emerald-800 px-4 py-6 text-center text-sm font-bold">✓ 미분류로 남은 가맹점이 없습니다</div>
       <template v-else>
-        <div class="mt-3 overflow-x-auto rounded-xl border border-slate-200">
+        <!-- 좁은 화면: 표 대신 카드 — 가맹점 · 건수/금액, 그 아래 카테고리 선택과 만들기 버튼 -->
+        <ul class="sm:hidden mt-3 rounded-xl border border-slate-200 divide-y divide-slate-100" data-test="unclassified-cards">
+          <li v-for="g in shownUn" :key="g.key" class="p-3">
+            <div class="flex items-start gap-3">
+              <div class="min-w-0 flex-1">
+                <b class="text-slate-800 break-all">{{ g.key }}</b>
+                <span v-if="isWeakMerchantKey(g.key)" class="ml-1.5 px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[10px] font-bold whitespace-nowrap" title="이름이 짧거나 결제대행 이름이라 다른 가맹점까지 넓게 걸릴 수 있습니다 — 규칙을 만든 뒤 키워드를 구체적으로 고치세요">넓게 걸릴 수 있음</span>
+                <div class="text-[11px] text-slate-400 truncate">{{ g.samples.join(' · ') }}</div>
+              </div>
+              <div class="shrink-0 text-right">
+                <div class="text-sm font-bold tabular-nums text-slate-800">{{ g.count }}<span class="text-xs font-medium text-slate-400">건</span></div>
+                <div class="text-xs tabular-nums text-slate-500">{{ g.total.toLocaleString('ko-KR') }}원</div>
+              </div>
+            </div>
+            <div class="mt-2 flex items-center gap-2">
+              <select v-model="pickCat[g.key]" class="x-input flex-1 min-w-0" :aria-label="`'${g.key}' 카테고리`"><option :value="undefined" disabled>카테고리 선택</option><optgroup v-for="cg in categoryGroups" :key="cg.type" :label="cg.type"><option v-for="c in cg.names" :key="c" :value="c">{{ c }}</option></optgroup></select>
+              <button type="button" class="x-btn-sm !min-h-10 shrink-0" :class="pickCat[g.key] ? '!bg-brand-600 !text-white !border-brand-600 hover:!bg-brand-700' : ''" :disabled="!pickCat[g.key]" @click="createFromMerchant(g)">규칙 만들기</button>
+            </div>
+          </li>
+        </ul>
+        <div class="hidden sm:block mt-3 overflow-x-auto rounded-xl border border-slate-200">
           <table class="w-full text-sm min-w-[40rem]">
             <thead class="bg-slate-50"><tr class="text-left"><th class="x-th">가맹점</th><th class="x-th text-right">건수</th><th class="x-th text-right">금액 합계</th><th class="x-th w-48">카테고리</th><th class="x-th w-28"></th></tr></thead>
             <tbody>
@@ -985,7 +1037,8 @@ function onApply() {
           <h3 class="font-bold text-slate-900">이미 있는 거래에 적용</h3>
           <p class="text-xs text-slate-500 mt-0.5">기본은 카테고리가 {{ unclassifiedLabel }}(미분류)인 거래만 바꿉니다. 직접 고른 카테고리나 환불 거래는 건드리지 않습니다.</p>
         </div>
-        <button type="button" class="x-btn-primary" :disabled="selected.length === 0" data-test="apply-btn" @click="onApply">{{ selected.length }}건 적용</button>
+        <!-- 좁은 화면은 목록 아래에 따라다니는 버튼을 쓴다 -->
+        <button type="button" class="x-btn-primary max-sm:!hidden" :disabled="selected.length === 0" data-test="apply-btn" @click="onApply">{{ selected.length }}건 적용</button>
       </div>
       <!-- 미분류로 볼 카테고리 — 업로드·수기 입력의 자동 분류에도 같이 쓰인다 -->
       <div class="mt-3 flex items-center gap-1.5 flex-wrap text-sm" data-test="unclassified-setting">
@@ -1005,28 +1058,51 @@ function onApply() {
       <div v-if="plan.length === 0" class="x-empty !py-6">{{ rules.length === 0 ? '규칙을 먼저 등록하세요.' : '적용할 거래가 없습니다.' }}</div>
       <template v-else>
         <div class="mt-3 flex items-center gap-2 flex-wrap">
-          <input v-model="applyQ" type="search" class="x-input !w-56" placeholder="내용·규칙 키워드 검색" data-test="apply-q" />
-          <select v-model="applyFrom" class="x-input !w-40" data-test="apply-from"><option value="">현재: 전체</option><option v-for="c in fromOptions" :key="c" :value="c">{{ c }}</option></select>
-          <select v-model="applyTo" class="x-input !w-40" data-test="apply-to"><option value="">변경: 전체</option><option v-for="c in toOptions" :key="c" :value="c">{{ c }}</option></select>
+          <input v-model="applyQ" type="search" class="x-input !w-full sm:!w-56" placeholder="내용·규칙 키워드 검색" data-test="apply-q" />
+          <select v-model="applyFrom" class="x-input !w-[calc(50%-0.25rem)] sm:!w-40" aria-label="현재 카테고리" data-test="apply-from"><option value="">현재: 전체</option><option v-for="c in fromOptions" :key="c" :value="c">{{ c }}</option></select>
+          <select v-model="applyTo" class="x-input !w-[calc(50%-0.25rem)] sm:!w-40" aria-label="변경 카테고리" data-test="apply-to"><option value="">변경: 전체</option><option v-for="c in toOptions" :key="c" :value="c">{{ c }}</option></select>
+          <!-- 좁은 화면에는 표 머리글이 없으므로 정렬을 선택 칸으로 고른다 -->
+          <select v-model="applySortSel" class="x-input sm:!hidden" aria-label="정렬" data-test="apply-sort-select"><option v-for="[v, l] in APPLY_SORT_OPTIONS" :key="v" :value="v">{{ l }}</option></select>
           <button v-if="applyFilterActive" type="button" class="x-btn-sm" @click="clearApplyFilter">필터 해제</button>
         </div>
         <div class="mt-2 flex items-center gap-2 flex-wrap text-sm">
-          <span class="text-xs text-slate-500">날짜</span>
-          <input v-model="applyDateFrom" type="date" class="x-input !w-40" aria-label="시작일" data-test="apply-date-from" />
-          <span class="text-slate-400">~</span>
-          <input v-model="applyDateTo" type="date" class="x-input !w-40" aria-label="종료일" data-test="apply-date-to" />
-          <button type="button" class="x-btn-sm" @click="setApplyRange('thisMonth')">이번 달</button>
-          <button type="button" class="x-btn-sm" @click="setApplyRange('lastMonth')">지난달</button>
-          <button type="button" class="x-btn-sm" @click="setApplyRange('last3')">최근 3개월</button>
+          <div class="flex items-center gap-2 w-full sm:w-auto">
+            <span class="text-xs text-slate-500 shrink-0">날짜</span>
+            <input v-model="applyDateFrom" type="date" class="x-input flex-1 min-w-0 sm:!w-40 sm:flex-none" aria-label="시작일" data-test="apply-date-from" />
+            <span class="text-slate-400">~</span>
+            <input v-model="applyDateTo" type="date" class="x-input flex-1 min-w-0 sm:!w-40 sm:flex-none" aria-label="종료일" data-test="apply-date-to" />
+          </div>
+          <button type="button" class="x-btn-sm max-sm:flex-1" @click="setApplyRange('thisMonth')">이번 달</button>
+          <button type="button" class="x-btn-sm max-sm:flex-1" @click="setApplyRange('lastMonth')">지난달</button>
+          <button type="button" class="x-btn-sm max-sm:flex-1" @click="setApplyRange('last3')">최근 3개월</button>
           <span v-if="applyDateError" class="text-xs text-rose-600">{{ applyDateError }}</span>
         </div>
         <div class="mt-2 flex items-center gap-2 text-xs text-slate-500">
+          <!-- 좁은 화면의 전체 선택 (넓은 화면은 표 머리글의 체크박스) -->
+          <input type="checkbox" :checked="allSelected" :indeterminate="someSelected" class="sm:hidden rounded border-slate-300 text-brand-600 h-5 w-5" aria-label="전체 선택" data-test="apply-all-mobile" @change="toggleAll" />
           <span>{{ selected.length }} / {{ filteredPlan.length }}건 선택<template v-if="applyFilterActive"> · 전체 {{ plan.length }}건 중 필터됨</template></span>
           <span class="flex-1"></span>
-          <span v-if="applySort">정렬 중 · <button type="button" class="underline hover:text-slate-800" @click="applySort = null">기본 순서</button></span>
+          <span v-if="applySort" class="max-sm:hidden">정렬 중 · <button type="button" class="underline hover:text-slate-800" @click="applySort = null">기본 순서</button></span>
         </div>
         <div v-if="filteredPlan.length === 0" class="x-empty !py-6">조건에 맞는 거래가 없습니다.</div>
-        <div v-else class="mt-1.5 overflow-x-auto rounded-xl border border-slate-200">
+        <!-- 좁은 화면: 카드 목록. 카드를 누르면 적용 선택, 내용 글자를 누르면 대시보드 거래내역으로 간다 -->
+        <ul v-if="filteredPlan.length" class="sm:hidden mt-1.5 rounded-xl border border-slate-200 divide-y divide-slate-100" data-test="apply-cards">
+          <li v-for="c in shown" :key="c.id" class="flex items-start gap-3 p-3 cursor-pointer active:bg-slate-50" :class="excluded.has(c.id) ? 'opacity-50' : ''" @click="toggleOne(c.id)">
+            <input type="checkbox" :checked="!excluded.has(c.id)" class="mt-0.5 rounded border-slate-300 text-brand-600 h-5 w-5 shrink-0" :aria-label="descOf(c.id) + ' 적용'" @click.stop @change="toggleOne(c.id)" />
+            <div class="min-w-0 flex-1">
+              <div class="flex items-baseline gap-2">
+                <button type="button" class="min-w-0 flex-1 truncate text-left text-sm text-slate-800 font-bold" title="대시보드 거래내역에서 보기" @click.stop="openTx(c.id)">{{ descOf(c.id) }}</button>
+                <span class="shrink-0 text-sm tabular-nums text-slate-700">{{ (txById.get(c.id)?.amount ?? 0).toLocaleString('ko-KR') }}원</span>
+              </div>
+              <div class="mt-1 flex items-center gap-1.5 flex-wrap text-xs">
+                <span class="tabular-nums text-slate-400">{{ dateOf(c.id) }}</span>
+                <span class="x-chip line-through opacity-60">{{ c.from }}</span><span class="text-slate-400">→</span><span class="x-chip !bg-brand-50 !text-brand-700">{{ c.to }}</span>
+              </div>
+              <div class="mt-0.5 text-[11px] text-slate-400 truncate" :title="c.rule.keyword">규칙: {{ hitKeywordsOf(c).join(', ') }}</div>
+            </div>
+          </li>
+        </ul>
+        <div v-if="filteredPlan.length" class="max-sm:hidden mt-1.5 overflow-x-auto rounded-xl border border-slate-200">
           <table class="w-full text-sm min-w-[44rem]">
             <thead class="bg-slate-50"><tr class="text-left">
               <th class="x-th w-10"><input type="checkbox" :checked="allSelected" :indeterminate="someSelected" class="rounded border-slate-300 text-brand-600" aria-label="전체 선택" data-test="apply-all" @change="toggleAll" /></th>
@@ -1038,7 +1114,8 @@ function onApply() {
               <tr v-for="c in shown" :key="c.id" class="border-t border-slate-100 hover:bg-slate-50/60 cursor-pointer" :class="excluded.has(c.id) ? 'opacity-50' : ''" @click="toggleOne(c.id)">
                 <td class="x-td"><input type="checkbox" :checked="!excluded.has(c.id)" class="rounded border-slate-300 text-brand-600" :aria-label="descOf(c.id) + ' 적용'" data-test="apply-row" @click.stop @change="toggleOne(c.id)" /></td>
                 <td class="x-td text-xs text-slate-500 tabular-nums whitespace-nowrap">{{ dateOf(c.id) }}</td>
-                <td class="x-td text-slate-700"><div class="truncate max-w-[18rem]">{{ descOf(c.id) }}</div></td>
+                <!-- 행 클릭은 적용 선택이라, 내용 글자를 누르면 대시보드 거래내역으로 간다 -->
+                <td class="x-td text-slate-700"><button type="button" class="block truncate max-w-[18rem] text-left hover:text-brand-700 hover:underline" title="대시보드 거래내역에서 보기" data-test="apply-open-tx" @click.stop="openTx(c.id)">{{ descOf(c.id) }}</button></td>
                 <td class="x-td text-right tabular-nums whitespace-nowrap">{{ (txById.get(c.id)?.amount ?? 0).toLocaleString('ko-KR') }}원</td>
                 <td class="x-td"><span class="x-chip line-through opacity-60">{{ c.from }}</span></td>
                 <td class="x-td"><span class="x-chip !bg-brand-50 !text-brand-700">{{ c.to }}</span></td>
@@ -1047,7 +1124,11 @@ function onApply() {
             </tbody>
           </table>
         </div>
-        <button v-if="sortedPlan.length > 12" type="button" class="x-btn-sm mt-2" @click="showAll = !showAll">{{ showAll ? '접기' : `${sortedPlan.length - 12}건 더 보기` }}</button>
+        <button v-if="sortedPlan.length > 12" type="button" class="x-btn-sm mt-2 max-sm:w-full max-sm:!min-h-9" @click="showAll = !showAll">{{ showAll ? '접기' : `${sortedPlan.length - 12}건 더 보기` }}</button>
+        <!-- 좁은 화면: 스크롤해도 화면 아래에 붙어 있는 적용 버튼 -->
+        <div class="sm:hidden sticky bottom-3 z-20 mt-3">
+          <button type="button" class="x-btn-primary w-full shadow-lg" :disabled="selected.length === 0" data-test="apply-btn-mobile" @click="onApply">{{ selected.length }}건 적용</button>
+        </div>
       </template>
     </section>
   </div>
