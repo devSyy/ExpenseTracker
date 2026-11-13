@@ -158,6 +158,22 @@ export function groupTriage(txs: readonly CheckTx[], opts: TriageOptions = {}): 
   return out.sort((a, b) => b.ids.length - a.ids.length || b.total - a.total)
 }
 
+/**
+ * 이체 미분류 큐를 '처리할 묶음'과 '비활성화한 묶음'으로 나눈다.
+ * 비활성화는 이 큐에서만 내려 두는 표시다 — 거래·카테고리·집계는 그대로이고, 계좌 간 이체 짝·급여 탐지에도 영향이 없다.
+ * 같은 묶음이라도 비활성화한 뒤 새로 들어온 거래는 처리할 묶음으로 다시 나온다.
+ */
+export function splitTriage(
+  txs: readonly CheckTx[],
+  dismissed: ReadonlySet<string>,
+  opts: TriageOptions = {}
+): { active: TriageGroup[]; dismissed: TriageGroup[] } {
+  const on: CheckTx[] = []
+  const off: CheckTx[] = []
+  for (const t of txs) (dismissed.has(t.id) ? off : on).push(t)
+  return { active: groupTriage(on, opts), dismissed: groupTriage(off, opts) }
+}
+
 // ───────── 1-2) 내 계좌 간 이체 짝 ─────────
 //
 // A통장 출금과 B통장 입금이 같은 금액·가까운 날짜로 맞으면 내 계좌 사이를 옮긴 돈일 가능성이 높다.

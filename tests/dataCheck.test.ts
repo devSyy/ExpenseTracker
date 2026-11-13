@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { nameMatches, isMaskedName, isTriageCandidate, suggestTriage, groupTriage, detectOwnTransferPairs, detectSalary, circularTypicalDay, detectCollectionGaps, type CheckTx } from '../utils/dataCheck.ts'
+import { nameMatches, isMaskedName, isTriageCandidate, suggestTriage, groupTriage, splitTriage, detectOwnTransferPairs, detectSalary, circularTypicalDay, detectCollectionGaps, type CheckTx } from '../utils/dataCheck.ts'
 
 let seq = 0
 const T = (date: string, description: string, amount: number, extra: Partial<CheckTx> = {}): CheckTx => ({
@@ -170,4 +170,24 @@ test('detectOwnTransferPairs: 환불 짝·1일 초과는 제외, maxDays로 넓�
   const refund = T('2026-06-01', '입금 내역', 70000, { paymentMethod: 'C통장', refundPair: 'deposit' })
   assert.equal(detectOwnTransferPairs([out, in3, refund]).length, 0)
   assert.equal(detectOwnTransferPairs([out, in3, refund], { maxDays: 2 }).length, 1)
+})
+
+test('splitTriage: 비활성화한 거래만 아래 묶음으로, 같은 묶음의 새 거래는 처리할 묶음에 남는다', () => {
+  const a = T('2026-01-05', '입금 내역', 120)
+  const b = T('2026-02-05', '입금 내역', 130)
+  const c = T('2026-03-05', '입금 내역', 140) // 비활성화 뒤 새로 들어온 거래
+  const d = T('2026-01-10', '유*열', -50000)
+  const r = splitTriage([a, b, c, d], new Set([a.id, b.id, d.id]))
+  assert.deepEqual(r.active.map((g) => g.ids), [[c.id]])
+  assert.equal(r.dismissed.length, 2)
+  assert.deepEqual(r.dismissed.flatMap((g) => g.ids).sort(), [a.id, b.id, d.id].sort())
+  // 비활성화는 큐 표시일 뿐 — 계좌 간 이체 짝 후보 판정(isTriageCandidate)은 그대로
+  assert.equal(isTriageCandidate(a), true)
+})
+
+test('splitTriage: 비활성화 목록이 비면 groupTriage와 같다', () => {
+  const txs = [T('2026-01-05', '입금 내역', 100), T('2026-01-06', '출금 내역', -100)]
+  const r = splitTriage(txs, new Set())
+  assert.deepEqual(r.active, groupTriage(txs))
+  assert.deepEqual(r.dismissed, [])
 })

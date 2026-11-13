@@ -428,5 +428,7 @@ export const APP_STORAGE_KEYS = [
   // 거래 태그 (거래 id → 태그 목록)
   'txmeta:tags:v1',
   // 월 마감 리포트 메모
-  'report:memos:v1'
+  'report:memos:v1',
+  // 데이터 점검 > 이체 미분류에서 비활성화한 거래 id (그 화면 큐에서만 숨김)
+  'datacheck:triageDismissed:v1'
 ] as const

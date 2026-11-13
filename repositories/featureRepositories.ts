@@ -56,6 +56,16 @@ export const txTagsRepo = createRepository<Record<string, string[]>>({
   validator: (x): x is Record<string, string[]> => isObj(x) && Object.values(x).every((v) => Array.isArray(v))
 })
 
+/**
+ * 데이터 점검 > 이체 미분류에서 '비활성화'한 거래 id 목록.
+ * 그 화면의 큐에서만 내리는 표시다 — 거래 데이터·집계·다른 점검 탭은 건드리지 않는다.
+ */
+export const triageDismissedRepo = createRepository<string[]>({
+  key: 'datacheck:triageDismissed:v1',
+  default: () => [],
+  validator: isArr<string>((s) => typeof s === 'string')
+})
+
 export interface ReportMemo { memo: string; closedAt: string }
 /** 'YYYY-MM' → 월 마감 메모 */
 export const reportMemosRepo = createRepository<Record<string, ReportMemo>>({

@@ -13,7 +13,8 @@ import { useTaxonomies } from '~/composables/useTaxonomies'
 import { useAutoRules } from '~/composables/useAutoRules'
 import { useRecurring } from '~/composables/useRecurring'
 import { useFamily } from '~/composables/useFamily'
-import { TRIAGE_TARGETS, DEFAULT_UNCLASSIFIED, groupTriage, detectOwnTransferPairs, detectSalary, detectCollectionGaps, monthlyCounts, type TriageChoice, type TriageGroup, type SalaryCandidate } from '~/utils/dataCheck'
+import { useTriageDismissed } from '~/composables/useTriageDismissed'
+import { TRIAGE_TARGETS, DEFAULT_UNCLASSIFIED, splitTriage, detectOwnTransferPairs, detectSalary, detectCollectionGaps, monthlyCounts, type TriageChoice, type TriageGroup, type SalaryCandidate } from '~/utils/dataCheck'
 import { TRANSFER_CATEGORY } from '~/utils/types'
 import { formatKRW, formatDate } from '~/utils/format'
 import { todayYmd } from '~/utils/recurring'
@@ -95,8 +96,14 @@ function registerRecurring(c: SalaryCandidate) {
 }
 
 // ── ① 이체 미분류 ──
-const groups = computed(() => groupTriage(source.value, { ownNames: ownNames.value, salaryIds: salaryIds.value }))
+// 비활성화 = 이 큐에서만 내려 두는 표시. 거래·집계·다른 탭(계좌 간 이체·급여 탐지)은 그대로다
+const triageDismissed = useTriageDismissed()
+const triage = computed(() => splitTriage(source.value, triageDismissed.ids.value, { ownNames: ownNames.value, salaryIds: salaryIds.value }))
+const groups = computed(() => triage.value.active)
+const dismissedGroups = computed(() => triage.value.dismissed)
 const queueCount = computed(() => groups.value.reduce((n, g) => n + g.ids.length, 0))
+const dismissedCount = computed(() => dismissedGroups.value.reduce((n, g) => n + g.ids.length, 0))
+const showDismissed = ref(false)
 const suggested = computed(() => groups.value.filter((g) => g.suggestion))
 const showAll = ref(false)
 const shownGroups = computed(() => (showAll.value ? groups.value : groups.value.slice(0, 20)))
@@ -171,6 +178,33 @@ function applyAllSuggestions() {
     if (!r.ok) { notify('err', r.reason ?? '저장에 실패했습니다'); return }
   }
   notify('ok', withBackupHint(`${n}건을 추천대로 분류했습니다`))
+}
+
+/** 묶음(또는 펼쳐서 고른 거래)을 이 큐에서 내린다 — 카테고리는 바꾸지 않는다 */
+function dismissGroup(g: TriageGroup) {
+  const ids = picked[g.key]?.length ? picked[g.key]! : g.ids
+  const n = triageDismissed.setDismissed(ids, true)
+  delete picked[g.key]
+  notify('ok', `${n}건을 비활성화했습니다 — 아래 '비활성화된 내역'에서 다시 꺼낼 수 있습니다`, () => {
+    triageDismissed.setDismissed(ids, false)
+    notify('ok', `${n}건을 다시 활성화했습니다`)
+  })
+}
+
+function restoreGroups(list: readonly TriageGroup[]) {
+  const ids = list.flatMap((g) => g.ids)
+  const n = triageDismissed.setDismissed(ids, false)
+  notify('ok', `${n}건을 다시 활성화했습니다`, () => {
+    triageDismissed.setDismissed(ids, true)
+    notify('ok', `${n}건을 다시 비활성화했습니다`)
+  })
+}
+
+function restoreAll() {
+  const list = dismissedGroups.value
+  if (list.length === 0) return
+  if (!window.confirm(`비활성화된 ${list.length}개 묶음, ${dismissedCount.value}건을 모두 다시 활성화할까요?`)) return
+  restoreGroups(list)
 }
 
 function togglePick(g: TriageGroup, id: string, on: boolean) {
@@ -300,7 +334,7 @@ function applyRefundPlan() {
         <button type="button" class="x-kpi text-left hover:border-brand-300 transition-colors" :class="tab === 'triage' ? '!border-brand-500 ring-1 ring-brand-500/30' : ''" @click="tab = 'triage'">
           <div class="x-kpi-label">이체 미분류</div>
           <div class="x-kpi-num" :class="queueCount ? '!text-amber-600' : '!text-emerald-600'">{{ queueCount }}<span class="text-sm font-bold text-slate-400 ml-1">건</span></div>
-          <div class="text-[11px] text-slate-500 mt-0.5">{{ groups.length }}개 묶음 · 추천 {{ suggested.length }}</div>
+          <div class="text-[11px] text-slate-500 mt-0.5">{{ groups.length }}개 묶음 · 추천 {{ suggested.length }}<template v-if="dismissedCount"> · 비활성 {{ dismissedCount }}</template></div>
         </button>
         <button type="button" class="x-kpi text-left hover:border-brand-300 transition-colors" :class="tab === 'pairs' ? '!border-brand-500 ring-1 ring-brand-500/30' : ''" @click="tab = 'pairs'">
           <div class="x-kpi-label">계좌 간 이체 짝</div>
@@ -395,6 +429,7 @@ function applyRefundPlan() {
         <p class="text-[11px] text-slate-500 mb-3">
           '입금 내역/출금 내역'·개인 송금은 이체로 잡혀 수입·지출 어디에도 들어가지 않습니다. 급여가 섞여 있으면 수입과 저축률이 틀어집니다.
           묶음을 펼쳐 일부만 고르면 고른 거래에만 적용됩니다. 분류하면 바로 저장됩니다.
+          분류할 필요가 없는 묶음은 <b>비활성화</b>하면 이 목록에서만 아래로 내려갑니다 (거래·카테고리·집계는 그대로).
         </p>
 
         <div v-if="groups.length === 0" class="text-sm text-emerald-700 bg-emerald-50 rounded-lg px-3 py-2">분류할 입출금이 없습니다.</div>
@@ -425,6 +460,7 @@ function applyRefundPlan() {
                 <label v-if="g.ruleable" class="inline-flex items-center gap-1 text-[11px] text-slate-600" title="같은 내용의 거래는 앞으로 업로드할 때 자동 분류합니다">
                   <input v-model="saveRule[g.key]" type="checkbox" class="rounded border-slate-300 text-brand-600" /> 규칙 저장
                 </label>
+                <button type="button" class="x-btn-sm !text-slate-500" title="분류하지 않고 이 목록에서만 내립니다 (거래는 그대로)" @click="dismissGroup(g)">비활성화<template v-if="picked[g.key]?.length"> ({{ picked[g.key]!.length }})</template></button>
               </div>
             </div>
             <div v-if="open[g.key]" class="mt-2 max-h-64 overflow-y-auto rounded-lg border border-slate-200">
@@ -448,6 +484,49 @@ function applyRefundPlan() {
           </li>
         </ul>
         <button v-if="groups.length > 20" type="button" class="mt-2 text-xs text-brand-700 hover:underline" @click="showAll = !showAll">{{ showAll ? '접기' : `나머지 ${groups.length - 20}개 묶음 더 보기` }}</button>
+
+        <!-- 비활성화된 내역 — 이 큐에서만 내려 둔 묶음 -->
+        <div v-if="dismissedGroups.length" class="mt-4 pt-3 border-t border-slate-200">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <button type="button" class="text-left text-sm font-semibold text-slate-600" :aria-expanded="showDismissed" @click="showDismissed = !showDismissed">
+              비활성화된 내역 <span class="text-xs font-medium text-slate-500 tabular-nums">{{ dismissedGroups.length }}개 묶음 · {{ dismissedCount }}건</span>
+              <span class="ml-1 text-xs text-slate-400">{{ showDismissed ? '접기 ▲' : '펼치기 ▼' }}</span>
+            </button>
+            <button v-if="showDismissed" type="button" class="x-btn-sm" @click="restoreAll">모두 다시 활성화</button>
+          </div>
+          <ul v-if="showDismissed" class="mt-2 divide-y divide-slate-100 opacity-80">
+            <li v-for="g in dismissedGroups" :key="g.key" class="py-2.5">
+              <div class="flex flex-wrap items-center gap-x-3 gap-y-2">
+                <button type="button" class="text-left flex-1 min-w-[14rem]" :aria-expanded="!!open[`off:${g.key}`]" @click="open[`off:${g.key}`] = !open[`off:${g.key}`]">
+                  <div class="flex items-center gap-2 flex-wrap">
+                    <span class="x-chip !bg-slate-100 !text-slate-500">{{ g.direction }}</span>
+                    <b class="text-sm text-slate-600">{{ g.description || '(내용 없음)' }}</b>
+                    <span class="text-xs text-slate-400">{{ g.paymentMethod }} · {{ g.category }}</span>
+                  </div>
+                  <div class="text-xs text-slate-400 mt-0.5 tabular-nums">
+                    {{ g.ids.length }}건 · {{ formatKRW(g.total) }} · {{ formatDate(g.first) }} ~ {{ formatDate(g.last) }}
+                    <span class="ml-1">{{ open[`off:${g.key}`] ? '접기 ▲' : '펼치기 ▼' }}</span>
+                  </div>
+                </button>
+                <button type="button" class="x-btn-sm" @click="restoreGroups([g])">다시 활성화</button>
+              </div>
+              <div v-if="open[`off:${g.key}`]" class="mt-2 max-h-64 overflow-y-auto rounded-lg border border-slate-200">
+                <table class="w-full text-xs">
+                  <tbody>
+                    <tr
+                      v-for="t in rowsOf(g)" :key="t.id" v-bind="TX_ROW_ATTRS" class="x-tx-row border-b border-slate-100 last:border-0"
+                      @click="onTxRow($event, t.id)" @keydown.enter.self="onTxRow($event, t.id)"
+                    >
+                      <td class="px-2 py-1.5 tabular-nums text-slate-600">{{ formatDate(t.date) }}</td>
+                      <td class="px-2 py-1.5 text-right tabular-nums font-semibold" :class="t.negativeAmount ? 'text-rose-600' : 'text-emerald-700'">{{ t.negativeAmount ? '-' : '+' }}{{ formatKRW(t.amount) }}</td>
+                      <td class="px-2 py-1.5 text-slate-500">{{ t.note }}</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </li>
+          </ul>
+        </div>
       </section>
 
       <!-- ①-2 계좌 간 이체 짝 -->
