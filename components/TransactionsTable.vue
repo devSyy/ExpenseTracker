@@ -67,6 +67,7 @@ const {
 } = useExpenses()
 const { activeMemberIds } = useFamily()
 const {
+  categoryNames,
   visibleCategoryNames,
   visiblePaymentNames,
   visibleIncomeCategoryNames,
@@ -1050,11 +1051,27 @@ watch(() => draft.value.paymentMethod, (pm) => {
 /** 현재 draft의 결제수단에 걸린 매핑 카테고리 (폼 안내 문구용) */
 const draftMappedCategory = computed<string | undefined>(() => mappedCategoryOf(draft.value.paymentMethod))
 
-// 폼 옵션: visible 목록 + 현재 draft 값이 숨김/외부면 임시 노출
-const draftCategoryOptions = computed<string[]>(() => {
-  const list = visibleCategoryNames.value
-  return list.includes(draft.value.category) ? list : [...list, draft.value.category]
+// 폼 카테고리 옵션: 등록된 모든 카테고리를 유형별로 묶어 보여 준다 (숨김 카테고리도 따로 묶어 고를 수 있다).
+// 현재 draft 값이 목록 밖이면(결제수단 매핑 등) 맨 앞에 임시로 노출한다.
+const draftCategoryGroups = computed<{ label: string; names: string[] }[]>(() => {
+  const visible = new Set(visibleCategoryNames.value)
+  const groups = [
+    { label: '지출', names: visibleExpenseCategoryNames.value },
+    { label: '수입', names: visibleIncomeCategoryNames.value },
+    { label: '이체', names: visibleTransferCategoryNames.value },
+    { label: '저축', names: visibleSavingsCategoryNames.value },
+    { label: '충전', names: visibleChargeCategoryNames.value },
+    { label: '숨김', names: categoryNames.value.filter((c) => !visible.has(c)) }
+  ]
+  return groups.filter((g) => g.names.length > 0)
 })
+/** 숨긴 카테고리는 대시보드 목록·합계에서 빠지므로, 고르면 추가 후 안 보인다고 미리 알린다 */
+const draftCategoryHidden = computed<boolean>(() =>
+  categoryNames.value.includes(draft.value.category) && !visibleCategoryNames.value.includes(draft.value.category)
+)
+const draftCategoryOutside = computed<boolean>(() =>
+  !!draft.value.category && !categoryNames.value.includes(draft.value.category)
+)
 const draftPaymentOptions = computed<string[]>(() => {
   const list = visiblePaymentNames.value
   return list.includes(draft.value.paymentMethod) ? list : [...list, draft.value.paymentMethod]
@@ -1401,7 +1418,10 @@ function saveMetaNote(v: string) {
         <div class="md:col-span-1">
           <label class="kpi-label">카테고리</label>
           <select v-model="draft.category" class="mt-1 w-full rounded-md border-slate-300 text-sm">
-            <option v-for="c in draftCategoryOptions" :key="c" :value="c">{{ catLabel(c) }}</option>
+            <option v-if="draftCategoryOutside" :value="draft.category">{{ catLabel(draft.category) }}</option>
+            <optgroup v-for="g in draftCategoryGroups" :key="g.label" :label="g.label">
+              <option v-for="c in g.names" :key="`${g.label}-${c}`" :value="c">{{ catLabel(c) }}</option>
+            </optgroup>
           </select>
         </div>
         <div class="md:col-span-1">
@@ -1427,6 +1447,9 @@ function saveMetaNote(v: string) {
         </div>
       </div>
       <div v-if="addError" class="mt-2 text-xs text-rose-600">{{ addError }}</div>
+      <div v-if="draftCategoryHidden" class="mt-2 text-[11px] text-amber-600">
+        <b>{{ draft.category }}</b>은(는) 숨긴 카테고리라 추가해도 거래내역과 합계에 보이지 않습니다 — 설정에서 숨김을 풀면 다시 보입니다.
+      </div>
       <div v-if="draftMappedCategory" class="mt-2 text-[11px] text-brand-600">
         '{{ draft.paymentMethod }}'에 매핑된 카테고리 <b>{{ draftMappedCategory }}</b>가 자동 선택되었습니다 — 필요하면 직접 바꿀 수 있습니다.
       </div>
