@@ -20,6 +20,7 @@ import { formatKRW, formatDate } from '~/utils/format'
 import { todayYmd } from '~/utils/format'
 import { withBackupHint } from '~/utils/backupHint'
 import { onTxRow, TX_ROW_ATTRS } from '~/composables/useOpenTx'
+import { useCardDeduction } from '~/composables/useCardDeduction'
 
 useHead({ title: '데이터 점검 · 가계부' })
 
@@ -38,8 +39,11 @@ function notify(kind: 'ok' | 'err', text: string, undo?: () => void) {
   tt = setTimeout(() => (toast.value = null), undo ? 8000 : 4200)
 }
 
-type Tab = 'triage' | 'pairs' | 'salary' | 'gaps' | 'refund' | 'loan' | 'cardOwner'
-const TABS: readonly Tab[] = ['triage', 'pairs', 'salary', 'gaps', 'refund', 'loan', 'cardOwner']
+type Tab = 'triage' | 'pairs' | 'salary' | 'gaps' | 'refund' | 'loan' | 'cardOwner' | 'deduction'
+const TABS: readonly Tab[] = ['triage', 'pairs', 'salary', 'gaps', 'refund', 'loan', 'cardOwner', 'deduction']
+/** 카드 공제 구분에서 사람이 볼 것 — 확인 필요 거래 + 구분 미정 간편결제 (탭 이름 옆 숫자) */
+const deduction = useCardDeduction()
+const deductionTodo = computed(() => deduction.reviewRows.value.length + deduction.unmappedPayments.value.length)
 // ?tab= 으로 다른 메뉴에서 특정 점검 탭을 바로 열 수 있다 (예: 카드 → /data-check?tab=cardOwner)
 const route = useRoute()
 const tabFromQuery = (q: unknown): Tab | null => {
@@ -379,7 +383,13 @@ function applyRefundPlan() {
         <button type="button" role="tab" :class="{ on: tab === 'refund' }" :aria-selected="tab === 'refund'" @click="tab = 'refund'">환불 다시 판정</button>
         <button type="button" role="tab" :class="{ on: tab === 'loan' }" :aria-selected="tab === 'loan'" @click="tab = 'loan'">대출 상환 분할</button>
         <button type="button" role="tab" :class="{ on: tab === 'cardOwner' }" :aria-selected="tab === 'cardOwner'" @click="tab = 'cardOwner'">카드 명의자</button>
+        <button type="button" role="tab" :class="{ on: tab === 'deduction' }" :aria-selected="tab === 'deduction'" @click="tab = 'deduction'">카드 공제 구분<template v-if="deductionTodo"> ({{ deductionTodo }})</template></button>
       </div>
+
+      <!-- ⑧ 카드 공제 구분 (카드 > 소득공제 연동, components/cards/DeductionCheck.vue) -->
+      <section v-if="tab === 'deduction'" class="card">
+        <CardsDeductionCheck @notify="(k, t) => notify(k, withBackupHint(t))" />
+      </section>
 
       <!-- ⑦ 카드 명의자 확인 (카드 메뉴 연동, components/cards/OwnerCheck.vue) -->
       <section v-if="tab === 'cardOwner'" class="card">

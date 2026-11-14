@@ -265,3 +265,9 @@ test('classifyTx: 간편결제(구분 기타)는 결제수단 매핑으로 정�
   assert.equal(classifyTx(tx({ paymentMethod: '네이버페이' }), { ...pay, paymentMap: { 네이버페이: 'debit' } }).bucket, 'debit')
   assert.equal(classifyTx(tx({ paymentMethod: '네이버페이', category: '전통시장' }), { ...pay, paymentMap: { 네이버페이: 'credit' } }).bucket, 'market')
 })
+
+test('classifyTx: 수동 지정 none(카드 결제 아님)은 공제 계산에서 빠진다', () => {
+  const c = classifyTx(tx({}), ctx, 'none')
+  assert.equal(c.bucket, 'none')
+  assert.equal(c.source, 'override')
+})

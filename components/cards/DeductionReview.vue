@@ -20,7 +20,8 @@ const FILTERS: { value: Filter; label: string }[] = [
   { value: 'skipped', label: '계산 대상 아님' },
   { value: 'all', label: '전체' }
 ]
-const CHOICES: DeductionBucket[] = ['credit', 'debit', 'culture', 'market', 'transit', 'excluded']
+// 'none' = 카드·현금영수증 결제가 아님(카드로 잘못 잡힌 계좌이체 등). '공제 제외'는 카드 결제지만 법상 제외되는 것
+const CHOICES: DeductionBucket[] = ['credit', 'debit', 'culture', 'market', 'transit', 'excluded', 'none']
 const CHOICE_TEXT: Record<DeductionBucket, string> = {
   credit: '신용카드 15%', debit: '체크·현금 30%', culture: '문화체육 30%', market: '전통시장 40%', transit: '대중교통 40%',
   excluded: '공제 제외', none: '카드 결제 아님'
