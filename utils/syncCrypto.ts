@@ -51,7 +51,7 @@ export async function seal(encKey: CryptoKey, rid: string, value: unknown): Prom
   return toB64u(out)
 }
 
-export async function open<T = unknown>(encKey: CryptoKey, rid: string, blob: string): Promise<T> {
+export async function openSealed<T = unknown>(encKey: CryptoKey, rid: string, blob: string): Promise<T> {
   const buf = fromB64u(blob)
   const pt = await crypto.subtle.decrypt(
     { name: 'AES-GCM', iv: buf.slice(0, 12), additionalData: te.encode(rid) }, encKey, buf.slice(12)

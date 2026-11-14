@@ -15,7 +15,7 @@ import { normalizeForSync, reloadRepository } from '~/repositories/createReposit
 import {
   applyChanges, clearSynced, configFor, extract, hashOf, isSyncedKey, syncedKeys, type Change
 } from './syncSchema'
-import { deriveAll, keyStore, open, recordId, seal, sha256Hex } from './syncCrypto'
+import { deriveAll, keyStore, openSealed, recordId, seal, sha256Hex } from './syncCrypto'
 import { buildJoinLink, generateAccessId, generateAccessKey } from './syncCodec'
 
 // ─────────────────────────────────────────── 로컬 상태 (앱 백업 대상 키가 아니다)
@@ -695,7 +695,7 @@ async function fetchPage(since: number, epoch: number): Promise<{ page: ChangesP
   const encKey = keys!.encKey
   const received = await Promise.all(page.changes.map(async (c) => ({
     rid: c.rid,
-    rec: await open<PlainRecord>(encKey, c.rid, c.blob).catch(() => null)
+    rec: await openSealed<PlainRecord>(encKey, c.rid, c.blob).catch(() => null)
   })))
   return { page, received }
 }
