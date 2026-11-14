@@ -38,8 +38,17 @@ function notify(kind: 'ok' | 'err', text: string, undo?: () => void) {
   tt = setTimeout(() => (toast.value = null), undo ? 8000 : 4200)
 }
 
-type Tab = 'triage' | 'pairs' | 'salary' | 'gaps' | 'refund' | 'loan'
-const tab = ref<Tab>('triage')
+type Tab = 'triage' | 'pairs' | 'salary' | 'gaps' | 'refund' | 'loan' | 'cardOwner'
+const TABS: readonly Tab[] = ['triage', 'pairs', 'salary', 'gaps', 'refund', 'loan', 'cardOwner']
+// ?tab= 으로 다른 메뉴에서 특정 점검 탭을 바로 열 수 있다 (예: 카드 → /data-check?tab=cardOwner)
+const route = useRoute()
+const tabFromQuery = (q: unknown): Tab | null => {
+  const v = String(q ?? '')
+  return (TABS as readonly string[]).includes(v) ? (v as Tab) : null
+}
+const tab = ref<Tab>(tabFromQuery(route.query.tab) ?? 'triage')
+// 이미 이 페이지에 있을 때 다른 ?tab= 링크로 와도 탭을 따라간다
+watch(() => route.query.tab, (q) => { const t = tabFromQuery(q); if (t) tab.value = t })
 
 // 수입/지출 관리에서 미러링된 수기 거래는 점검 대상이 아니다 (사용자가 직접 분류한 것)
 const source = computed(() => transactions.value.filter((t) => !t.ieSourceId))
@@ -326,7 +335,11 @@ function applyRefundPlan() {
       <p class="text-sm text-slate-500 mt-0.5">성격을 알 수 없는 입출금, 이체에 묻힌 급여, 연동이 빠진 달을 찾아 집계를 바로잡습니다.</p>
     </div>
 
-    <div v-if="source.length === 0" class="x-panel text-sm text-slate-500">점검할 거래가 없습니다. 대시보드에서 거래 파일을 먼저 올려 주세요.</div>
+    <!-- 카드 명의자 점검은 거래가 없어도 할 수 있다 (카드 → '확인하기'로 들어온 경우) -->
+    <section v-if="source.length === 0 && tab === 'cardOwner'" class="card">
+      <CardsOwnerCheck @notify="(k, t) => notify(k, withBackupHint(t))" />
+    </section>
+    <div v-else-if="source.length === 0" class="x-panel text-sm text-slate-500">점검할 거래가 없습니다. 대시보드에서 거래 파일을 먼저 올려 주세요.</div>
 
     <template v-else>
       <!-- 요약 -->
@@ -365,7 +378,13 @@ function applyRefundPlan() {
         <button type="button" role="tab" :class="{ on: tab === 'gaps' }" :aria-selected="tab === 'gaps'" @click="tab = 'gaps'">수집 공백</button>
         <button type="button" role="tab" :class="{ on: tab === 'refund' }" :aria-selected="tab === 'refund'" @click="tab = 'refund'">환불 다시 판정</button>
         <button type="button" role="tab" :class="{ on: tab === 'loan' }" :aria-selected="tab === 'loan'" @click="tab = 'loan'">대출 상환 분할</button>
+        <button type="button" role="tab" :class="{ on: tab === 'cardOwner' }" :aria-selected="tab === 'cardOwner'" @click="tab = 'cardOwner'">카드 명의자</button>
       </div>
+
+      <!-- ⑦ 카드 명의자 확인 (카드 메뉴 연동, components/cards/OwnerCheck.vue) -->
+      <section v-if="tab === 'cardOwner'" class="card">
+        <CardsOwnerCheck @notify="(k, t) => notify(k, withBackupHint(t))" />
+      </section>
 
       <!-- ⑥ 분할 안 된 대출 상환 (주택 메뉴 연동, components/housing/LoanTxCheck.vue) -->
       <section v-if="tab === 'loan'" class="card">

@@ -11,17 +11,42 @@ import { useTaxonomies } from '~/composables/useTaxonomies'
 import { PAYMENT_KINDS, type PaymentKind, type Transaction } from '~/utils/types'
 import { isLocalCurrencyTx } from '~/utils/localCurrency'
 import { localOnly } from '~/utils/syncEngine'
+import { resolveCardOwner, inferOwnerFromTxs, cardOwnerIssues, unsetCardIds, type OwnerIssue } from '~/utils/cardOwner'
 
 export type { CardBenefitTier, CardItem, CardState }
 
 const state = cardsRepo.state
 const { transactions: dashboardTxs } = useExpenses()
 
-/** 활성 멤버 카드만 필터링한 뷰 */
+const memberIdSet = computed(() => new Set(useFamily().members.value.map((m) => m.id)))
+
+/** 카드 명의자 — memberId가 없거나 삭제된 구성원이면 주 멤버 (utils/cardOwner.ts) */
+function ownerIdOf(card: CardItem): string | null {
+  return resolveCardOwner(card, memberIdSet.value, useFamily().primaryMemberId.value)
+}
+
+/**
+ * 활성 멤버 카드만 필터링한 뷰.
+ * 명의자 판정은 ownerIdOf — 삭제된 구성원을 가리키는 카드도 주 멤버 카드로 보여 준다(조용히 사라지지 않게).
+ */
 const visibleCards = computed<CardItem[]>(() => {
   const fam = useFamily()
-  return state.value.cards.filter((c) => fam.isMemberActive(c.memberId))
+  return state.value.cards.filter((c) => fam.isMemberActive(ownerIdOf(c)))
 })
+
+/** 명의자 확인이 필요한 카드 (데이터 점검) — 활성 필터와 무관하게 전체 카드·전체 거래 기준 */
+const ownerIssues = computed<OwnerIssue[]>(() =>
+  cardOwnerIssues(state.value.cards, dashboardTxs.value, memberIdSet.value, useFamily().primaryMemberId.value)
+)
+
+/** 명의자가 비어 있지만 경고할 근거는 없는 카드 — 주 멤버로 계산 중 */
+const unsetOwnerCardIds = computed<string[]>(() => unsetCardIds(state.value.cards, ownerIssues.value, memberIdSet.value))
+
+/** 사용자가 명의자를 지정·확인 — 같은 값이어도 ownerConfirmed를 남겨 '거래와 다름' 경고를 끈다 */
+function setCardOwner(cardId: string, memberId: string): boolean {
+  if (!memberIdSet.value.has(memberId)) return false
+  return updateCard(cardId, { memberId, ownerConfirmed: true })
+}
 
 // ── 기간 선택 ──
 // 'current' = 시스템 현재 월, 'all' = 전체, 'YYYY-MM' = 특정 월
@@ -151,6 +176,8 @@ export interface CardDetail {
   kind: string
   /** 필터용 구분 그룹 (하이브리드 등 알 수 없는 값은 '기타') */
   group: PaymentKind
+  /** 명의자 구성원 ID (ownerIdOf) */
+  ownerId: string | null
   /** 표시 색상 — 연결된 결제수단 색(지정색 → 구분 추천색) 우선, 없으면 카드 자체 color */
   color: string
   spending: number
@@ -204,6 +231,7 @@ const cardDetails = computed<CardDetail[]>(() =>
       card,
       kind,
       group: groupOf(kind),
+      ownerId: ownerIdOf(card),
       color: colorOf(card),
       spending,
       linked: isLinked(card),
@@ -354,6 +382,7 @@ function autoGenerateFromDashboard(): { added: number; skipped: number } {
   }
   const palette = ['#0046ff', '#10b981', '#f59e0b', '#ef4444', '#8b5cf6', '#0ea5e9', '#f97316', '#22c55e', '#1428a0', '#ffbc00']
   const tax = useTaxonomies()
+  const primaryId = useFamily().primaryMemberId.value
   let added = 0
   let skipped = 0
   const newCards: CardItem[] = []
@@ -371,7 +400,9 @@ function autoGenerateFromDashboard(): { added: number; skipped: number } {
       monthlySpending: 0,
       benefits: [],
       note: '',
-      linkedPaymentMethods: [pm]
+      linkedPaymentMethods: [pm],
+      // 명의자 기본값: 이 결제수단 거래를 가장 많이 올린 구성원 (없으면 주 멤버)
+      memberId: inferOwnerFromTxs([pm], dashboardTxs.value, memberIdSet.value, primaryId) ?? undefined
     })
     added++
   }
@@ -437,6 +468,10 @@ export function useCards() {
     cardDetails,
     usageOf,
     ownerOf,
+    ownerIdOf,
+    ownerIssues,
+    unsetOwnerCardIds,
+    setCardOwner,
     unlinkedPaymentMethods,
     brokenLinksOf,
     suggestLinksFor,

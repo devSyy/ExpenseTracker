@@ -35,6 +35,8 @@ export interface CardItem {
   linkedPaymentMethods?: string[]
   /** 가족 멤버 ID — 활성 멤버 필터/합산에 사용 */
   memberId?: string
+  /** 사용자가 명의자를 직접 지정·확인함 — 데이터 점검의 '거래와 다름' 경고를 끈다 (utils/cardOwner.ts) */
+  ownerConfirmed?: boolean
 }
 
 export interface CardState {

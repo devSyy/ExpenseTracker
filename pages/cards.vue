@@ -9,8 +9,17 @@ import { useCards, type CardItem, type CardBenefitTier } from '~/composables/use
 import { PAYMENT_KINDS, PAYMENT_KIND_COLORS, type PaymentKind } from '~/utils/types'
 import { withBackupHint } from '~/utils/backupHint'
 import { onTxRow, TX_ROW_ATTRS } from '~/composables/useOpenTx'
+import { useFamily, type FamilyMember } from '~/composables/useFamily'
 
 useHead({ title: '카드 관리 · 가계부' })
+
+// ── 가족 구성원(명의자) ──
+// 명의자 선택은 구성원이 2명 이상일 때만 보인다. 1명이면 지금처럼 그 사람(주 멤버)으로 저장된다.
+const fam = useFamily()
+const showOwner = computed(() => fam.members.value.length > 1)
+function memberById(id: string | null | undefined): FamilyMember | undefined {
+  return id ? fam.members.value.find((m) => m.id === id) : undefined
+}
 
 const {
   state,
@@ -27,6 +36,7 @@ const {
   cardDetails,
   usageOf,
   ownerOf,
+  ownerIssues,
   unlinkedPaymentMethods,
   brokenLinksOf,
   suggestLinksFor,
@@ -65,8 +75,14 @@ function resetAddDraft() {
   Object.assign(newCardDraft, {
     name: '', issuer: '', type: '신용카드', number: '',
     color: '#3b82f6', monthlySpending: 0, benefits: [], note: '',
-    linkedPaymentMethods: []
+    linkedPaymentMethods: [], memberId: undefined
   })
+}
+/** 카드 추가를 열 때 명의자 기본값: 구성원 필터가 한 명이면 그 사람, 아니면 주 멤버 */
+function openAdd() {
+  resetAddDraft()
+  newCardDraft.memberId = (memberFilter.value !== 'all' ? memberFilter.value : fam.primaryMemberId.value) ?? undefined
+  adding.value = true
 }
 
 function onAddCard() {
@@ -92,21 +108,28 @@ const editCardDraft = reactive<CardItem>({
   color: '#3b82f6', monthlySpending: 0, benefits: [], note: '',
   linkedPaymentMethods: []
 })
-function startEditCard(card: CardItem) {
+function startEditCard(card: CardItem, ownerId: string | null) {
   editingCardId.value = card.id
   Object.assign(editCardDraft, card, {
-    linkedPaymentMethods: (card.linkedPaymentMethods ?? []).slice()
+    linkedPaymentMethods: (card.linkedPaymentMethods ?? []).slice(),
+    // 삭제된 구성원을 가리키던 카드는 지금 계산에 쓰는 명의자(주 멤버)로 채워 둔다
+    memberId: ownerId ?? undefined
   })
 }
 function cancelEditCard() { editingCardId.value = null }
 function commitEditCard() {
   if (!editingCardId.value) return
+  const before = state.value.cards.find((c) => c.id === editingCardId.value)
+  // 편집에서 명의자를 바꿨으면 사용자가 확인한 것으로 본다 ('거래와 다름' 경고 해제)
+  const ownerChanged = !!editCardDraft.memberId && editCardDraft.memberId !== before?.memberId
   updateCard(editingCardId.value, {
     name: editCardDraft.name, issuer: editCardDraft.issuer, type: editCardDraft.type,
     number: editCardDraft.number, color: editCardDraft.color,
     monthlySpending: Number(editCardDraft.monthlySpending) || 0,
     note: editCardDraft.note,
-    linkedPaymentMethods: editCardDraft.linkedPaymentMethods ?? []
+    linkedPaymentMethods: editCardDraft.linkedPaymentMethods ?? [],
+    ...(editCardDraft.memberId ? { memberId: editCardDraft.memberId } : {}),
+    ...(ownerChanged ? { ownerConfirmed: true } : {})
   })
   editingCardId.value = null
   notify('ok', withBackupHint('카드가 수정되었습니다'))
@@ -179,27 +202,63 @@ function commitEditBenefit() {
 }
 
 // ── 정렬 (사용금액 기준) ──
-type SortKey = 'default' | 'spend-desc' | 'spend-asc' | 'name'
-const SORT_OPTIONS: { value: SortKey; label: string }[] = [
+type SortKey = 'default' | 'spend-desc' | 'spend-asc' | 'name' | 'member'
+const SORT_OPTIONS = computed<{ value: SortKey; label: string }[]>(() => [
   { value: 'default', label: '등록순' },
   { value: 'spend-desc', label: '사용금액 많은순' },
   { value: 'spend-asc', label: '사용금액 적은순' },
-  { value: 'name', label: '이름순' }
-]
+  { value: 'name', label: '이름순' },
+  ...(showOwner.value ? [{ value: 'member' as SortKey, label: '구성원별' }] : [])
+])
 const sortKey = ref<SortKey>('spend-desc')
+// 구성원이 1명이 되면 '구성원별' 선택지가 사라지므로 기본 정렬로 되돌린다
+watch(showOwner, (on) => { if (!on && sortKey.value === 'member') sortKey.value = 'spend-desc' })
+
+// ── 구성원 필터 (카드 페이지 안에서만 — 전역 활성 멤버 설정은 바꾸지 않는다) ──
+// 후보는 전역 활성 멤버. 고른 구성원이 비활성이 되면 '전체'로 돌아간다.
+const MEMBER_FILTER_KEY = 'cards:memberFilter'
+function loadMemberFilter(): string {
+  try { return localStorage.getItem(MEMBER_FILTER_KEY) || 'all' } catch { return 'all' }
+}
+const memberFilterRaw = ref<string>(import.meta.client ? loadMemberFilter() : 'all')
+const memberFilter = computed<string>({
+  get: () => (memberFilterRaw.value !== 'all' && fam.activeMembers.value.some((m) => m.id === memberFilterRaw.value) ? memberFilterRaw.value : 'all'),
+  set: (v) => {
+    memberFilterRaw.value = v
+    try { localStorage.setItem(MEMBER_FILTER_KEY, v) } catch { /* 저장 못 해도 화면은 동작 */ }
+  }
+})
+const showMemberFilter = computed(() => fam.activeMembers.value.length > 1)
+const memberDetails = computed(() =>
+  memberFilter.value === 'all' ? cardDetails.value : cardDetails.value.filter((d) => d.ownerId === memberFilter.value)
+)
+const memberChips = computed(() =>
+  fam.activeMembers.value.map((m) => ({ member: m, count: cardDetails.value.filter((d) => d.ownerId === m.id).length }))
+)
 
 // ── 구분 필터 (기본: 전체) ──
 // 구분·색상은 설정 > 결제수단에서 지정한 값을 따른다 (결제수단이 연결된 카드 기준).
 type KindFilter = 'all' | PaymentKind
 const kindFilter = ref<KindFilter>('all')
 const kindCounts = computed<Record<KindFilter, number>>(() => {
-  const c: Record<KindFilter, number> = { all: cardDetails.value.length, 신용카드: 0, 체크카드: 0, 계좌: 0, 기타: 0 }
-  for (const d of cardDetails.value) c[d.group]++
+  const c: Record<KindFilter, number> = { all: memberDetails.value.length, 신용카드: 0, 체크카드: 0, 계좌: 0, 기타: 0 }
+  for (const d of memberDetails.value) c[d.group]++
   return c
 })
 const filteredDetails = computed(() =>
-  kindFilter.value === 'all' ? cardDetails.value : cardDetails.value.filter((d) => d.group === kindFilter.value)
+  kindFilter.value === 'all' ? memberDetails.value : memberDetails.value.filter((d) => d.group === kindFilter.value)
 )
+
+/** 구성원별 합계 — 구성원 필터가 '전체'일 때만 (구분 필터는 반영) */
+const memberTotals = computed(() => {
+  if (!showMemberFilter.value || memberFilter.value !== 'all') return []
+  const total = filteredDetails.value.reduce((n, d) => n + d.spending, 0)
+  return fam.activeMembers.value.map((m) => {
+    const mine = filteredDetails.value.filter((d) => d.ownerId === m.id)
+    const spending = mine.reduce((n, d) => n + d.spending, 0)
+    return { member: m, cards: mine.length, spending, ratio: total > 0 ? spending / total : 0 }
+  })
+})
 const kindChips = computed(() => [
   { value: 'all' as KindFilter, label: '전체', color: '#0f172a' },
   ...PAYMENT_KINDS.map((k) => ({ value: k as KindFilter, label: k as string, color: PAYMENT_KIND_COLORS[k] }))
@@ -224,6 +283,12 @@ const sortedDetails = computed(() => {
     case 'spend-desc': return list.sort((a, b) => b.spending - a.spending || a.card.name.localeCompare(b.card.name, 'ko'))
     case 'spend-asc': return list.sort((a, b) => a.spending - b.spending || a.card.name.localeCompare(b.card.name, 'ko'))
     case 'name': return list.sort((a, b) => a.card.name.localeCompare(b.card.name, 'ko'))
+    case 'member': {
+      // 가족 페이지의 구성원 순서 → 같은 구성원 안에서는 사용금액 많은순
+      const order = new Map(fam.members.value.map((m, i) => [m.id, i]))
+      const rank = (id: string | null) => (id != null && order.has(id) ? order.get(id)! : 999)
+      return list.sort((a, b) => rank(a.ownerId) - rank(b.ownerId) || b.spending - a.spending)
+    }
     default: return list
   }
 })
@@ -440,6 +505,14 @@ function lightenColor(hex: string, amount = 30): string {
       </div>
     </div>
 
+    <!-- 명의자 확인 안내 (데이터 점검 연동) -->
+    <div v-if="showOwner && ownerIssues.length > 0" class="rounded-lg border border-sky-200 bg-sky-50 px-4 py-3 text-xs text-sky-900 flex items-center gap-3 flex-wrap">
+      <div class="flex-1 min-w-[240px]">
+        <b>명의자 확인이 필요한 카드 {{ ownerIssues.length }}장</b> — 명의자가 없거나, 삭제된 구성원이거나, 거래를 올린 구성원과 다릅니다.
+      </div>
+      <NuxtLink to="/data-check?tab=cardOwner" class="btn-secondary text-xs px-3 py-1.5">확인하기</NuxtLink>
+    </div>
+
     <!-- 미연결 결제수단 안내 -->
     <div v-if="unlinkedPaymentMethods.length > 0" class="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900 flex items-start gap-3 flex-wrap">
       <div class="flex-1 min-w-[240px]">
@@ -477,8 +550,30 @@ function lightenColor(hex: string, amount = 30): string {
             title="대시보드의 결제수단마다 카드를 자동 생성"
             @click="onAutoGenerate"
           >⚡ 결제수단으로 자동생성</button>
-          <button v-if="!adding" type="button" class="btn-primary text-xs px-3 py-1.5" @click="adding = true">+ 카드 추가</button>
+          <button v-if="!adding" type="button" class="btn-primary text-xs px-3 py-1.5" @click="openAdd">+ 카드 추가</button>
         </div>
+      </div>
+
+      <!-- 구성원 필터: 이 페이지 안에서만 적용 (전역 활성 멤버 설정은 그대로) -->
+      <div v-if="showMemberFilter" class="flex items-center gap-1.5 flex-wrap mb-2" role="group" aria-label="구성원 필터">
+        <button
+          type="button"
+          :class="['kind-chip', memberFilter === 'all' ? 'kind-chip-on' : '']"
+          :style="memberFilter === 'all' ? { background: '#0f172a', borderColor: '#0f172a' } : undefined"
+          @click="memberFilter = 'all'"
+        >구성원 전체 <b class="tabular-nums">{{ cardDetails.length }}</b></button>
+        <button
+          v-for="c in memberChips"
+          :key="c.member.id"
+          type="button"
+          :class="['kind-chip', memberFilter === c.member.id ? 'kind-chip-on' : '']"
+          :style="memberFilter === c.member.id ? { background: c.member.color, borderColor: c.member.color } : undefined"
+          :disabled="c.count === 0 && memberFilter !== c.member.id"
+          @click="memberFilter = c.member.id"
+        >
+          <span v-if="c.member.emoji" aria-hidden="true">{{ c.member.emoji }}</span>
+          {{ c.member.name }} <b class="tabular-nums">{{ c.count }}</b>
+        </button>
       </div>
 
       <!-- 구분 필터: 기본 전체 · 설정 > 결제수단의 구분(신용카드/체크카드/계좌/기타)과 색상을 따른다 -->
@@ -497,8 +592,53 @@ function lightenColor(hex: string, amount = 30): string {
         </button>
       </div>
 
+      <!-- 구성원별 합계 (구성원 전체일 때) — 카드 명의 기준이라 대시보드(거래 올린 사람 기준)와 다를 수 있다 -->
+      <p v-if="memberTotals.length" class="mb-1 text-[11px] text-slate-500">
+        구성원별 합계 · <span class="font-semibold">카드 명의 기준</span>
+        <span
+          class="ml-0.5 cursor-help text-slate-400"
+          title="카드 명의자별로 묶은 합계예요. 대시보드·리포트의 구성원 구분은 거래를 올린 사람 기준이라, 공유 카드가 있으면 숫자가 다를 수 있어요."
+          aria-label="카드 명의 기준 설명: 대시보드·리포트는 거래를 올린 사람 기준이라 공유 카드가 있으면 숫자가 다를 수 있어요"
+        >ⓘ</span>
+      </p>
+      <div v-if="memberTotals.length" class="mb-3 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+        <button
+          v-for="t in memberTotals"
+          :key="t.member.id"
+          type="button"
+          class="text-left rounded-lg border border-slate-200 bg-white px-3 py-2 hover:border-slate-300 transition-colors"
+          :title="`${t.member.name} 카드만 보기`"
+          @click="memberFilter = t.member.id"
+        >
+          <div class="flex items-center justify-between gap-2 text-xs">
+            <span class="font-semibold text-slate-700 truncate">
+              <span v-if="t.member.emoji" aria-hidden="true">{{ t.member.emoji }}</span> {{ t.member.name }}
+              <span class="font-normal text-slate-400 ml-1">카드 {{ t.cards }}장</span>
+            </span>
+            <span class="tabular-nums text-slate-500">{{ pctText(t.ratio) }}</span>
+          </div>
+          <div class="text-base font-bold text-slate-900 tabular-nums mt-0.5">{{ fmtKRW(t.spending) }}원</div>
+          <div class="mt-1 h-1.5 rounded-full bg-slate-100 overflow-hidden">
+            <div class="h-full transition-all" :style="{ width: (t.ratio * 100) + '%', background: t.member.color }"></div>
+          </div>
+        </button>
+      </div>
+
       <!-- 카드 추가 폼 -->
       <div v-if="adding" class="mb-4 p-3 rounded-lg border border-slate-200 bg-slate-50/60">
+        <div v-if="showOwner" class="mb-2 flex items-center gap-1.5 flex-wrap" role="radiogroup" aria-label="명의자">
+          <span class="text-xs text-slate-600 mr-1">명의자</span>
+          <button
+            v-for="m in fam.members.value"
+            :key="m.id"
+            type="button"
+            role="radio"
+            :aria-checked="newCardDraft.memberId === m.id"
+            :class="['kind-chip', newCardDraft.memberId === m.id ? 'kind-chip-on' : '']"
+            :style="newCardDraft.memberId === m.id ? { background: m.color, borderColor: m.color } : undefined"
+            @click="newCardDraft.memberId = m.id"
+          ><span v-if="m.emoji" aria-hidden="true">{{ m.emoji }}</span> {{ m.name }}</button>
+        </div>
         <div class="grid grid-cols-1 md:grid-cols-3 gap-2">
           <input v-model="newCardDraft.name" type="text" placeholder="카드 이름" class="form-input-sm" />
           <select v-model="newCardDraft.issuer" class="form-input-sm">
@@ -562,8 +702,8 @@ function lightenColor(hex: string, amount = 30): string {
         화면이 넓을수록 한 번에 더 많은 카드를 비교할 수 있게 한다
        -->
       <div v-else-if="filteredDetails.length === 0" class="py-10 text-center text-slate-400 text-sm">
-        '{{ kindFilter }}' 구분의 카드가 없습니다.
-        <button type="button" class="btn-mini ml-2" @click="kindFilter = 'all'">전체 보기</button>
+        <template v-if="memberFilter !== 'all'">{{ memberById(memberFilter)?.name }} 명의의 </template><template v-if="kindFilter !== 'all'">'{{ kindFilter }}' 구분 </template>카드가 없습니다.
+        <button type="button" class="btn-mini ml-2" @click="kindFilter = 'all'; memberFilter = 'all'">전체 보기</button>
       </div>
       <div v-else class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4 3xl:grid-cols-5 gap-4">
         <article
@@ -576,6 +716,18 @@ function lightenColor(hex: string, amount = 30): string {
         >
           <!-- 편집 모드 -->
           <div v-if="editingCardId === d.card.id" class="space-y-2 text-slate-900">
+            <div v-if="showOwner" class="flex items-center gap-1 flex-wrap" role="radiogroup" aria-label="명의자">
+              <span class="text-[11px] text-slate-500 mr-0.5">명의자</span>
+              <button
+                v-for="m in fam.members.value"
+                :key="m.id"
+                type="button"
+                role="radio"
+                :aria-checked="editCardDraft.memberId === m.id"
+                :class="['pm-chip pm-chip-sm', editCardDraft.memberId === m.id ? 'pm-chip-active' : '']"
+                @click="editCardDraft.memberId = m.id"
+              ><span v-if="m.emoji" aria-hidden="true">{{ m.emoji }}</span> {{ m.name }}</button>
+            </div>
             <input v-model="editCardDraft.name" type="text" class="form-input-sm w-full" placeholder="카드 이름" />
             <input v-model="editCardDraft.issuer" type="text" class="form-input-sm w-full" placeholder="카드사" />
             <input v-model="editCardDraft.number" type="text" class="form-input-sm w-full" placeholder="카드번호" />
@@ -621,7 +773,15 @@ function lightenColor(hex: string, amount = 30): string {
           <template v-else>
             <div class="flex items-start justify-between mb-2">
               <div>
-                <div class="text-xs opacity-80">{{ d.card.issuer }}</div>
+                <div class="text-xs flex items-center gap-1.5 min-w-0">
+                  <span
+                    v-if="showOwner && memberById(d.ownerId)"
+                    class="shrink-0 text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-white/90"
+                    :style="{ color: memberById(d.ownerId)!.color }"
+                    :title="`명의자: ${memberById(d.ownerId)!.name}`"
+                  >{{ memberById(d.ownerId)!.emoji }} {{ memberById(d.ownerId)!.name }}</span>
+                  <span class="opacity-80 truncate">{{ d.card.issuer }}</span>
+                </div>
                 <div class="text-base font-bold mt-0.5">{{ d.card.name }}</div>
               </div>
               <span class="text-[10px] px-2 py-0.5 rounded-full bg-white/20 backdrop-blur-sm">{{ d.kind }}</span>
@@ -656,7 +816,7 @@ function lightenColor(hex: string, amount = 30): string {
 
             <!-- 우상단 액션 -->
             <div class="absolute top-2 right-2 flex gap-1">
-              <button type="button" class="card-action" title="편집" @click.stop="startEditCard(d.card)">✎</button>
+              <button type="button" class="card-action" title="편집" @click.stop="startEditCard(d.card, d.ownerId)">✎</button>
               <button type="button" class="card-action" title="삭제" @click.stop="onRemoveCard(d.card.id)">×</button>
             </div>
           </template>
