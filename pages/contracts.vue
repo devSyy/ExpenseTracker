@@ -208,7 +208,7 @@ function pct(v: ContractView): number {
     <!-- 헤더 -->
     <div class="flex items-end justify-between flex-wrap gap-4">
       <div>
-        <h2 class="text-[26px] font-extrabold tracking-tight text-slate-900">계약 관리</h2>
+        <h1 class="text-[26px] font-extrabold tracking-tight text-slate-900">계약 관리</h1>
         <p class="text-[15px] text-slate-500 mt-1 max-w-[640px]">
           임대차·보험·통신·구독 등 계약의 기간과 갱신 기한을 한곳에서 관리합니다.
           종료일과 통보 기한이 다가오면 목록 위쪽에 먼저 보입니다.

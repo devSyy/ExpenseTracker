@@ -127,7 +127,7 @@ const COLOR_PRESETS = ['#3b82f6', '#ec4899', '#10b981', '#f59e0b', '#8b5cf6', '#
         <div class="w-8 h-8 rounded-md bg-blue-50 text-blue-600 grid place-items-center">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
         </div>
-        <h2 class="text-2xl font-bold text-slate-900">가족 관리</h2>
+        <h1 class="text-2xl font-bold text-slate-900">가족 관리</h1>
       </div>
       <button type="button" class="btn-secondary text-xs px-3 py-1.5" @click="onResetAll">기본값으로 초기화</button>
     </div>

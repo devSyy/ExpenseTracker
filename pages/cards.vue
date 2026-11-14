@@ -381,7 +381,7 @@ function lightenColor(hex: string, amount = 30): string {
         <div class="w-8 h-8 rounded-md bg-blue-50 text-blue-600 grid place-items-center">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="2"/><line x1="2" y1="10" x2="22" y2="10"/></svg>
         </div>
-        <h2 class="text-2xl font-bold text-slate-900">카드 관리</h2>
+        <h1 class="text-2xl font-bold text-slate-900">카드 관리</h1>
       </div>
       <div class="flex items-center gap-2 text-xs text-slate-500 flex-wrap">
         <span class="inline-flex items-center gap-1.5 px-2 py-1 rounded-full bg-emerald-50 text-emerald-700 font-medium" title="대시보드 거래가 바뀌면 사용내역이 즉시 반영됩니다">

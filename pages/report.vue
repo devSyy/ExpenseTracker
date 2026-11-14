@@ -132,10 +132,10 @@ const maxCat = computed(() => Math.max(1, ...report.value.categories.map((c) => 
     <div class="flex items-end justify-between flex-wrap gap-3">
       <div>
         <div class="text-xs text-slate-500">보고서 › 월 마감</div>
-        <h2 class="text-2xl font-extrabold text-slate-900 tracking-tight flex items-center gap-2 flex-wrap">
+        <h1 class="text-2xl font-extrabold text-slate-900 tracking-tight flex items-center gap-2 flex-wrap">
           {{ cur.y }}년 {{ cur.m }}월 마감 리포트
           <span v-if="closedAt" class="x-chip !bg-emerald-50 !text-emerald-700">마감 완료</span>
-        </h2>
+        </h1>
         <p class="text-sm text-slate-500 mt-0.5">지출 목표·제외 설정·가족 필터는 대시보드와 같은 기준으로 집계합니다.</p>
       </div>
       <div class="flex items-center gap-2 flex-wrap no-print">

@@ -89,7 +89,7 @@ const WD = ['일', '월', '화', '수', '목', '금', '토']
     <div class="flex items-end justify-between flex-wrap gap-3">
       <div>
         <div class="text-xs text-slate-500">일정 › 만기·납부 캘린더</div>
-        <h2 class="text-2xl font-extrabold text-slate-900 tracking-tight">{{ year }}년 {{ month }}월</h2>
+        <h1 class="text-2xl font-extrabold text-slate-900 tracking-tight">{{ year }}년 {{ month }}월</h1>
         <p class="text-sm text-slate-500 mt-0.5">이달 나갈 돈 <b class="text-slate-800 tabular-nums">{{ fmt(outflowTotal) }}원</b> · 만기/통보 일정 <b class="text-slate-800">{{ critical.length }}건</b></p>
       </div>
       <div class="flex items-center gap-2">

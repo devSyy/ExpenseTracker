@@ -178,7 +178,7 @@ const MONTH_NAMES = ['1월', '2월', '3월', '4월', '5월', '6월', '7월', '8�
     <!-- 헤더 -->
     <div class="flex items-end justify-between flex-wrap gap-3">
       <div>
-        <h2 class="text-xl font-bold text-slate-900">기념일 관리</h2>
+        <h1 class="text-xl font-bold text-slate-900">기념일 관리</h1>
         <p class="text-sm text-slate-500 mt-1">
           생일·결혼기념일·기일 등을 등록하면 다음 날짜까지 남은 일수를 자동으로 계산해 가까운 순으로 보여줍니다.
         </p>

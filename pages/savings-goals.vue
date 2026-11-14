@@ -100,7 +100,7 @@ const toggleChart = (id: string) => { const s = new Set(expanded.value); s.has(i
     <div class="flex items-end justify-between flex-wrap gap-3">
       <div>
         <div class="text-xs text-slate-500">자산 › 저축 목표</div>
-        <h2 class="text-2xl font-extrabold text-slate-900 tracking-tight">저축 목표 플래너</h2>
+        <h1 class="text-2xl font-extrabold text-slate-900 tracking-tight">저축 목표 플래너</h1>
         <p class="text-sm text-slate-500 mt-0.5">목표 금액과 날짜를 정하면 매달 얼마를 모아야 하는지, 지금 계획으로 언제 도달하는지 계산합니다.</p>
       </div>
       <button v-if="!isOpen" type="button" class="x-btn-primary" @click="openAdd">+ 목표 추가</button>

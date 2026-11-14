@@ -678,7 +678,7 @@ function onApply() {
     <div class="flex items-start justify-between gap-3">
       <div class="min-w-0">
         <div class="text-xs text-slate-500">수입/지출 › 분류 규칙</div>
-        <h2 class="text-xl sm:text-2xl font-extrabold text-slate-900 tracking-tight">분류 규칙</h2>
+        <h1 class="text-xl sm:text-2xl font-extrabold text-slate-900 tracking-tight">분류 규칙</h1>
         <p class="text-xs sm:text-sm text-slate-500 mt-0.5">가맹점·내용에 키워드가 있으면 카테고리를 자동으로 정합니다. <b class="text-slate-700">목록 위쪽 규칙이 먼저</b> 적용됩니다.</p>
       </div>
       <button v-if="!formOpen" type="button" class="x-btn-primary shrink-0" data-test="rule-new" @click="openNew">+ 새 규칙</button>

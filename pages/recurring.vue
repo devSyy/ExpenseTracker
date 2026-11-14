@@ -139,7 +139,7 @@ const dayHint = computed(() => (draft.cycle === 'week' ? '' : draft.day >= 29 ? 
     <div class="flex items-end justify-between flex-wrap gap-3">
       <div>
         <div class="text-xs text-slate-500">수입/지출 › 정기 거래</div>
-        <h2 class="text-2xl font-extrabold text-slate-900 tracking-tight">정기 거래</h2>
+        <h1 class="text-2xl font-extrabold text-slate-900 tracking-tight">정기 거래</h1>
         <p class="text-sm text-slate-500 mt-0.5">반복되는 거래를 규칙으로 등록하면 날짜가 될 때 수입/지출 관리에 자동으로 입력됩니다.</p>
       </div>
       <div class="flex items-center gap-2">

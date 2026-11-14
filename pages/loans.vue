@@ -203,7 +203,7 @@ function rateBarPct(rate: number): number {
     <div class="flex items-end justify-between flex-wrap gap-3">
       <div>
         <div class="text-xs text-slate-500">자산 › 대출</div>
-        <h2 class="text-2xl font-extrabold text-slate-900 tracking-tight">대출 현황</h2>
+        <h1 class="text-2xl font-extrabold text-slate-900 tracking-tight">대출 현황</h1>
         <p class="text-sm text-slate-500 mt-0.5">
           기준일 {{ state.baseDate }} · 대출 {{ visibleLoans.length }}건
         </p>

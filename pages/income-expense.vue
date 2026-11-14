@@ -589,7 +589,7 @@ function fmtNet(n: number): string {
           <span>›</span>
           <span class="text-slate-700 font-medium">수입/지출 관리</span>
         </nav>
-        <h2 class="text-2xl font-bold text-slate-900">수입/지출 관리</h2>
+        <h1 class="text-2xl font-bold text-slate-900">수입/지출 관리</h1>
         <p class="text-sm text-slate-500 mt-0.5">직접 입력한 거래와 대시보드 사용내역을 한 곳에서 관리합니다.</p>
       </div>
       <div class="seg" role="tablist" aria-label="표시 방식">

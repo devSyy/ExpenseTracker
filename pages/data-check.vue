@@ -322,7 +322,7 @@ function applyRefundPlan() {
 
     <div>
       <div class="text-xs text-slate-500">수입/지출 › 데이터 점검</div>
-      <h2 class="text-2xl font-extrabold text-slate-900 tracking-tight">데이터 점검</h2>
+      <h1 class="text-2xl font-extrabold text-slate-900 tracking-tight">데이터 점검</h1>
       <p class="text-sm text-slate-500 mt-0.5">성격을 알 수 없는 입출금, 이체에 묻힌 급여, 연동이 빠진 달을 찾아 집계를 바로잡습니다.</p>
     </div>
 

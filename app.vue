@@ -1,6 +1,15 @@
 <script setup lang="ts">
+// 대표 주소(canonical) — 쿼리(?tab= 등)가 붙은 주소도 같은 페이지 하나로 색인되도록 경로만 쓴다.
+// 운영 도메인은 public/CNAME 의 myledger.kr 이다.
+const SITE_URL = 'https://myledger.kr'
+const route = useRoute()
+// GitHub Pages는 /guide 를 /guide/ 로 리다이렉트하므로 끝 슬래시를 붙여 sitemap.xml 주소와 맞춘다
+const canonical = computed(() => SITE_URL + route.path.replace(/\/?$/, '/'))
+
 useHead({
-  title: '가계부 · Household Expense Tracker'
+  title: '가계부 · Household Expense Tracker',
+  link: [{ rel: 'canonical', href: canonical }],
+  meta: [{ property: 'og:url', content: canonical }]
 })
 </script>
 

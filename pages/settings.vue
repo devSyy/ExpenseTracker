@@ -665,7 +665,7 @@ const consumptionPaymentCount = computed(() => payments.value.filter((p) => p.ta
     <!-- 페이지 헤더 -->
     <div class="flex items-end justify-between flex-wrap gap-3">
       <div>
-        <h2 class="text-xl font-bold text-slate-900">카테고리 · 결제수단 관리</h2>
+        <h1 class="text-xl font-bold text-slate-900">카테고리 · 결제수단 관리</h1>
         <p class="text-sm text-slate-500 mt-1">
           여기서 변경한 목록은 거래내역 화면의 분류 옵션과 필터에 즉시 반영되며 브라우저에 저장됩니다.
           결제수단에 <b>카테고리 매핑</b>을 지정하면 그 결제수단이 선택된 거래의 카테고리가 자동으로 맞춰집니다.

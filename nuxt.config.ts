@@ -27,7 +27,8 @@ export default defineNuxtConfig({
      */
     baseURL: process.env.NUXT_APP_BASE_URL || '/',
     head: {
-      title: '가계부',
+      // app.vue 의 useHead 제목과 같게 둔다 — 정적 HTML(검색엔진·공유 미리보기가 먼저 읽는 것)에도 같은 제목이 실리도록
+      title: '가계부 · Household Expense Tracker',
       htmlAttrs: { lang: 'ko' },
       // 파비콘은 public/favicon.svg — AppLogo.vue 와 같은 마크다.
       // baseURL 이 붙어야 Pages 하위 경로에서도 잡히므로 app.baseURL 값을 앞에 붙인다.
@@ -57,7 +58,15 @@ gtag('config', 'G-MV0LGVBHMB');`
       meta: [
         { charset: 'utf-8' },
         { name: 'viewport', content: 'width=device-width, initial-scale=1' },
-        { name: 'description', content: '엑셀 파일을 업로드하면 가계 지출을 자동 분류하고 시각화합니다.' }
+        { name: 'description', content: '엑셀 파일을 업로드하면 가계 지출을 자동 분류하고 시각화합니다.' },
+        // 공유 미리보기(카카오톡·SNS). 이 앱은 SPA라 스크립트를 실행하지 않는 크롤러는 이 정적 값만 본다.
+        { property: 'og:type', content: 'website' },
+        { property: 'og:site_name', content: '가계부' },
+        { property: 'og:locale', content: 'ko_KR' },
+        { property: 'og:title', content: '가계부 · Household Expense Tracker' },
+        { property: 'og:description', content: '엑셀 파일을 업로드하면 가계 지출을 자동 분류하고 시각화합니다.' },
+        { name: 'twitter:card', content: 'summary' },
+        { name: 'theme-color', content: '#2f7bff' }
       ]
     }
   },

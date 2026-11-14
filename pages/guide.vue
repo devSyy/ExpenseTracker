@@ -6,7 +6,7 @@
 // alt가 있는 단계(엑셀 업로드 A / 직접 입력 B)는 같은 번호를 나눠 쓰는 갈래다.
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 
-useHead({ title: '사용법' })
+useHead({ title: '사용법 · 가계부' })
 
 interface Step {
   id: string
@@ -378,7 +378,7 @@ const groupOfActive = computed(() => numbered.find(g => g.steps.some(s => s.id =
     <!-- 헤더 + 검색 -->
     <div class="flex flex-wrap items-end justify-between gap-3">
       <div class="min-w-0">
-        <h2 class="text-2xl font-bold text-slate-900">사용법</h2>
+        <h1 class="text-2xl font-bold text-slate-900">사용법</h1>
         <p class="text-sm text-slate-500 mt-0.5">처음이라면 "시작 방법"부터 따라가세요. 데이터는 이 브라우저에 저장되고, 기기 동기화를 켠 경우에만 암호화된 사본이 서버에 올라갑니다.</p>
       </div>
       <label class="relative w-full sm:w-80">

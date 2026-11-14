@@ -282,7 +282,7 @@ const trendOptions = {
     <!-- 페이지 헤더 -->
     <div>
       <div class="text-[13px] text-slate-500">자산</div>
-      <h2 class="text-[26px] font-extrabold text-slate-900 leading-tight">자산 현황</h2>
+      <h1 class="text-[26px] font-extrabold text-slate-900 leading-tight">자산 현황</h1>
       <p class="text-slate-500 mt-0.5">카테고리별 자산을 한눈에 보고, 금액을 바로 수정할 수 있습니다.</p>
     </div>
 

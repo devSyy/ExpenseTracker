@@ -88,6 +88,8 @@ watch(
     .page-shell 정의는 assets/css/tailwind.css 참고
    -->
   <div class="page-shell section-gap">
+    <!-- 대시보드는 화면에 큰 제목이 없다 — 검색엔진·화면 낭독기용 페이지 제목만 숨겨서 둔다 -->
+    <h1 class="sr-only">가계부 대시보드 — 엑셀 업로드로 지출 자동 분류·시각화</h1>
     <UploadCard />
 
     <div v-if="txNotice" class="card border-amber-200 bg-amber-50 ring-amber-200 flex items-start justify-between gap-3">

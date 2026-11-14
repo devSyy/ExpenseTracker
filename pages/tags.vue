@@ -113,7 +113,7 @@ function doPrune() {
     <div class="flex items-end justify-between flex-wrap gap-3">
       <div>
         <div class="text-xs text-slate-500">수입/지출 › 태그</div>
-        <h2 class="text-2xl font-extrabold text-slate-900 tracking-tight">태그</h2>
+        <h1 class="text-2xl font-extrabold text-slate-900 tracking-tight">태그</h1>
         <p class="text-sm text-slate-500 mt-0.5">거래내역과 수입/지출의 <b>🏷 버튼</b>으로 태그를 붙이면 여기서 태그별 합계를 봅니다. 분류 규칙에 태그를 넣으면 자동으로 붙습니다.</p>
       </div>
       <div class="flex items-center gap-3 text-sm text-slate-500">

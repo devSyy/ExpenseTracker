@@ -220,6 +220,10 @@ watch(sidebarCollapsed, (v) => {
   }
 })
 
+// 모바일 오버레이 사이드바는 메뉴를 눌러 다른 페이지로 가면 닫는다.
+// (닫지 않으면 이동한 페이지를 사이드바가 덮은 채로 남는다)
+watch(() => route.path, () => { sidebarOpen.value = false })
+
 function toggleCollapsed() {
   sidebarCollapsed.value = !sidebarCollapsed.value
 }
