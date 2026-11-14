@@ -32,7 +32,7 @@ export interface Totals {
   savingsRate: number | null
 }
 
-export interface CategoryRow {
+export interface ReportCategoryRow {
   name: string; amount: number; share: number; prev: number; diff: number; diffPct: number | null
   /** 카테고리 월 예산 (없으면 null) · 사용 비율(%) */
   budget: number | null; budgetPct: number | null
@@ -68,7 +68,7 @@ export interface MonthReport {
   current: Totals
   prev: Totals
   lastYear: Totals
-  categories: CategoryRow[]
+  categories: ReportCategoryRow[]
   payments: NamedAmount[]
   daily: number[]
   peakDay: { day: number; amount: number } | null
@@ -162,7 +162,7 @@ export function buildReport(txs: ReportTx[], y: number, m: number, monthlyGoal =
   }
 
   const names = new Set([...cur.keys(), ...prv.keys()])
-  const categories: CategoryRow[] = [...names].map((name) => {
+  const categories: ReportCategoryRow[] = [...names].map((name) => {
     const amount = cur.get(name) ?? 0, p = prv.get(name) ?? 0
     const b = budgets[name] ?? 0
     const budget = b > 0 ? b : null

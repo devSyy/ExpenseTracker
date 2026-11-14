@@ -3,7 +3,7 @@
 import { computed, ref } from 'vue'
 import { useCalendarSources } from '~/composables/useCalendarSources'
 import { EVENT_META, type EventType, type CalendarEvent } from '~/utils/calendarEvents'
-import { todayYmd } from '~/utils/recurring'
+import { todayYmd } from '~/utils/format'
 import { formatGrouped } from '~/utils/format'
 
 useHead({ title: '만기·납부 캘린더 · 가계부' })

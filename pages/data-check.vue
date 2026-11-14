@@ -17,7 +17,7 @@ import { useTriageDismissed } from '~/composables/useTriageDismissed'
 import { TRIAGE_TARGETS, DEFAULT_UNCLASSIFIED, splitTriage, detectOwnTransferPairs, detectSalary, detectCollectionGaps, monthlyCounts, type TriageChoice, type TriageGroup, type SalaryCandidate } from '~/utils/dataCheck'
 import { TRANSFER_CATEGORY } from '~/utils/types'
 import { formatKRW, formatDate } from '~/utils/format'
-import { todayYmd } from '~/utils/recurring'
+import { todayYmd } from '~/utils/format'
 import { withBackupHint } from '~/utils/backupHint'
 import { onTxRow, TX_ROW_ATTRS } from '~/composables/useOpenTx'
 

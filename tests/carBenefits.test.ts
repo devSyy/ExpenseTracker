@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  defaultChecklist, filterItems, isOverdue, isValidChecklist, isValidYmd, safeUrl, summarize, validateItem,
+  defaultChecklist, filterItems, isOverdue, isValidChecklist, isValidYmd, safeUrl, summarizeChecklist, validateItem,
   type ChecklistItem
 } from '../utils/carBenefits.ts'
 
@@ -27,7 +27,7 @@ test('집계: 총 개수·완료·확정·남은 미확인', () => {
     mk({ id: 'd', status: 'confirmed' }),
     mk({ id: 'e', status: 'na' })
   ]
-  const s = summarize(items)
+  const s = summarizeChecklist(items)
   assert.equal(s.total, 5)
   assert.equal(s.applicable, 4)
   assert.equal(s.completed, 2) // applied + confirmed
@@ -43,7 +43,7 @@ test('혜택 합계: 확정과 예상을 분리, 해당 없음 제외, 기타 �
     mk({ id: 'd', status: 'na', amount: 9_999_999 }),
     mk({ id: 'e', category: 'other', status: 'inProgress', amount: 4_000_000 })
   ]
-  const s = summarize(items)
+  const s = summarizeChecklist(items)
   assert.equal(s.confirmedBenefit, 500_000)
   assert.equal(s.estimatedBenefit, 500_000)
   assert.equal(s.totalBenefit, 1_000_000)
@@ -51,7 +51,7 @@ test('혜택 합계: 확정과 예상을 분리, 해당 없음 제외, 기타 �
 })
 
 test('음수·NaN 금액은 합계에 들어가지 않는다', () => {
-  const s = summarize([mk({ amount: -100, status: 'confirmed' }), mk({ id: 'n', amount: NaN, status: 'confirmed' })])
+  const s = summarizeChecklist([mk({ amount: -100, status: 'confirmed' }), mk({ id: 'n', amount: NaN, status: 'confirmed' })])
   assert.equal(s.totalBenefit, 0)
 })
 

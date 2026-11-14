@@ -5,7 +5,7 @@ import { computed, reactive, ref } from 'vue'
 import CommaInput from '~/components/CommaInput.vue'
 import { carPurchaseRepo } from '~/repositories/carPurchaseRepository'
 import {
-  CATEGORIES, STATUSES, defaultChecklist, filterItems, isOverdue, safeUrl, summarize, validateItem,
+  BENEFIT_CATEGORIES, STATUSES, defaultChecklist, filterItems, isOverdue, safeUrl, summarizeChecklist, validateItem,
   type CategoryKey, type ChecklistItem, type ItemStatus
 } from '~/utils/carBenefits'
 import { formatGrouped, todayYmd } from '~/utils/format'
@@ -17,13 +17,13 @@ const items = computed(() => state.value.checklist)
 const filter = reactive<{ category: CategoryKey | 'all'; status: ItemStatus | 'all' }>({ category: 'all', status: 'all' })
 const today = todayYmd()
 
-const summary = computed(() => summarize(items.value))
+const summary = computed(() => summarizeChecklist(items.value))
 const filtered = computed(() => filterItems(items.value, filter))
 const progressPct = computed(() => (summary.value.applicable ? Math.round((summary.value.completed / summary.value.applicable) * 100) : 0))
 const filtering = computed(() => filter.category !== 'all' || filter.status !== 'all')
 
 const groups = computed(() =>
-  CATEGORIES
+  BENEFIT_CATEGORIES
     .map((c) => ({ meta: c, list: filtered.value.filter((it) => it.category === c.key) }))
     .filter((g) => g.list.length || !filtering.value)
 )
@@ -100,7 +100,7 @@ const fieldCls = 'w-full min-w-0 rounded-lg border bg-white text-sm outline-none
           <span class="text-xs font-semibold text-slate-600">카테고리</span>
           <select v-model="filter.category" class="mt-1 block rounded-lg border border-slate-200 bg-white text-sm outline-none focus:border-brand-500">
             <option value="all">전체</option>
-            <option v-for="c in CATEGORIES" :key="c.key" :value="c.key">{{ c.label }}</option>
+            <option v-for="c in BENEFIT_CATEGORIES" :key="c.key" :value="c.key">{{ c.label }}</option>
           </select>
         </label>
         <label class="block">

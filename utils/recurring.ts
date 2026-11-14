@@ -1,5 +1,6 @@
 // 정기 거래 — 매월/매주/분기/매년 반복되는 수입·지출 규칙과, 날짜 계산(순수 함수).
 // 'YYYY-MM-DD' 문자열만 다룬다 (타임존 영향을 피하기 위해 Date는 로컬 자정 기준으로만 만든다).
+import { todayYmd } from './format'
 
 export type RecurringCycle = 'month' | 'quarter' | 'year' | 'week'
 
@@ -56,10 +57,6 @@ export function addDaysYmd(s: string, n: number): string {
   return ymd(dt.getFullYear(), dt.getMonth() + 1, dt.getDate())
 }
 
-export function todayYmd(): string {
-  const d = new Date()
-  return ymd(d.getFullYear(), d.getMonth() + 1, d.getDate())
-}
 
 /** 규칙의 발생일을 [from, to] 구간에서 오름차순으로 돌려준다 (from·to 포함, 시작·종료일로 자동 제한) */
 export function occurrences(rule: Pick<RecurringRule, 'cycle' | 'day' | 'startDate' | 'endDate'>, from: string, to: string, cap = 2000): string[] {

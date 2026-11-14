@@ -8,7 +8,8 @@ import { useTaxonomies } from '~/composables/useTaxonomies'
 import { useContracts } from '~/composables/useContracts'
 import { useLoans } from '~/composables/useLoans'
 import { formatGrouped } from '~/utils/format'
-import { CYCLE_LABEL, WEEKDAY_LABEL, describeRule, nextOccurrence, todayYmd, parse, type RecurringCycle, type RecurringRule } from '~/utils/recurring'
+import { CYCLE_LABEL, WEEKDAY_LABEL, describeRule, nextOccurrence, parse, type RecurringCycle, type RecurringRule } from '~/utils/recurring'
+import { todayYmd } from '~/utils/format'
 import { withBackupHint } from '~/utils/backupHint'
 
 useHead({ title: '정기 거래 · 가계부' })

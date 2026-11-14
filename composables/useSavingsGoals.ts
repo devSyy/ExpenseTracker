@@ -4,7 +4,7 @@ import { createId } from '~/utils/id'
 import { savingsGoalsRepo, monthlySavingsGoalRepo } from '~/repositories/featureRepositories'
 import { useSavings } from '~/composables/useSavings'
 import { planGoal, type SavingsGoal, type GoalPlan } from '~/utils/goalPlan'
-import { todayYmd } from '~/utils/recurring'
+import { todayYmd } from '~/utils/format'
 
 const goals = savingsGoalsRepo.state
 

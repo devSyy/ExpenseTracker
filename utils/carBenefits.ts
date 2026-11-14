@@ -11,7 +11,7 @@ export type ItemStatus = 'notChecked' | 'inProgress' | 'applied' | 'confirmed' |
 
 export interface CategoryMeta { key: CategoryKey; label: string; isBenefit: boolean; amountLabel: string }
 
-export const CATEGORIES: CategoryMeta[] = [
+export const BENEFIT_CATEGORIES: CategoryMeta[] = [
   { key: 'manufacturer', label: '제조사 혜택', isBenefit: true, amountLabel: '예상 혜택액' },
   { key: 'salesperson', label: '영업사원 혜택', isBenefit: true, amountLabel: '예상 혜택액' },
   { key: 'card', label: '카드 혜택', isBenefit: true, amountLabel: '예상 혜택액' },
@@ -144,9 +144,9 @@ export interface ChecklistSummary {
 }
 
 const amt = (it: ChecklistItem) => (Number.isFinite(it.amount) && it.amount > 0 ? it.amount : 0)
-const isBenefitCat = (c: CategoryKey) => CATEGORIES.find((x) => x.key === c)?.isBenefit ?? true
+const isBenefitCat = (c: CategoryKey) => BENEFIT_CATEGORIES.find((x) => x.key === c)?.isBenefit ?? true
 
-export function summarize(items: ChecklistItem[]): ChecklistSummary {
+export function summarizeChecklist(items: ChecklistItem[]): ChecklistSummary {
   const s: ChecklistSummary = {
     total: items.length, applicable: 0, completed: 0, confirmed: 0, remainingUnchecked: 0,
     confirmedBenefit: 0, estimatedBenefit: 0, totalBenefit: 0, otherCosts: 0
@@ -175,6 +175,6 @@ export function filterItems(items: ChecklistItem[], f: { category: CategoryKey |
 export function isValidChecklist(x: unknown): x is ChecklistItem[] {
   return Array.isArray(x) && x.every((it) => !!it && typeof it === 'object'
     && typeof (it as any).id === 'string'
-    && CATEGORIES.some((c) => c.key === (it as any).category)
+    && BENEFIT_CATEGORIES.some((c) => c.key === (it as any).category)
     && STATUSES.some((s) => s.key === (it as any).status))
 }

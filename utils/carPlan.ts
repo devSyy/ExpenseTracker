@@ -10,7 +10,7 @@
 import { annuityPayment } from './loanSim.ts'
 
 export type FuelType = '가솔린' | '디젤' | 'LPG' | '하이브리드' | '전기'
-export type PayMethod = '현금' | '할부'
+export type PlanPayMethod = '현금' | '할부'
 
 export const FUEL_TYPES: FuelType[] = ['가솔린', '디젤', 'LPG', '하이브리드', '전기']
 
@@ -46,7 +46,7 @@ export interface CarCandidate {
   taxReduction: number
   /** 공채할인·증지·번호판·탁송 등 부대비용 */
   fees: number
-  payMethod: PayMethod
+  payMethod: PlanPayMethod
   downPayment: number
   loanRate: number
   loanMonths: number

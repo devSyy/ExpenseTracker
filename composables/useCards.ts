@@ -50,8 +50,8 @@ function setCardOwner(cardId: string, memberId: string): boolean {
 
 // ── 기간 선택 ──
 // 'current' = 시스템 현재 월, 'all' = 전체, 'YYYY-MM' = 특정 월
-export type Period = 'current' | 'all' | string
-const period = ref<Period>('current')
+export type CardPeriod = 'current' | 'all' | string
+const period = ref<CardPeriod>('current')
 
 // 로컬(KST) 기준 월 — toISOString()은 UTC라 매월 1일 새벽(00~09시)에 전달로 계산된다
 const currentYm = (): string => {

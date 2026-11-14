@@ -4,13 +4,14 @@ import { computed } from 'vue'
 import { createId } from '~/utils/id'
 import { recurringRepo } from '~/repositories/featureRepositories'
 import { useIncomeExpense } from '~/composables/useIncomeExpense'
-import { dueDates, todayYmd, addDaysYmd, nextOccurrence, monthlyEquivalent, type RecurringRule } from '~/utils/recurring'
+import { dueDates, addDaysYmd, nextOccurrence, monthlyEquivalent, type RecurringRule } from '~/utils/recurring'
+import { todayYmd } from '~/utils/format'
 
 const rules = recurringRepo.state
 
-export type RuleInput = Omit<RecurringRule, 'id' | 'createdAt' | 'generatedThrough' | 'lastRunAt'> & { backfill?: boolean }
+export type RecurringRuleInput = Omit<RecurringRule, 'id' | 'createdAt' | 'generatedThrough' | 'lastRunAt'> & { backfill?: boolean }
 
-function validate(i: Partial<RuleInput>): string | null {
+function validate(i: Partial<RecurringRuleInput>): string | null {
   if (!(i.title ?? '').trim()) return '이름을 입력하세요'
   if (!(Number(i.amount) > 0)) return '금액을 1원 이상 입력하세요'
   if (!i.startDate) return '시작일을 입력하세요'
@@ -19,7 +20,7 @@ function validate(i: Partial<RuleInput>): string | null {
   return null
 }
 
-function addRule(input: RuleInput): { ok: boolean; error?: string; rule?: RecurringRule } {
+function addRule(input: RecurringRuleInput): { ok: boolean; error?: string; rule?: RecurringRule } {
   const err = validate(input)
   if (err) return { ok: false, error: err }
   const today = todayYmd()
