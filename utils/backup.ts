@@ -2,6 +2,7 @@
 // Storage 계층만 사용하고 도메인 로직에는 의존하지 않는다.
 import { storage, APP_STORAGE_KEYS } from './storage'
 import { writeBackupMeta } from './backupMeta'
+import { todayYmd } from './format'
 import { isCarKey, mergeCarRaw, normalizeCarRaw } from './carData'
 
 export interface BackupPayload {
@@ -44,7 +45,7 @@ export function downloadBackup(filename?: string, liveData: Record<string, unkno
   const url = URL.createObjectURL(blob)
   const a = document.createElement('a')
   a.href = url
-  const stamp = new Date().toISOString().slice(0, 10).replace(/-/g, '')
+  const stamp = todayYmd().replace(/-/g, '')
   a.download = filename || `expense-tracker-backup-${stamp}.json`
   a.click()
   URL.revokeObjectURL(url)

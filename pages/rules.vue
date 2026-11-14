@@ -16,6 +16,7 @@ import { REFUND_CATEGORY, type TxType } from '~/utils/types'
 import { withBackupHint } from '~/utils/backupHint'
 import { createId } from '~/utils/id'
 import { downloadBytes } from '~/utils/download'
+import { todayYmd } from '~/utils/format'
 import type { RuleDraft } from '~/components/AutoRuleForm.vue'
 
 useHead({ title: '분류 규칙 · 가계부' })
@@ -468,7 +469,7 @@ function openTx(id: string) { navigateTo({ path: '/', query: { tx: id } }) }
 
 // ── 내보내기 · 가져오기 ──
 function onExport() {
-  const ymd = new Date().toISOString().slice(0, 10)
+  const ymd = todayYmd()
   downloadBytes(new TextEncoder().encode(exportRulesJson(rules.value)), `분류규칙_${ymd}.json`, 'application/json')
 }
 const importInput = ref<HTMLInputElement | null>(null)

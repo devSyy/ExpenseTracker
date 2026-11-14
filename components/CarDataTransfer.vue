@@ -7,6 +7,7 @@ import { carPlanRepo } from '~/repositories/carPlanRepository'
 import { carPurchaseRepo } from '~/repositories/carPurchaseRepository'
 import { MAX_CAR_FILE_CHARS, applyCarImport, buildCarDataFile, parseCarData, type CarImportStrategy, type CarParseResult } from '~/utils/carData'
 import { withBackupHint } from '~/utils/backupHint'
+import { todayYmd } from '~/utils/format'
 
 const fileInput = ref<HTMLInputElement | null>(null)
 const strategy = ref<CarImportStrategy>('merge')
@@ -30,7 +31,7 @@ function exportFile() {
     const url = URL.createObjectURL(blob)
     const a = document.createElement('a')
     a.href = url
-    a.download = `car-data-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}.json`
+    a.download = `car-data-${todayYmd().replace(/-/g, '')}.json`
     a.click()
     URL.revokeObjectURL(url)
     notify('ok', '차량 데이터 파일이 다운로드되었습니다')

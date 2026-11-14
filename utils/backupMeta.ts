@@ -1,6 +1,7 @@
 // 백업 메타 — 마지막 백업 시각과 리마인더/자동 백업 설정.
 // APP_STORAGE_KEYS에 넣지 않는다: 백업 파일에 들어갈 데이터가 아니라 "이 브라우저의" 설정이기 때문이다.
 import { storage } from './storage'
+import { formatDate } from './format'
 
 export const BACKUP_META_KEY = 'backup:meta:v1'
 
@@ -45,11 +46,17 @@ export function daysSince(iso: string, now = new Date()): number | null {
   return Math.floor((now.getTime() - t) / 86_400_000)
 }
 
+/** ISO 시각이 now와 같은 로컬 날짜인지 — toISOString(UTC)로 비교하면 한국에서는 오전 9시에 날짜가 바뀐다 */
+export function sameLocalDay(iso: string, now = new Date()): boolean {
+  const d = new Date(iso)
+  return Number.isFinite(d.getTime()) && formatDate(d) === formatDate(now)
+}
+
 export type ReminderState = 'none' | 'never' | 'stale'
 /** 알림을 띄워야 하는지 — 데이터가 있고, 백업이 없거나 오래됐고, 오늘 닫지 않았을 때 */
 export function reminderState(meta: BackupMeta, hasData: boolean, now = new Date()): ReminderState {
   if (!hasData || meta.remindDays <= 0) return 'none'
-  if (meta.snoozedAt && meta.snoozedAt.slice(0, 10) === now.toISOString().slice(0, 10)) return 'none'
+  if (meta.snoozedAt && sameLocalDay(meta.snoozedAt, now)) return 'none'
   const d = daysSince(meta.lastBackupAt, now)
   if (d === null) return 'never'
   return d >= meta.remindDays ? 'stale' : 'none'
