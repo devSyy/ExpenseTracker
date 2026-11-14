@@ -53,9 +53,9 @@ const {
   setBaseDate
 } = useCards()
 
-// ── 페이지 탭: 카드 | 소득공제 — ?tab=deduction&view=review|rules 로 링크 가능 ──
+// ── 페이지 탭: 카드 | 소득공제 — ?tab=deduction&view=review|rules|dual 로 링크 가능 ──
 type PageTab = 'cards' | 'deduction'
-type DeductionView = 'summary' | 'review' | 'rules'
+type DeductionView = 'summary' | 'review' | 'rules' | 'dual'
 const PAGE_TABS: { value: PageTab; label: string }[] = [
   { value: 'cards', label: '카드' },
   { value: 'deduction', label: '소득공제' }
@@ -67,7 +67,7 @@ const pageTab = computed<PageTab>({
   set: (v) => { router.replace({ query: { ...route.query, tab: v === 'cards' ? undefined : v, view: undefined } }) }
 })
 const deductionView = computed<DeductionView>({
-  get: () => (route.query.view === 'review' || route.query.view === 'rules' ? route.query.view : 'summary'),
+  get: () => (route.query.view === 'review' || route.query.view === 'rules' || route.query.view === 'dual' ? route.query.view : 'summary'),
   set: (v) => { router.replace({ query: { ...route.query, tab: 'deduction', view: v === 'summary' ? undefined : v } }) }
 })
 

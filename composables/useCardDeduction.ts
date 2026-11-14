@@ -17,7 +17,7 @@ import { isLocalCurrencyTx } from '~/utils/localCurrency'
 import type { Transaction } from '~/utils/types'
 import {
   classifyTx, computeDeduction, resolveTaxProfiles, attributeEarner, projectUsage, emptyAmounts, taxSaving,
-  type Classified, type DedTx, type DeductionResult, type MonthUsage, type Projection, type TaxProfile
+  type BucketAmounts, type Classified, type DedTx, type DeductionResult, type MonthUsage, type Projection, type TaxProfile
 } from '~/utils/cardDeduction'
 import { RATED_BUCKETS, rulesFor, type DeductionBucket, type RatedBucket } from '~/utils/deductionRules'
 
@@ -137,6 +137,12 @@ export interface EarnerSummary {
   monthlyCumulative: number[]
   /** 거래가 있는 달 */
   monthsWithData: number[]
+  /** 지금까지 구분별 사용액 (문화 상한·개편안 되돌리기 전) — 맞벌이 비교에서 다시 계산할 때 */
+  rawUsage: BucketAmounts
+  cultureFallback: { credit: number; debit: number }
+  transitFallback: { credit: number; debit: number }
+  /** 연말 예상에 쓴 월평균 공제 대상 사용액 (예상이 없으면 0) */
+  monthlyAvg: number
 }
 
 function isRated(b: DeductionBucket): b is RatedBucket {
@@ -197,7 +203,13 @@ const earners = computed<EarnerSummary[]>(() => {
       projectedSaving: projected ? taxSaving(projected.deduction, profile.marginalRatePct) : null,
       contributors: [...contrib.entries()].map(([memberId, amount]) => ({ memberId, amount })).sort((a, b) => b.amount - a.amount),
       monthlyCumulative,
-      monthsWithData: [...monthsWithData].sort((a, b) => a - b)
+      monthsWithData: [...monthsWithData].sort((a, b) => a - b),
+      rawUsage: usage,
+      cultureFallback,
+      transitFallback,
+      monthlyAvg: projection && projection.remainingMonths > 0
+        ? RATED_BUCKETS.reduce((n, b) => n + projection.usage[b] - usage[b], 0) / projection.remainingMonths
+        : 0
     })
   }
   return result

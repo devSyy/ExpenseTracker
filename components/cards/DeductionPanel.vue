@@ -1,11 +1,11 @@
 <script setup lang="ts">
-// 카드 페이지 '소득공제' 탭 — 요약 / 구분 점검 / 기준표. 하위 보기는 ?view= 로 링크 가능 (설계 §3).
+// 카드 페이지 '소득공제' 탭 — 요약 / 구분 점검 / 기준표 / 맞벌이 비교(근로자 2명 이상일 때). 하위 보기는 ?view= 로 링크 가능 (설계 §3).
 import { computed } from 'vue'
 import { useCardDeduction } from '~/composables/useCardDeduction'
 
-const props = defineProps<{ view: 'summary' | 'review' | 'rules' }>()
+const props = defineProps<{ view: 'summary' | 'review' | 'rules' | 'dual' }>()
 const emit = defineEmits<{
-  (e: 'update:view', v: 'summary' | 'review' | 'rules'): void
+  (e: 'update:view', v: 'summary' | 'review' | 'rules' | 'dual'): void
   (e: 'notify', kind: 'ok' | 'err', text: string): void
 }>()
 const d = useCardDeduction()
@@ -13,7 +13,8 @@ const d = useCardDeduction()
 const VIEWS = computed(() => [
   { value: 'summary' as const, label: '요약' },
   { value: 'review' as const, label: `구분 점검${d.reviewRows.value.length ? ` (${d.reviewRows.value.length})` : ''}` },
-  { value: 'rules' as const, label: '기준표' }
+  { value: 'rules' as const, label: '기준표' },
+  ...(d.earners.value.length > 1 ? [{ value: 'dual' as const, label: '맞벌이 비교' }] : [])
 ])
 </script>
 
@@ -43,6 +44,7 @@ const VIEWS = computed(() => [
     </div>
     <CardsDeductionSummary v-if="props.view === 'summary'" @view="(v) => emit('update:view', v)" />
     <CardsDeductionReview v-else-if="props.view === 'review'" @notify="(k, t) => emit('notify', k, t)" />
+    <CardsDeductionDual v-else-if="props.view === 'dual'" />
     <CardsDeductionRules v-else @notify="(k, t) => emit('notify', k, t)" />
   </section>
 </template>
