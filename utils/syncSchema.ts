@@ -62,6 +62,7 @@ const EXPLICIT: Record<string, Omit<KeyConfig, 'key'>> = {
   'rules:unclassified:v1': { mode: 'doc' },
   'report:memos:v1': { mode: 'doc' },
   'datacheck:triageDismissed:v1': { mode: 'doc' },
+  'deduction:state:v1': { mode: 'doc' },
   // 기기별 보기 설정 — 동기화하지 않음
   'expense:txTableView:v1': { mode: 'local' },
   'expense:menuVisibility:v1': { mode: 'local' }
@@ -233,7 +234,8 @@ const KEY_LABELS: Record<string, string> = {
   'savings:monthlyGoal:v1': '월 저축 목표',
   'txmeta:tags:v1': '거래 태그',
   'report:memos:v1': '월 마감 메모',
-  'datacheck:triageDismissed:v1': '이체 미분류 비활성화'
+  'datacheck:triageDismissed:v1': '이체 미분류 비활성화',
+  'deduction:state:v1': '카드 소득공제'
 }
 
 export function keyLabel(key: string): string {

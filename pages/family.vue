@@ -330,6 +330,15 @@ const COLOR_PRESETS = ['#3b82f6', '#ec4899', '#10b981', '#f59e0b', '#8b5cf6', '#
       </ul>
     </section>
 
+    <!-- 연말정산 정보 (카드 소득공제) -->
+    <section id="tax" class="card">
+      <div class="flex items-center justify-between flex-wrap gap-2 mb-2">
+        <h3 class="font-semibold text-slate-900">연말정산 정보</h3>
+        <NuxtLink to="/cards?tab=deduction" class="text-xs text-blue-600 hover:underline">카드 소득공제 보기 →</NuxtLink>
+      </div>
+      <FamilyTaxInfo @notify="notify" />
+    </section>
+
     <!-- 안내 -->
     <section class="card bg-slate-50 border-slate-200">
       <h4 class="text-sm font-semibold text-slate-700">사용 가이드</h4>

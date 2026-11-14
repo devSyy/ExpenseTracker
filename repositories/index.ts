@@ -27,3 +27,5 @@ export type { Contract, ContractKind, ContractCycle } from './contractsRepositor
 export { prepaidRepo, PREPAID_KEY } from './prepaidRepository'
 export { anniversariesRepo, defaultAnniversaries, ANNIVERSARY_KINDS } from './anniversariesRepository'
 export type { Anniversary, AnniversaryKind } from './anniversariesRepository'
+export { deductionRepo, defaultDeductionState, DEDUCTION_KEY } from './deductionRepository'
+export type { DeductionState } from './deductionRepository'

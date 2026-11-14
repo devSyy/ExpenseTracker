@@ -6,6 +6,7 @@
 //
 // 데이터(거래/지출 등)는 항목별 memberId로 태깅되어 활성 멤버 합산이 가능하다.
 import { createRepository } from './createRepository'
+import type { MemberTax } from '~/utils/cardDeduction'
 
 export type FamilyRole = '남편' | '아내' | '자녀' | '부모' | '본인' | '기타'
 
@@ -16,6 +17,8 @@ export interface FamilyMember {
   color: string
   emoji?: string
   note?: string
+  /** 연말정산(카드 소득공제) 정보 — 없으면 역할로 기본값 (utils/cardDeduction.ts resolveTaxProfiles) */
+  tax?: MemberTax
 }
 
 export interface FamilyState {

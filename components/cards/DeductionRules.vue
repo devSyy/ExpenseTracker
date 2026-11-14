@@ -1,0 +1,167 @@
+<script setup lang="ts">
+// 카드 소득공제 — 기준표 + 카테고리 매핑 (설계 §4-6, §10 5·10단계).
+// 앱에 내장한 연도 값을 기본으로 보여 주고, 사용자가 고친 칸만 저장한다.
+import { computed } from 'vue'
+import { useCardDeduction } from '~/composables/useCardDeduction'
+import { useTaxonomies } from '~/composables/useTaxonomies'
+import { DEFAULT_CATEGORY_MAP, CULTURE_CATEGORY } from '~/utils/cardDeduction'
+import { BUCKET_LABEL, RATED_BUCKETS, type DeductionBucket, type RatedBucket } from '~/utils/deductionRules'
+
+const emit = defineEmits<{ (e: 'notify', kind: 'ok' | 'err', text: string): void }>()
+const d = useCardDeduction()
+const tax = useTaxonomies()
+
+const r = computed(() => d.rules.value)
+const hasOverride = computed(() => !!d.state.value.rulesOverride[String(d.year.value)])
+const man = (n: number | null) => (n === null ? '상한 없음' : `${Math.round(n / 10000).toLocaleString()}만`)
+
+function setRate(b: RatedBucket, raw: string) {
+  const pct = Number(raw)
+  if (!Number.isFinite(pct) || pct < 0 || pct > 100) { emit('notify', 'err', '0~100 사이 숫자를 넣어 주세요'); return }
+  d.setRulesOverride(d.year.value, { rates: { ...r.value.rates, [b]: pct / 100 } })
+}
+function setThreshold(raw: string) {
+  const pct = Number(raw)
+  if (!Number.isFinite(pct) || pct <= 0 || pct > 100) return
+  d.setRulesOverride(d.year.value, { thresholdPct: pct / 100 })
+}
+function setBaseLimit(i: number, field: 'limit' | 'perChild' | 'maxChildBonus', rawMan: string) {
+  const v = Math.round(Number(rawMan) * 10000)
+  if (!Number.isFinite(v) || v < 0) return
+  const next = r.value.baseLimit.map((t, j) => (j === i ? { ...t, [field]: v } : { ...t }))
+  d.setRulesOverride(d.year.value, { baseLimit: next })
+}
+function setExtraLimit(i: number, rawMan: string) {
+  const v = Math.round(Number(rawMan) * 10000)
+  if (!Number.isFinite(v) || v < 0) return
+  const next = r.value.extraLimit.map((t, j) => (j === i ? { ...t, limit: v } : { ...t, buckets: [...t.buckets] }))
+  d.setRulesOverride(d.year.value, { extraLimit: next })
+}
+function resetRules() {
+  if (!window.confirm(`${d.year.value}년 기준표를 앱 기본값으로 되돌릴까요?`)) return
+  d.setRulesOverride(d.year.value, null)
+  emit('notify', 'ok', '기준표를 기본값으로 되돌렸어요')
+}
+
+// ── 카테고리 매핑 ──
+const MAP_CHOICES: (DeductionBucket | 'default')[] = ['default', 'none', 'culture', 'market', 'transit', 'excluded']
+const MAP_TEXT = (c: DeductionBucket | 'default', category: string) => {
+  if (c !== 'default') return c === 'none' ? '결제수단대로' : BUCKET_LABEL[c]
+  const builtin = DEFAULT_CATEGORY_MAP[category]
+  if (builtin) return `기본: ${BUCKET_LABEL[builtin]}`
+  if (category === CULTURE_CATEGORY) return '기본: 키워드 맞으면 문화체육'
+  return '기본: 결제수단대로'
+}
+// 지출 계산 제외 카테고리(입출금·카드대금·환불 등)는 공제 계산에도 안 들어가므로 뺀다
+const expenseCategories = computed(() => tax.categories.value.filter((c) => tax.categoryType(c.name) === '지출' && !c.hidden && !tax.isExcludedCategory(c.name)).map((c) => c.name))
+/** 'none' = 내장 매핑을 끄고 결제수단 구분대로 (예: 통신비를 공제 대상으로) */
+function setMap(category: string, v: string) {
+  d.setCategoryMap(category, v as DeductionBucket | 'default')
+}
+</script>
+
+<template>
+  <div class="space-y-5">
+    <section>
+      <div class="flex items-center justify-between flex-wrap gap-2 mb-2">
+        <h4 class="text-sm font-semibold text-slate-800">{{ d.year.value }}년 기준표</h4>
+        <button v-if="hasOverride" type="button" class="px-2 py-1 rounded border border-slate-300 bg-white text-xs" @click="resetRules">기본값으로</button>
+      </div>
+      <div v-if="d.rulesFallbackFrom.value" class="mb-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+        {{ d.year.value }}년 기준표가 앱에 없어 {{ d.rulesFallbackFrom.value }}년 값을 쓰고 있어요. 세법 변경 여부를 확인해 주세요.
+      </div>
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+        <div class="rounded-lg border border-slate-200 p-3 space-y-1.5">
+          <div class="font-semibold text-slate-700">공제율</div>
+          <label class="flex items-center justify-between gap-2">
+            <span>문턱 (총급여 대비)</span>
+            <span><input type="number" step="1" min="1" max="100" class="w-16 rounded-md border-slate-300 text-xs py-1 text-right" :value="Math.round(r.thresholdPct * 100)" @change="setThreshold(($event.target as HTMLInputElement).value)" /> %</span>
+          </label>
+          <label v-for="b in RATED_BUCKETS" :key="b" class="flex items-center justify-between gap-2">
+            <span>{{ BUCKET_LABEL[b] }}</span>
+            <span><input type="number" step="1" min="0" max="100" class="w-16 rounded-md border-slate-300 text-xs py-1 text-right" :value="Math.round(r.rates[b] * 100)" @change="setRate(b, ($event.target as HTMLInputElement).value)" /> %</span>
+          </label>
+          <div class="text-slate-400">문화체육은 총급여 {{ man(r.cultureMaxSalary) }} 원 이하만</div>
+        </div>
+        <div class="rounded-lg border border-slate-200 p-3 space-y-2">
+          <div class="font-semibold text-slate-700">기본한도</div>
+          <div v-for="(t, i) in r.baseLimit" :key="i" class="space-y-1">
+            <div class="text-slate-500">총급여 {{ t.maxSalary === null ? '그 외' : man(t.maxSalary) + ' 원 이하' }}</div>
+            <div class="flex items-center gap-1 flex-wrap">
+              <input type="number" class="w-20 rounded-md border-slate-300 text-xs py-1 text-right" :value="t.limit / 10000" @change="setBaseLimit(i, 'limit', ($event.target as HTMLInputElement).value)" /> 만 원
+              <span class="text-slate-400 ml-1">+ 자녀등 1명당</span>
+              <input type="number" class="w-16 rounded-md border-slate-300 text-xs py-1 text-right" :value="(t.perChild ?? 0) / 10000" @change="setBaseLimit(i, 'perChild', ($event.target as HTMLInputElement).value)" /> 만
+              <span class="text-slate-400">(최대</span>
+              <input type="number" class="w-16 rounded-md border-slate-300 text-xs py-1 text-right" :value="(t.maxChildBonus ?? 0) / 10000" @change="setBaseLimit(i, 'maxChildBonus', ($event.target as HTMLInputElement).value)" /><span class="text-slate-400">만)</span>
+            </div>
+          </div>
+          <div class="font-semibold text-slate-700 pt-1">추가한도</div>
+          <div v-for="(t, i) in r.extraLimit" :key="'x' + i" class="flex items-center gap-1 flex-wrap">
+            <span class="text-slate-500 w-28">{{ t.maxSalary === null ? '그 외' : man(t.maxSalary) + ' 원 이하' }}</span>
+            <input type="number" class="w-20 rounded-md border-slate-300 text-xs py-1 text-right" :value="t.limit / 10000" @change="setExtraLimit(i, ($event.target as HTMLInputElement).value)" /> 만 원
+            <span class="text-slate-400">({{ t.buckets.map((b) => BUCKET_LABEL[b]).join('·') }})</span>
+          </div>
+        </div>
+      </div>
+      <p class="mt-2 text-[11px] text-slate-400">
+        근거: 조세특례제한법 제126조의2 · 시행령 제121조의2 (2026년 사용분 기준). 2027년 이후 세법이 바뀌면 이 표를 고치거나 앱 업데이트를 기다려 주세요.
+      </p>
+    </section>
+
+    <section id="payment-map">
+      <h4 class="text-sm font-semibold text-slate-800 mb-1">결제수단 매핑</h4>
+      <p class="text-[11px] text-slate-500 mb-2">
+        간편결제·페이는 연결한 카드나 충전 머니에 따라 공제율이 달라요. 신용카드로 결제되면 신용카드 15%, 체크카드·충전 머니(선불)면 체크·선불 30%로 지정하세요.
+        카드 사용내역도 함께 올렸다면 같은 결제가 두 번 잡히지 않게 ‘공제 제외’로 두세요. 포인트 결제는 보통 공제 대상이 아니에요.
+      </p>
+      <div class="overflow-x-auto">
+        <table class="w-full text-xs">
+          <thead>
+            <tr class="text-left text-slate-500 border-b border-slate-200">
+              <th class="py-1.5 pr-2">결제수단</th><th class="py-1.5 pr-2">설정 구분</th><th class="py-1.5 pr-2 text-right">{{ d.year.value }}년 사용액</th><th class="py-1.5">공제 구분</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="p in d.paymentUsage.value" :key="p.pm" class="border-b border-slate-100" :class="p.kind === '기타' && !p.mapped ? 'bg-amber-50/60' : ''">
+              <td class="py-1 pr-2">{{ p.pm }}</td>
+              <td class="py-1 pr-2 text-slate-500">{{ p.kind }}</td>
+              <td class="py-1 pr-2 text-right tabular-nums">{{ Math.round(p.amount).toLocaleString() }}원 <span class="text-slate-400">({{ p.count }}건)</span></td>
+              <td class="py-1">
+                <select
+                  class="rounded-md border-slate-300 text-xs py-1"
+                  :value="d.state.value.paymentMap[p.pm] ?? 'default'"
+                  :aria-label="`${p.pm} 공제 구분`"
+                  @change="d.setPaymentMap(p.pm, ($event.target as HTMLSelectElement).value as DeductionBucket | 'default')"
+                >
+                  <option value="default">{{ p.kind === '신용카드' ? '기본: 신용카드 15%' : p.kind === '체크카드' ? '기본: 체크·현금 30%' : p.kind === '계좌' ? '기본: 카드 결제 아님' : '미정 (계산에서 빠짐)' }}</option>
+                  <option value="credit">신용카드 15%</option>
+                  <option value="debit">체크·현금·선불 30%</option>
+                  <option value="excluded">공제 제외</option>
+                  <option value="none">카드 결제 아님</option>
+                </select>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section>
+      <h4 class="text-sm font-semibold text-slate-800 mb-1">카테고리 매핑</h4>
+      <p class="text-[11px] text-slate-500 mb-2">카드로 결제한 거래의 카테고리별 기본 구분이에요. 거래 하나만 다르면 ‘구분 점검’에서 고치세요.</p>
+      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-x-4 gap-y-1.5 text-xs">
+        <label v-for="c in expenseCategories" :key="c" class="flex items-center justify-between gap-2 border-b border-slate-100 py-1">
+          <span class="truncate">{{ c }}</span>
+          <select
+            class="rounded-md border-slate-300 text-xs py-1"
+            :value="d.state.value.categoryMap[c] ?? 'default'"
+            :aria-label="`${c} 공제 구분`"
+            @change="setMap(c, ($event.target as HTMLSelectElement).value)"
+          >
+            <option v-for="o in MAP_CHOICES" :key="o" :value="o">{{ MAP_TEXT(o, c) }}</option>
+          </select>
+        </label>
+      </div>
+    </section>
+  </div>
+</template>

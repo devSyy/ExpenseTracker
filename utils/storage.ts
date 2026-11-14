@@ -432,5 +432,7 @@ export const APP_STORAGE_KEYS = [
   // 월 마감 리포트 메모
   'report:memos:v1',
   // 데이터 점검 > 이체 미분류에서 비활성화한 거래 id (그 화면 큐에서만 숨김)
-  'datacheck:triageDismissed:v1'
+  'datacheck:triageDismissed:v1',
+  // 카드 소득공제 — 거래별 구분 수동 지정·카테고리 매핑·기준표 수정
+  'deduction:state:v1'
 ] as const

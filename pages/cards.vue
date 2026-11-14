@@ -51,6 +51,24 @@ const {
   setBaseDate
 } = useCards()
 
+// ── 페이지 탭: 카드 | 소득공제 — ?tab=deduction&view=review|rules 로 링크 가능 ──
+type PageTab = 'cards' | 'deduction'
+type DeductionView = 'summary' | 'review' | 'rules'
+const PAGE_TABS: { value: PageTab; label: string }[] = [
+  { value: 'cards', label: '카드' },
+  { value: 'deduction', label: '소득공제' }
+]
+const route = useRoute()
+const router = useRouter()
+const pageTab = computed<PageTab>({
+  get: () => (route.query.tab === 'deduction' ? 'deduction' : 'cards'),
+  set: (v) => { router.replace({ query: { ...route.query, tab: v === 'cards' ? undefined : v, view: undefined } }) }
+})
+const deductionView = computed<DeductionView>({
+  get: () => (route.query.view === 'review' || route.query.view === 'rules' ? route.query.view : 'summary'),
+  set: (v) => { router.replace({ query: { ...route.query, tab: 'deduction', view: v === 'summary' ? undefined : v } }) }
+})
+
 // ── 토스트 ──
 const toast = ref<{ kind: 'ok' | 'err'; text: string } | null>(null)
 let toastTimer: number | undefined
@@ -448,7 +466,7 @@ function lightenColor(hex: string, amount = 30): string {
         </div>
         <h1 class="text-2xl font-bold text-slate-900">카드 관리</h1>
       </div>
-      <div class="flex items-center gap-2 text-xs text-slate-500 flex-wrap">
+      <div v-if="pageTab === 'cards'" class="flex items-center gap-2 text-xs text-slate-500 flex-wrap">
         <span class="inline-flex items-center gap-1.5 px-2 py-1 rounded-full bg-emerald-50 text-emerald-700 font-medium" title="대시보드 거래가 바뀌면 사용내역이 즉시 반영됩니다">
           <span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>대시보드 연동 · 결제수단 {{ linkedCardCount }}/{{ cardCount }}
         </span>
@@ -480,6 +498,27 @@ function lightenColor(hex: string, amount = 30): string {
       >{{ toast.text }}</div>
     </transition>
 
+    <!-- 탭: 카드 | 소득공제 (설계 §3) -->
+    <div class="flex gap-1 border-b border-slate-200" role="tablist" aria-label="카드 메뉴">
+      <button
+        v-for="t in PAGE_TABS"
+        :key="t.value"
+        type="button"
+        role="tab"
+        :aria-selected="pageTab === t.value"
+        :class="['px-4 py-2 text-sm font-semibold border-b-2 -mb-px', pageTab === t.value ? 'border-blue-600 text-blue-700' : 'border-transparent text-slate-500 hover:text-slate-700']"
+        @click="pageTab = t.value"
+      >{{ t.label }}</button>
+    </div>
+
+    <CardsDeductionPanel
+      v-if="pageTab === 'deduction'"
+      :view="deductionView"
+      @update:view="(v) => (deductionView = v)"
+      @notify="notify"
+    />
+
+    <template v-else>
     <!-- 4개 요약 카드 -->
     <!-- 카드 KPI: 모바일 2장 → 태블릿/데스크톱 4장 (기본은 sm부터 4로 가도 카드 폭 충분) -->
     <div class="grid grid-cols-2 sm:grid-cols-2 md:grid-cols-4 gap-4">
@@ -1073,6 +1112,7 @@ function lightenColor(hex: string, amount = 30): string {
       <svg class="mt-0.5 flex-shrink-0" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
       혜택 가치는 사용자가 입력한 추정치입니다. 카드사 약관에 따라 실제 혜택은 다를 수 있습니다.
     </p>
+    </template>
   </div>
 </template>
 

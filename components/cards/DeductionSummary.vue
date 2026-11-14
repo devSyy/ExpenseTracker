@@ -1,0 +1,252 @@
+<script setup lang="ts">
+// 카드 소득공제 — 근로자별 요약 (설계 §4-4). 값은 useCardDeduction이 거래에서 계산한다. 입력은 가족 페이지의 총급여뿐.
+import { computed, ref, watch } from 'vue'
+import { useCardDeduction, type EarnerSummary } from '~/composables/useCardDeduction'
+import { useFamily } from '~/composables/useFamily'
+import { spendToFillBase, type DeductionResult } from '~/utils/cardDeduction'
+import { BUCKET_LABEL, RATED_BUCKETS, type RatedBucket } from '~/utils/deductionRules'
+import { formatGrouped } from '~/utils/format'
+
+const emit = defineEmits<{ (e: 'view', v: 'review' | 'rules'): void }>()
+const d = useCardDeduction()
+const fam = useFamily()
+
+const won = (n: number) => formatGrouped(Math.round(n), true)
+const man = (n: number) => {
+  const v = Math.round(n / 10000)
+  return `${v.toLocaleString()}만`
+}
+const nameOf = (id: string) => fam.members.value.find((m) => m.id === id)?.name ?? '(삭제된 구성원)'
+
+const selectedId = ref<string | null>(null)
+watch(() => d.earners.value.map((e) => e.memberId).join(','), () => {
+  if (!d.earners.value.some((e) => e.memberId === selectedId.value)) selectedId.value = d.earners.value[0]?.memberId ?? null
+}, { immediate: true })
+const cur = computed<EarnerSummary | null>(() => d.earners.value.find((e) => e.memberId === selectedId.value) ?? null)
+
+const mode = ref<'actual' | 'projected'>('actual')
+const res = computed<DeductionResult | null>(() => {
+  const c = cur.value
+  if (!c) return null
+  return mode.value === 'projected' && c.projected ? c.projected : c.actual
+})
+
+const BUCKET_COLOR: Record<RatedBucket, string> = {
+  credit: '#3b82f6', debit: '#10b981', culture: '#a855f7', market: '#f59e0b', transit: '#06b6d4'
+}
+const RATE_TEXT = computed(() => (b: RatedBucket) => `${Math.round(d.rules.value.rates[b] * 100)}%`)
+
+const barMax = computed(() => {
+  const r = res.value
+  return r ? Math.max(r.totalUsage, r.threshold, 1) : 1
+})
+
+const strategy = computed<string>(() => {
+  const r = res.value
+  if (!r || !cur.value) return ''
+  const rules = d.rules.value
+  switch (r.status) {
+    case 'noSalary':
+      return '총급여를 입력하면 문턱과 공제액을 계산합니다.'
+    case 'belowThreshold':
+      return `문턱까지 ${man(r.remainingToThreshold)} 원 남았어요. 문턱 전까지는 신용카드·체크카드 공제 차이가 없으니 혜택 좋은 카드를 쓰셔도 됩니다.`
+    case 'baseRoom':
+      return `지금부터 체크카드로 결제하면 같은 금액에 공제가 2배입니다. 기본한도까지 체크카드 기준 ${man(spendToFillBase(r, rules, 'debit'))} 원(신용카드 기준 ${man(spendToFillBase(r, rules, 'credit'))} 원) 남았어요.`
+    case 'extraRoom': {
+      const labels = r.extraBuckets.map((b) => BUCKET_LABEL[b]).join('·')
+      return `기본한도가 찼습니다. 이제는 ${labels} 사용분만 추가로 공제돼요(${man(r.extraLimit - r.extra)} 원 여유).`
+    }
+    case 'full':
+      return '올해 카드 소득공제 한도를 모두 채웠습니다. 남은 기간은 공제와 관계없이 카드 혜택 기준으로 고르셔도 됩니다.'
+  }
+  return ''
+})
+
+const coverage = computed(() => {
+  const ms = cur.value?.monthsWithData ?? []
+  if (!ms.length) return ''
+  const isRange = ms.length === ms[ms.length - 1]! - ms[0]! + 1
+  return isRange ? `${ms[0]}~${ms[ms.length - 1]}월 거래` : `${ms.join('·')}월 거래`
+})
+
+// 월별 누적 그래프 (SVG)
+const W = 320, H = 120, PAD = 6
+const chart = computed(() => {
+  const c = cur.value
+  const r = res.value
+  if (!c || !r) return null
+  const max = Math.max(...c.monthlyCumulative, r.threshold, c.projected?.totalUsage ?? 0, 1)
+  const x = (i: number) => PAD + (i / 11) * (W - PAD * 2)
+  const y = (v: number) => H - PAD - (v / max) * (H - PAD * 2)
+  const lastMonth = c.monthsWithData.length ? c.monthsWithData[c.monthsWithData.length - 1]! : 0
+  const actualPts = c.monthlyCumulative.slice(0, lastMonth).map((v, i) => `${x(i)},${y(v)}`).join(' ')
+  let projPts = ''
+  if (c.projected && lastMonth > 0 && lastMonth < 12) {
+    projPts = `${x(lastMonth - 1)},${y(c.monthlyCumulative[lastMonth - 1]!)} ${x(11)},${y(c.projected.totalUsage)}`
+  }
+  return { actualPts, projPts, thresholdY: y(r.threshold), max }
+})
+</script>
+
+<template>
+  <div class="space-y-3">
+    <div v-if="!d.earners.value.length" class="rounded-lg bg-slate-50 px-4 py-6 text-center text-sm text-slate-600">
+      근로소득자를 지정해 주세요. 공제는 근로소득자별로 계산합니다.
+      <div class="mt-2"><NuxtLink to="/family#tax" class="text-blue-600 hover:underline text-xs">가족 페이지에서 지정하기 →</NuxtLink></div>
+    </div>
+
+    <template v-else>
+      <!-- 근로자 선택 · 실제/예상 -->
+      <div class="flex items-center gap-2 flex-wrap">
+        <div v-if="d.earners.value.length > 1" class="flex gap-1.5 flex-wrap" role="radiogroup" aria-label="근로자">
+          <button
+            v-for="e in d.earners.value"
+            :key="e.memberId"
+            type="button"
+            role="radio"
+            :aria-checked="selectedId === e.memberId"
+            :class="['px-3 py-1 rounded-full border text-xs font-semibold', selectedId === e.memberId ? 'bg-slate-900 text-white border-slate-900' : 'bg-white text-slate-600 border-slate-200']"
+            @click="selectedId = e.memberId"
+          >{{ e.name }}</button>
+        </div>
+        <div class="flex-1"></div>
+        <div v-if="cur?.projected" class="x-seg" role="tablist" aria-label="기준">
+          <button type="button" role="tab" :aria-selected="mode === 'actual'" :class="{ on: mode === 'actual' }" @click="mode = 'actual'">현재까지</button>
+          <button type="button" role="tab" :aria-selected="mode === 'projected'" :class="{ on: mode === 'projected' }" @click="mode = 'projected'">연말 예상</button>
+        </div>
+      </div>
+
+      <div v-if="cur && res" class="space-y-3">
+        <!-- 요약 카드 -->
+        <div class="grid grid-cols-2 lg:grid-cols-4 gap-2">
+          <div class="rounded-lg border border-slate-200 p-3">
+            <div class="text-[11px] text-slate-500">총급여</div>
+            <div class="text-lg font-bold tabular-nums text-slate-900">{{ cur.profile.salary ? man(cur.profile.salary) + ' 원' : '—' }}</div>
+            <NuxtLink v-if="!cur.profile.salary" to="/family#tax" class="text-[11px] text-blue-600 hover:underline">입력하기</NuxtLink>
+            <div v-else-if="cur.profile.salaryYear && cur.profile.salaryYear < d.year.value" class="text-[11px] text-amber-600">{{ cur.profile.salaryYear }}년 총급여예요</div>
+          </div>
+          <div class="rounded-lg border border-slate-200 p-3">
+            <div class="text-[11px] text-slate-500">공제 대상 사용액</div>
+            <div class="text-lg font-bold tabular-nums text-slate-900">{{ won(res.totalUsage) }}원</div>
+            <div class="text-[11px] text-slate-400">{{ coverage }}</div>
+          </div>
+          <div class="rounded-lg border border-slate-200 p-3">
+            <div class="text-[11px] text-slate-500">{{ mode === 'projected' ? '연말 예상 공제액' : '예상 공제액' }}</div>
+            <div class="text-lg font-bold tabular-nums text-blue-700">{{ res.status === 'noSalary' ? '—' : won(res.deduction) + '원' }}</div>
+            <div class="text-[11px] text-slate-400">기본 {{ won(res.base) }} + 추가 {{ won(res.extra) }}</div>
+          </div>
+          <div class="rounded-lg border border-slate-200 p-3">
+            <div class="text-[11px] text-slate-500">예상 절세액 <span class="text-slate-400">({{ cur.profile.marginalRatePct }}%)</span></div>
+            <div class="text-lg font-bold tabular-nums text-emerald-700">{{ res.status === 'noSalary' ? '—' : won(mode === 'projected' && cur.projectedSaving !== null ? cur.projectedSaving : cur.saving) + '원' }}</div>
+            <div class="text-[11px] text-slate-400">대략적인 값 — 다른 공제에 따라 달라져요</div>
+          </div>
+        </div>
+
+        <!-- 문턱·한도 진행 -->
+        <div v-if="res.status !== 'noSalary'" class="grid grid-cols-1 md:grid-cols-3 gap-2 text-xs">
+          <div class="rounded-lg bg-slate-50 p-3">
+            <div class="flex justify-between"><span class="text-slate-600">문턱 (총급여 {{ Math.round(d.rules.value.thresholdPct * 100) }}%)</span><span class="tabular-nums">{{ man(res.threshold) }}</span></div>
+            <div class="mt-1.5 h-1.5 rounded-full bg-slate-200 overflow-hidden"><div class="h-full bg-slate-700" :style="{ width: Math.min(100, res.totalUsage / Math.max(1, res.threshold) * 100) + '%' }"></div></div>
+            <div class="mt-1 text-slate-500">{{ res.remainingToThreshold > 0 ? `문턱까지 ${man(res.remainingToThreshold)} 원 남음` : '문턱 넘음' }}</div>
+          </div>
+          <div class="rounded-lg bg-slate-50 p-3">
+            <div class="flex justify-between"><span class="text-slate-600">기본한도</span><span class="tabular-nums">{{ man(res.base) }} / {{ man(res.baseLimit) }}</span></div>
+            <div class="mt-1.5 h-1.5 rounded-full bg-slate-200 overflow-hidden"><div class="h-full bg-blue-600" :style="{ width: Math.min(100, res.base / Math.max(1, res.baseLimit) * 100) + '%' }"></div></div>
+            <div class="mt-1 text-slate-500">
+              {{ res.base >= res.baseLimit ? '기본한도 도달' : `${man(res.baseLimit - res.base)} 원 여유` }}
+              <span v-if="cur.profile.childCount > 0" class="text-slate-400"> · 자녀등 {{ cur.profile.childCount }}명 가산</span>
+            </div>
+          </div>
+          <div class="rounded-lg bg-slate-50 p-3">
+            <div class="flex justify-between"><span class="text-slate-600">추가한도 ({{ res.extraBuckets.map((b) => BUCKET_LABEL[b]).join('·') }})</span><span class="tabular-nums">{{ man(res.extra) }} / {{ man(res.extraLimit) }}</span></div>
+            <div class="mt-1.5 h-1.5 rounded-full bg-slate-200 overflow-hidden"><div class="h-full bg-amber-500" :style="{ width: Math.min(100, res.extra / Math.max(1, res.extraLimit) * 100) + '%' }"></div></div>
+            <div class="mt-1 text-slate-500">기본한도를 넘은 공제액 중 이 구분 사용분만</div>
+          </div>
+        </div>
+
+        <!-- 전략 -->
+        <div class="rounded-lg border border-blue-100 bg-blue-50 px-3 py-2.5 text-sm text-blue-900">
+          {{ strategy }}
+          <NuxtLink v-if="res.status === 'noSalary'" to="/family#tax" class="ml-1 text-blue-700 underline text-xs">가족 페이지</NuxtLink>
+        </div>
+
+        <!-- 구분별 사용액 막대 -->
+        <div>
+          <div class="flex items-center justify-between text-xs text-slate-600 mb-1">
+            <span>구분별 사용액</span>
+            <span class="text-slate-400">문턱 금액은 공제율이 낮은 신용카드 사용분부터 채운 것으로 계산</span>
+          </div>
+          <div class="relative h-6 rounded bg-slate-100 overflow-hidden flex" role="img" :aria-label="`구분별 사용액, 문턱 ${man(res.threshold)} 원`">
+            <div
+              v-for="b in RATED_BUCKETS"
+              :key="b"
+              :style="{ width: (res.usage[b] / barMax * 100) + '%', background: BUCKET_COLOR[b] }"
+              :title="`${BUCKET_LABEL[b]} ${won(res.usage[b])}원`"
+            ></div>
+            <div v-if="res.threshold > 0" class="absolute top-0 bottom-0 w-0.5 bg-slate-900" :style="{ left: (res.threshold / barMax * 100) + '%' }" title="문턱"></div>
+          </div>
+          <table class="mt-2 w-full text-xs">
+            <tbody>
+              <tr v-for="b in RATED_BUCKETS" :key="b" class="border-b border-slate-100">
+                <td class="py-1"><span class="inline-block w-2 h-2 rounded-sm mr-1.5" :style="{ background: BUCKET_COLOR[b] }"></span>{{ BUCKET_LABEL[b] }} <span class="text-slate-400">{{ RATE_TEXT(b) }}</span></td>
+                <td class="py-1 text-right tabular-nums">{{ won(res.usage[b]) }}원</td>
+                <td class="py-1 text-right tabular-nums text-slate-400 w-28">문턱 {{ won(res.filled[b]) }}</td>
+              </tr>
+            </tbody>
+          </table>
+          <p v-if="cur.profile.salary && d.rules.value.cultureMaxSalary !== null && cur.profile.salary > d.rules.value.cultureMaxSalary" class="mt-1 text-[11px] text-slate-400">
+            총급여가 {{ man(d.rules.value.cultureMaxSalary) }} 원을 넘어 문화체육 사용분은 원래 결제수단 공제율로 계산했어요.
+          </p>
+        </div>
+
+        <!-- 월별 누적 -->
+        <div v-if="chart">
+          <div class="text-xs text-slate-600 mb-1">월별 누적 사용액 <span class="text-slate-400">— 실선 실제 · 점선 연말 예상 · 가로선 문턱</span></div>
+          <svg :viewBox="`0 0 ${W} ${H}`" class="w-full max-w-xl h-32" role="img" aria-label="월별 누적 공제 대상 사용액">
+            <line :x1="PAD" :x2="W - PAD" :y1="chart.thresholdY" :y2="chart.thresholdY" stroke="#94a3b8" stroke-dasharray="2 3" stroke-width="1" />
+            <polyline v-if="chart.actualPts" :points="chart.actualPts" fill="none" stroke="#2563eb" stroke-width="2" />
+            <polyline v-if="chart.projPts" :points="chart.projPts" fill="none" stroke="#2563eb" stroke-width="1.5" stroke-dasharray="4 3" />
+          </svg>
+          <div class="flex justify-between text-[10px] text-slate-400 max-w-xl px-1"><span>1월</span><span>6월</span><span>12월</span></div>
+        </div>
+
+        <!-- 구성원별 기여 -->
+        <div v-if="cur.contributors.length">
+          <div class="text-xs text-slate-600 mb-1">{{ cur.name }}에게 합산된 사용액</div>
+          <table class="w-full text-xs">
+            <tbody>
+              <tr v-for="c in cur.contributors" :key="c.memberId" class="border-b border-slate-100">
+                <td class="py-1">{{ nameOf(c.memberId) }}</td>
+                <td class="py-1 text-right tabular-nums">{{ won(c.amount) }}원</td>
+                <td class="py-1 text-right tabular-nums text-slate-400 w-16">{{ res.totalUsage > 0 && mode === 'actual' ? Math.round(c.amount / cur.actual.totalUsage * 100) + '%' : '' }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- 귀속 없음 · 확인 필요 -->
+      <div v-if="d.unattributed.value.amount > 0" class="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+        귀속되지 않은 사용액 <b>{{ won(d.unattributed.value.amount) }}원</b> —
+        {{ d.unattributed.value.memberIds.map(nameOf).join(', ') }}의 공제 받는 사람이 정해지지 않았어요.
+        <NuxtLink to="/family#tax" class="underline ml-1">가족 페이지에서 지정</NuxtLink>
+      </div>
+      <div v-if="d.unmappedPayments.value.length" class="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900 flex items-center gap-2 flex-wrap">
+        <span class="flex-1 min-w-[14rem]">
+          공제 구분을 정하지 않은 간편결제·기타 결제수단 <b>{{ d.unmappedPayments.value.length }}개</b>
+          ({{ won(d.unmappedPayments.value.reduce((n, p) => n + p.amount, 0)) }}원) — 이 사용액은 계산에서 빠져 있어요.
+          <span class="text-amber-700">{{ d.unmappedPayments.value.slice(0, 3).map((p) => p.pm).join(', ') }}{{ d.unmappedPayments.value.length > 3 ? ' 외' : '' }}</span>
+        </span>
+        <button type="button" class="px-2 py-1 rounded border border-amber-300 bg-white text-xs" @click="emit('view', 'rules')">구분 정하기</button>
+      </div>
+      <div v-if="d.reviewRows.value.length" class="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-700 flex items-center gap-2 flex-wrap">
+        <span class="flex-1">자동 판정이 애매한 거래 <b>{{ d.reviewRows.value.length }}건</b> — 택시·보험·상품권·하이브리드 카드 등</span>
+        <button type="button" class="px-2 py-1 rounded border border-slate-300 bg-white text-xs" @click="emit('view', 'review')">확인하기</button>
+      </div>
+      <p class="text-[11px] text-slate-400 leading-relaxed">
+        거래 데이터로 계산한 추정치입니다. 현금영수증·해외 사용·카드사 자료와 차이가 있을 수 있고, 환불로 짝지어진 결제는 결제·환불 모두 뺐어요(짝이 해를 넘겨도 결제한 해에서 빠짐).
+        카드 실적 합계와는 지역화폐·공과금 등 때문에 다를 수 있습니다.
+      </p>
+    </template>
+  </div>
+</template>
