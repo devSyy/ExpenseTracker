@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// 카드 소득공제 — 기준표 + 카테고리 매핑 (설계 §4-6, §10 5·10단계).
+// 카드 소득공제 — 기준표 + 결제수단·가맹점·카테고리 매핑 (설계 §4-6, §10 5·10단계).
 // 앱에 내장한 연도 값을 기본으로 보여 주고, 사용자가 고친 칸만 저장한다.
 import { computed, ref } from 'vue'
 import { useTableSort } from '~/composables/useTableSort'
@@ -94,6 +94,30 @@ const paySorter = useTableSort(
   },
   { key: 'amount', dir: 'desc' }
 )
+// ── 가맹점 규칙 (구분 점검에서 ‘같은 가맹점에 계속 적용’으로 만든 것) ──
+type MerchantRow = (typeof d.merchantRules.value)[number]
+const MERCHANT_TEXT: Record<DeductionBucket, string> = {
+  credit: '일반 결제 (결제수단대로)', debit: '일반 결제 (결제수단대로)', culture: '문화체육 30%', market: '전통시장 40%',
+  transit: '대중교통 40%', excluded: '공제 제외', none: '카드 결제 아님'
+}
+const merchantSorter = useTableSort(
+  () => d.merchantRules.value,
+  {
+    name: (m: MerchantRow) => m.label,
+    bucket: (m: MerchantRow) => BUCKET_ORDER[m.bucket] ?? 9,
+    count: (m: MerchantRow) => m.count,
+    amount: (m: MerchantRow) => m.amount
+  },
+  { key: 'name', dir: 'asc' }
+)
+function setMerchant(m: MerchantRow, v: string) {
+  d.setMerchantRules([m.label], v as DeductionBucket)
+}
+function removeMerchant(m: MerchantRow) {
+  d.setMerchantRules([m.label], null)
+  emit('notify', 'ok', `‘${m.label}’ 가맹점 규칙을 지웠어요 — 자동 판정으로 돌아가요`)
+}
+
 /** 'none' = 내장 매핑을 끄고 결제수단 구분대로 (예: 통신비를 공제 대상으로) */
 function setMap(category: string, v: string) {
   d.setCategoryMap(category, v as DeductionBucket | 'default')
@@ -192,6 +216,47 @@ function setMap(category: string, v: string) {
                   <option value="excluded">공제 제외</option>
                   <option value="none">카드 결제 아님</option>
                 </select>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="merchant-rules">
+      <h4 class="text-sm font-semibold text-slate-800 mb-1">가맹점 규칙 <span class="text-xs font-normal text-slate-400">{{ d.merchantRules.value.length }}개</span></h4>
+      <p class="text-[11px] text-slate-500 mb-2">
+        구분 점검에서 ‘같은 가맹점에 계속 적용’을 켜고 구분을 바꾸면 여기에 쌓여요. 거래 내용이 같은(띄어쓰기·영문 대소문자 차이만 무시) 카드 결제에 카테고리·키워드보다 먼저 적용되고, 거래 하나를 직접 지정한 것보다는 뒤예요.
+      </p>
+      <div v-if="!d.merchantRules.value.length" class="text-xs text-slate-500 bg-slate-50 rounded-lg px-3 py-3 text-center">아직 가맹점 규칙이 없어요.</div>
+      <div v-else class="overflow-x-auto">
+        <table class="w-full text-xs">
+          <thead>
+            <tr class="text-left text-slate-500 border-b border-slate-200">
+              <SortTh :sorter="merchantSorter" k="name" label="가맹점(거래 내용)" class="py-1.5 pr-2" />
+              <SortTh :sorter="merchantSorter" k="count" :label="`${d.year.value}년 거래`" align="right" class="py-1.5 pr-2" />
+              <SortTh :sorter="merchantSorter" k="amount" label="금액" align="right" class="py-1.5 pr-2" />
+              <SortTh :sorter="merchantSorter" k="bucket" label="구분" class="py-1.5 pr-2" />
+              <th class="py-1.5"><span class="sr-only">지우기</span></th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="m in merchantSorter.sorted.value" :key="m.key" class="border-b border-slate-100">
+              <td class="py-1 pr-2">{{ m.label }}</td>
+              <td class="py-1 pr-2 text-right tabular-nums">{{ m.count }}건</td>
+              <td class="py-1 pr-2 text-right tabular-nums">{{ Math.round(m.amount).toLocaleString() }}원</td>
+              <td class="py-1 pr-2">
+                <select
+                  class="rounded-md border-slate-300 text-xs py-1"
+                  :value="m.bucket === 'debit' ? 'credit' : m.bucket"
+                  :aria-label="`${m.label} 가맹점 규칙 구분`"
+                  @change="setMerchant(m, ($event.target as HTMLSelectElement).value)"
+                >
+                  <option v-for="c in (['credit', 'culture', 'market', 'transit', 'excluded', 'none'] as DeductionBucket[])" :key="c" :value="c">{{ MERCHANT_TEXT[c] }}</option>
+                </select>
+              </td>
+              <td class="py-1 text-right">
+                <button type="button" class="px-2 py-1 rounded border border-slate-300 bg-white text-xs" :aria-label="`${m.label} 가맹점 규칙 지우기`" @click="removeMerchant(m)">지우기</button>
               </td>
             </tr>
           </tbody>

@@ -16,7 +16,7 @@ import { prepaidRepo } from '~/repositories/prepaidRepository'
 import { isLocalCurrencyTx } from '~/utils/localCurrency'
 import type { Transaction } from '~/utils/types'
 import {
-  classifyTx, computeDeduction, resolveTaxProfiles, attributeEarner, projectUsage, emptyAmounts, taxSaving,
+  classifyTx, computeDeduction, merchantKey, resolveTaxProfiles, attributeEarner, projectUsage, emptyAmounts, taxSaving,
   type BucketAmounts, type Classified, type DedTx, type DeductionResult, type MonthUsage, type Projection, type TaxProfile
 } from '~/utils/cardDeduction'
 import { RATED_BUCKETS, rulesFor, type DeductionBucket, type RatedBucket } from '~/utils/deductionRules'
@@ -83,7 +83,8 @@ const rows = computed<DedRow[]>(() => {
     paymentKind: (pm: string) => tax.paymentKind(pm),
     cardTypeOf: (pm: string) => cardByPayment.value.get(pm)?.type,
     categoryMap: state.value.categoryMap,
-    paymentMap: state.value.paymentMap
+    paymentMap: state.value.paymentMap,
+    merchantMap: state.value.merchantMap
   }
   // 숨김(비활성) 카테고리 거래는 모든 화면에서 빠진다 — 공제도 같은 규칙 (useExpenses.filterContext)
   const hiddenCats = new Set(tax.categories.value.filter((c) => c.hidden).map((c) => c.name))
@@ -290,6 +291,45 @@ const paymentUsage = computed(() => {
  */
 const unmappedPayments = computed(() => paymentUsage.value.filter((p) => (p.kind === '기타' || p.hybrid) && !p.mapped))
 
+/**
+ * 가맹점 규칙 저장 — 거래 내용(가맹점)마다 하나. bucket null이면 규칙 삭제.
+ * 저장 뒤에도 규칙이 적용되지 않는 거래(카드 결제가 아니거나 선불 제외)는 고른 구분이 그대로 보이도록 거래별 지정을 함께 남긴다.
+ */
+function setMerchantRules(descriptions: readonly string[], bucket: DeductionBucket | null, txIds: readonly string[] = []) {
+  const next = { ...state.value.merchantMap }
+  for (const desc of descriptions) {
+    const k = merchantKey(desc)
+    if (!k) continue
+    if (bucket === null) delete next[k]
+    else next[k] = bucket
+  }
+  // 규칙이 거래별 지정보다 뒤에 오므로, 같은 가맹점의 기존 거래별 지정은 지워야 규칙이 보인다
+  const keys = new Set(descriptions.map(merchantKey))
+  const overrides = { ...state.value.overrides }
+  if (bucket !== null) for (const r of rows.value) if (keys.has(merchantKey(r.tx.description))) delete overrides[r.tx.id]
+  state.value = { ...state.value, merchantMap: next, overrides }
+  if (bucket === null) return
+  const ids = new Set(txIds)
+  const stuck = rows.value.filter((r) => ids.has(r.tx.id) && r.cls && r.cls.source !== 'merchant' && r.cls.bucket !== bucket).map((r) => r.tx.id)
+  if (stuck.length) setOverrides(stuck, bucket)
+}
+
+/** 가맹점 규칙 목록 — 선택한 연도에 이 규칙이 적용된 거래 수·금액 */
+const merchantRules = computed(() => {
+  const usage = new Map<string, { count: number; amount: number; sample: string }>()
+  for (const r of rows.value) {
+    if (r.cls?.source !== 'merchant') continue
+    const k = merchantKey(r.tx.description)
+    const u = usage.get(k) ?? { count: 0, amount: 0, sample: r.tx.description }
+    u.count++
+    u.amount += r.amount
+    usage.set(k, u)
+  }
+  return Object.entries(state.value.merchantMap).map(([key, bucket]) => ({
+    key, bucket, label: usage.get(key)?.sample ?? key, count: usage.get(key)?.count ?? 0, amount: usage.get(key)?.amount ?? 0
+  }))
+})
+
 function setRulesOverride(y: number, patch: Record<string, unknown> | null) {
   const next = { ...state.value.rulesOverride }
   if (patch === null) delete next[String(y)]
@@ -316,6 +356,8 @@ export function useCardDeduction() {
     setPaymentMap,
     paymentUsage,
     unmappedPayments,
-    setRulesOverride
+    setRulesOverride,
+    setMerchantRules,
+    merchantRules
   }
 }

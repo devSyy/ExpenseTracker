@@ -94,9 +94,25 @@ function onGroupConfirm(g: Group) {
   d.dismissReview(g.rows.map((r) => r.tx.id))
   emit('notify', 'ok', `${g.rows.length}건을 지금 판정(${g.bucket ? CHOICE_TEXT[g.bucket] : '—'})대로 확인했어요`)
 }
+// 가맹점 규칙으로 저장 — 켜 두면 고른 구분을 같은 거래 내용(가맹점)의 앞으로 올 거래에도 적용한다 (설계 §4-5, P2)
+const MERCHANT_PREF = 'cards:deduction:merchantRule'
+const asRule = ref<boolean>((() => { try { return localStorage.getItem(MERCHANT_PREF) === '1' } catch { return false } })())
+function setAsRule(v: boolean) {
+  asRule.value = v
+  try { localStorage.setItem(MERCHANT_PREF, v ? '1' : '0') } catch { /* 저장 못 해도 동작 */ }
+}
+const distinctDescs = (rows: readonly DedRow[]) => [...new Set(rows.map((r) => r.tx.description).filter(Boolean))]
+
 function onGroupSet(g: Group, v: string) {
   if (!v) return
-  d.setOverrides(g.rows.map((r) => r.tx.id), v as DeductionBucket)
+  const ids = g.rows.map((r) => r.tx.id)
+  if (asRule.value) {
+    const descs = distinctDescs(g.rows)
+    d.setMerchantRules(descs, v as DeductionBucket, ids)
+    emit('notify', 'ok', `가맹점 ${descs.length}곳(${g.rows.length}건)을 ${CHOICE_TEXT[v as DeductionBucket]}(으)로 정했어요 — 앞으로 올 거래에도 적용돼요`)
+    return
+  }
+  d.setOverrides(ids, v as DeductionBucket)
   emit('notify', 'ok', `${g.rows.length}건을 ${CHOICE_TEXT[v as DeductionBucket]}(으)로 지정했어요`)
 }
 
@@ -127,6 +143,17 @@ const ymd = (x: Date | string) => {
 const nameOf = (id: string | null) => (id ? fam.members.value.find((m) => m.id === id)?.name ?? '—' : '—')
 
 function onSet(r: DedRow, v: string) {
+  if (asRule.value && r.tx.description) {
+    if (v === 'auto') {
+      d.setMerchantRules([r.tx.description], null)
+      d.setOverride(r.tx.id, null)
+      emit('notify', 'ok', `‘${r.tx.description}’ 가맹점 규칙을 지우고 자동 판정으로 되돌렸어요`)
+    } else {
+      d.setMerchantRules([r.tx.description], v as DeductionBucket, [r.tx.id])
+      emit('notify', 'ok', `‘${r.tx.description}’을(를) 가맹점 규칙으로 ${CHOICE_TEXT[v as DeductionBucket]}(으)로 정했어요`)
+    }
+    return
+  }
   if (v === 'auto') d.setOverride(r.tx.id, null)
   else d.setOverride(r.tx.id, v as DeductionBucket)
   emit('notify', 'ok', v === 'auto' ? '자동 판정으로 되돌렸어요' : `‘${r.tx.description}’을(를) ${CHOICE_TEXT[v as DeductionBucket]}(으)로 지정했어요`)
@@ -155,6 +182,9 @@ function onConfirmAll() {
         @click="filter = f.value; shown = PAGE"
       >{{ f.label }} <span class="opacity-70">{{ count(f.value) }}</span></button>
       <div class="flex-1"></div>
+      <label class="inline-flex items-center gap-1 text-xs text-slate-600" title="구분을 바꿀 때 같은 거래 내용(가맹점)의 다른 거래와 앞으로 올 거래에도 적용합니다. 규칙은 기준표 › 가맹점 규칙에서 지울 수 있어요.">
+        <input :checked="asRule" type="checkbox" @change="setAsRule(($event.target as HTMLInputElement).checked)" /> 같은 가맹점에 계속 적용
+      </label>
       <label v-if="groupable && list.length" class="inline-flex items-center gap-1 text-xs text-slate-600">
         <input v-model="grouped" type="checkbox" /> 사유별로 묶기
       </label>

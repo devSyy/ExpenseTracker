@@ -30,7 +30,7 @@ export interface DedTx {
   oneOff?: boolean
 }
 
-export type ClassifySource = 'override' | 'payment' | 'prepaid' | 'category' | 'keyword'
+export type ClassifySource = 'override' | 'merchant' | 'payment' | 'prepaid' | 'category' | 'keyword'
 
 export interface Classified {
   bucket: DeductionBucket
@@ -55,6 +55,13 @@ export interface ClassifyContext {
    * 신용 15% / 체크·선불 30%가 달라 앱이 정할 수 없다. 'default'면 결제수단 구분대로.
    */
   paymentMap?: Record<string, DeductionBucket | 'default'>
+  /** 가맹점 규칙 (사용자) — merchantKey(거래 내용) → 구분. 같은 가맹점의 앞으로 올 거래에도 적용 */
+  merchantMap?: Record<string, DeductionBucket>
+}
+
+/** 가맹점 규칙 키 — 앞뒤 공백·연속 공백·영문 대소문자 차이만 무시하고 거래 내용이 같아야 한다(부분 일치는 오판 위험) */
+export function merchantKey(description: string): string {
+  return String(description ?? '').normalize('NFC').trim().replace(/\s+/g, ' ').toUpperCase()
 }
 
 /** 내장 카테고리 매핑 — 기본 구분이 'none'이 아닐 때만 덮는다 */
@@ -122,7 +129,7 @@ function basePaymentBucket(t: DedTx, ctx: ClassifyContext): { bucket: DeductionB
 
 /**
  * 거래 1건의 공제 구분. 먼저 걸리는 것이 이긴다:
- *  ① 수동 지정 ② 결제수단(선불 → 하이브리드 → 결제수단 구분) ③ 카테고리 ④ 키워드 보정
+ *  ① 수동 지정 ② 결제수단(선불 → 하이브리드 → 결제수단 구분) ③ 가맹점 규칙 ④ 카테고리 ⑤ 키워드 보정
  * (공제 계산 대상이 아닌 거래 — 지출 제외·이체 등 — 는 호출하는 쪽에서 미리 걸러 낸다)
  */
 export function classifyTx(t: DedTx, ctx: ClassifyContext, override?: DeductionBucket): Classified {
@@ -144,6 +151,14 @@ function classifyInner(t: DedTx, ctx: ClassifyContext, override?: DeductionBucke
   if (base.bucket === 'none') return { ...base }
   // 상품권 등 선불 제외 판정은 카테고리·키워드로 되살리지 않는다(확인 필요로만)
   if (base.bucket === 'excluded') return { ...base }
+
+  // 가맹점 규칙 — 카드 결제(위 두 경우가 아님)일 때만. '신용카드'·'체크·현금'으로 정한 규칙은 "일반 결제수단 공제율"이라는 뜻이라
+  // 실제 결제수단 구분을 따른다(같은 가맹점을 신용·체크로 번갈아 써도 맞게)
+  const rule = ctx.merchantMap?.[merchantKey(t.description)]
+  if (rule) {
+    const bucket = rule === 'credit' || rule === 'debit' ? base.bucket : rule
+    return { bucket, ...(bucket === 'culture' || bucket === 'transit' ? { fallback: payFallback } : {}), source: 'merchant', reason: '가맹점 규칙', review: false }
+  }
 
   let out: Classified = { ...base }
   const fallback: 'credit' | 'debit' = base.bucket === 'debit' ? 'debit' : 'credit'
