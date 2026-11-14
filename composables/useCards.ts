@@ -85,11 +85,15 @@ const availablePaymentMethods = computed<string[]>(() => {
 // 카드 페이지는 자체 기간 선택기를 가지므로 filtered를 쓰면 대시보드 필터에 실적이 끌려다닌다.
 // 대신 filtered와 **같은 판정**(지출 제외 플래그 · 흐름 유형)을 그대로 쓴다.
 
-/** 활성 멤버 + 비활성(숨김) 카테고리가 아닌 거래 — 모든 화면 공통 전제 */
+/**
+ * 비활성(숨김) 카테고리가 아닌 거래.
+ * 활성 멤버 필터는 거래를 올린 사람이 아니라 **카드 명의자**로 건다(visibleCards) — 여기서 올린 사람으로 거르면
+ * 아내 명의 카드 거래를 남편이 올렸고 남편이 비활성일 때 아내 카드 사용액이 0원이 된다 (카드 P0 리포트 E-3).
+ * 이 목록을 쓰는 곳은 모두 카드 한 장 단위(연결 결제수단)라 명의자 필터만으로 충분하다.
+ */
 const baseTxs = computed<Transaction[]>(() => {
-  const fam = useFamily()
   const hidden = new Set(useTaxonomies().categories.value.filter((c) => c.hidden).map((c) => c.name))
-  return dashboardTxs.value.filter((t) => fam.isMemberActive(t.memberId) && !hidden.has(t.category))
+  return dashboardTxs.value.filter((t) => !hidden.has(t.category))
 })
 
 export type UsageStatus = { counted: true } | { counted: false; reason: string }
@@ -203,7 +207,8 @@ function groupOf(kind: string): PaymentKind {
 }
 function colorOf(card: CardItem): string {
   const pm = primaryPayment(card)
-  return pm ? useTaxonomies().paymentColor(pm) : card.color
+  // 설정에 없는 결제수단(구분 미상)은 paymentColor가 빈 값 — 카드 색, 그것도 없으면 회색 (카드 그라데이션이 깨지지 않게)
+  return (pm ? useTaxonomies().paymentColor(pm) : '') || card.color || '#64748b'
 }
 
 const cardDetails = computed<CardDetail[]>(() =>

@@ -481,9 +481,9 @@ const valueLabelsPlugin = {
 }
 
 // ── 카드 비주얼 헬퍼 ──
-function lightenColor(hex: string, amount = 30): string {
-  // 카드 그라데이션 보조색 — hex를 살짝 밝게
-  const c = hex.replace('#', '')
+function lightenColor(hex: string | undefined, amount = 30): string {
+  // 카드 그라데이션 보조색 — hex를 살짝 밝게 (색이 없거나 hex가 아니면 회색)
+  const c = /^#?([0-9a-f]{3}|[0-9a-f]{6})$/i.test(hex ?? '') ? hex!.replace('#', '') : '64748b'
   const num = parseInt(c.length === 3 ? c.split('').map(x => x + x).join('') : c, 16)
   let r = (num >> 16) + amount
   let g = ((num >> 8) & 0xff) + amount
