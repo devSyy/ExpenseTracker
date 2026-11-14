@@ -154,6 +154,7 @@ const earners = computed<EarnerSummary[]>(() => {
     if (!profile?.isEarner) continue
     const usage = emptyAmounts()
     const cultureFallback = { credit: 0, debit: 0 }
+    const transitFallback = { credit: 0, debit: 0 }
     const months = new Map<number, MonthUsage>()
     const contrib = new Map<string, number>()
     const monthsWithData = new Set<number>()
@@ -164,6 +165,7 @@ const earners = computed<EarnerSummary[]>(() => {
       const b = r.cls.bucket
       usage[b] += r.amount
       if (b === 'culture') cultureFallback[r.cls.fallback ?? 'credit'] += r.amount
+      if (b === 'transit') transitFallback[r.cls.fallback ?? 'credit'] += r.amount
       const mo = monthOf(r.tx)
       if (!months.has(mo)) months.set(mo, { month: mo, amounts: emptyAmounts(), regular: emptyAmounts() })
       const mu = months.get(mo)!
@@ -171,11 +173,11 @@ const earners = computed<EarnerSummary[]>(() => {
       if (!r.tx.oneOff) mu.regular[b] += r.amount
       if (r.ownerId) contrib.set(r.ownerId, (contrib.get(r.ownerId) ?? 0) + r.amount)
     }
-    const actual = computeDeduction(usage, profile.salary, rules.value, profile.childCount, cultureFallback)
+    const actual = computeDeduction(usage, profile.salary, rules.value, profile.childCount, cultureFallback, transitFallback)
     const monthList = [...months.values()]
     const projection = projectUsage(monthList, year.value, new Date(), lastDataMonth)
     const projected = projection && projection.remainingMonths > 0
-      ? computeDeduction(projection.usage, profile.salary, rules.value, profile.childCount, cultureFallback)
+      ? computeDeduction(projection.usage, profile.salary, rules.value, profile.childCount, cultureFallback, transitFallback)
       : null
     const monthlyCumulative: number[] = []
     let run = 0

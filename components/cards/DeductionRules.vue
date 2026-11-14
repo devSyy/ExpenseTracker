@@ -122,6 +122,16 @@ function setMap(category: string, v: string) {
             <span><input type="number" step="1" min="0" max="100" class="w-16 rounded-md border-slate-300 text-xs py-1 text-right" :value="Math.round(r.rates[b] * 100)" @change="setRate(b, $event.target as HTMLInputElement)" /> %</span>
           </label>
           <div class="text-slate-400">문화체육은 총급여 {{ man(r.cultureMaxSalary) }} 원 이하만</div>
+          <label class="flex items-start gap-1.5 pt-1 text-slate-600">
+            <input
+              type="checkbox"
+              class="mt-0.5"
+              :checked="!!r.transitFollowsPayment"
+              @change="d.setRulesOverride(d.year.value, { transitFollowsPayment: ($event.target as HTMLInputElement).checked })"
+            />
+            <span>대중교통을 결제수단 공제율(신용 15%·체크 30%)로 계산하고 추가한도 대상에서 빼기
+              <span class="block text-slate-400">2027년 사용분 정부 개편안(국회 미확정). 확정되면 그 연도 기준표에서 켜세요.</span></span>
+          </label>
         </div>
         <div class="rounded-lg border border-slate-200 p-3 space-y-2">
           <div class="font-semibold text-slate-700">기본한도</div>

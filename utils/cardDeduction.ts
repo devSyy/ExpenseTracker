@@ -34,7 +34,7 @@ export type ClassifySource = 'override' | 'payment' | 'prepaid' | 'category' | '
 
 export interface Classified {
   bucket: DeductionBucket
-  /** 문화체육 판정일 때, 총급여 상한을 넘으면 되돌아갈 원래 구분 */
+  /** 문화체육·대중교통 판정일 때, 특별 공제율을 못 받으면 되돌아갈 원래 결제수단 구분 */
   fallback?: 'credit' | 'debit'
   source: ClassifySource
   /** 사용자에게 보여 줄 근거 */
@@ -126,6 +126,16 @@ function basePaymentBucket(t: DedTx, ctx: ClassifyContext): { bucket: DeductionB
  * (공제 계산 대상이 아닌 거래 — 지출 제외·이체 등 — 는 호출하는 쪽에서 미리 걸러 낸다)
  */
 export function classifyTx(t: DedTx, ctx: ClassifyContext, override?: DeductionBucket): Classified {
+  const c = classifyInner(t, ctx, override)
+  // 문화체육·대중교통은 조건(총급여 상한, 2027 개편안의 대중교통 결제수단 공제율)에 따라 원래 결제수단 구분으로
+  // 되돌아갈 수 있어 원래 구분을 함께 들고 다닌다
+  if ((c.bucket === 'culture' || c.bucket === 'transit') && !c.fallback) {
+    c.fallback = basePaymentBucket(t, ctx).bucket === 'debit' ? 'debit' : 'credit'
+  }
+  return c
+}
+
+function classifyInner(t: DedTx, ctx: ClassifyContext, override?: DeductionBucket): Classified {
   const base = basePaymentBucket(t, ctx)
   const payFallback: 'credit' | 'debit' = base.bucket === 'debit' ? 'debit' : 'credit'
   if (override) {
@@ -319,23 +329,29 @@ const FILL_ORDER: RatedBucket[][] = [['credit'], ['debit', 'culture'], ['market'
 /**
  * 근로자 1명의 공제액 (설계 §6-3).
  * cultureFallback: 문화체육 사용액 중 원래 신용/체크였던 금액 — 총급여가 문화 상한을 넘으면 그 구분으로 되돌린다.
+ * transitFallback: 대중교통 사용액 중 원래 신용/체크였던 금액 — 기준표 transitFollowsPayment(2027 개편안)면 그 구분으로 되돌린다.
  */
 export function computeDeduction(
   rawUsage: BucketAmounts,
   salary: number | null,
   rules: DeductionRules,
   childCount = 0,
-  cultureFallback: { credit: number; debit: number } = { credit: rawUsage.culture, debit: 0 }
+  cultureFallback: { credit: number; debit: number } = { credit: rawUsage.culture, debit: 0 },
+  transitFallback: { credit: number; debit: number } = { credit: rawUsage.transit, debit: 0 }
 ): DeductionResult {
   const usage: BucketAmounts = emptyAmounts()
   for (const b of RATED_BUCKETS) usage[b] = Math.max(0, rawUsage[b] || 0)
-  if (salary !== null && !cultureEligible(rules, salary) && usage.culture > 0) {
-    const fc = Math.max(0, cultureFallback.credit), fd = Math.max(0, cultureFallback.debit)
+  /** 특별 구분 사용액을 원래 결제수단 구분(신용/체크)으로 비율대로 되돌린다 */
+  const revert = (b: 'culture' | 'transit', fb: { credit: number; debit: number }) => {
+    if (usage[b] <= 0) return
+    const fc = Math.max(0, fb.credit), fd = Math.max(0, fb.debit)
     const sum = fc + fd || 1
-    usage.credit += usage.culture * (fc / sum)
-    usage.debit += usage.culture * (fd / sum)
-    usage.culture = 0
+    usage.credit += usage[b] * (fc / sum)
+    usage.debit += usage[b] * (fd / sum)
+    usage[b] = 0
   }
+  if (salary !== null && !cultureEligible(rules, salary)) revert('culture', cultureFallback)
+  if (rules.transitFollowsPayment) revert('transit', transitFallback)
   const totalUsage = RATED_BUCKETS.reduce((n, b) => n + usage[b], 0)
   const empty: DeductionResult = {
     usage, totalUsage, threshold: 0, filled: emptyAmounts(), gross: 0, thresholdDeduction: 0, eligible: 0,
@@ -360,7 +376,8 @@ export function computeDeduction(
   const baseLimit = baseLimitFor(rules, salary, childCount)
   const base = Math.min(eligible, baseLimit)
   const extraTier = extraLimitFor(rules, salary)
-  const extraBuckets = extraTier?.buckets ?? []
+  // 대중교통을 결제수단 공제율로 되돌렸으면 추가공제 대상에서도 빠진다(사용액이 0이 되므로 상한에는 원래 영향 없음 — 표시용)
+  const extraBuckets = (extraTier?.buckets ?? []).filter((b) => !(b === 'transit' && rules.transitFollowsPayment))
   // 추가공제 대상 공제액 — 소득공제 명세서처럼 해당 사용액 전체 × 공제율 (문턱은 E에서 이미 뺐다)
   const extraCap = extraBuckets.reduce((n, b) => n + usage[b] * rules.rates[b], 0)
   const extraLimit = extraTier?.limit ?? 0
@@ -445,6 +462,17 @@ export function projectUsage(months: readonly MonthUsage[], year: number, today:
   const filledMonths: number[] = []
   for (let m = last + 1; m < curMonth; m++) filledMonths.push(m)
   return { usage, remainingMonths, basisMonths: basis.map((m) => m.month).sort((a, b) => a - b), filledMonths }
+}
+
+/**
+ * 기본한도가 찬 뒤 추가한도까지 남은 공제를 구분 b(추가 대상)로 채우려면 더 써야 하는 금액 (분석 리포트 A-1).
+ * 기본한도가 차 있으면 추가 대상 사용액 s는 공제 가능액과 추가 대상 공제액을 똑같이 s × 공제율만큼 늘리므로
+ * 추가공제도 그만큼 늘어난다 → (추가한도 − 추가공제) ÷ 공제율. 추가 대상이 아니면 0.
+ */
+export function spendToFillExtra(result: DeductionResult, rules: DeductionRules, bucket: RatedBucket): number {
+  if (result.status !== 'extraRoom' || !result.extraBuckets.includes(bucket)) return 0
+  const rate = rules.rates[bucket]
+  return rate > 0 ? Math.ceil((result.extraLimit - result.extra) / rate) : 0
 }
 
 /** 기본한도까지 남은 공제 가능액을 구분 b로 채우려면 더 써야 하는 금액 (설계 §6-5) */

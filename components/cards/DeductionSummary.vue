@@ -3,7 +3,7 @@
 import { computed, ref, watch } from 'vue'
 import { useCardDeduction, type EarnerSummary } from '~/composables/useCardDeduction'
 import { useFamily } from '~/composables/useFamily'
-import { spendToFillBase, type DeductionResult } from '~/utils/cardDeduction'
+import { spendToFillBase, spendToFillExtra, type DeductionResult } from '~/utils/cardDeduction'
 import { BUCKET_LABEL, RATED_BUCKETS, type RatedBucket } from '~/utils/deductionRules'
 import { formatGrouped } from '~/utils/format'
 import { useTableSort } from '~/composables/useTableSort'
@@ -55,11 +55,19 @@ const contribSorter = useTableSort(
   },
   { key: 'amount', dir: 'desc' }
 )
-const RATE_TEXT = computed(() => (b: RatedBucket) => `${Math.round(d.rules.value.rates[b] * 100)}%`)
+const RATE_TEXT = computed(() => (b: RatedBucket) =>
+  b === 'transit' && d.rules.value.transitFollowsPayment ? '결제수단 공제율' : `${Math.round(d.rules.value.rates[b] * 100)}%`)
 
 const barMax = computed(() => {
   const r = res.value
   return r ? Math.max(r.totalUsage, r.threshold, 1) : 1
+})
+
+/** 기본한도 여유일 때 체크카드보다 공제율이 높은 특별 구분 — 전통시장, (개편안이 아니면) 대중교통 */
+const specialBuckets = computed<RatedBucket[]>(() => {
+  const rules = d.rules.value
+  const list: RatedBucket[] = ['market', 'transit']
+  return list.filter((b) => !(b === 'transit' && rules.transitFollowsPayment) && rules.rates[b] > rules.rates.debit)
 })
 
 const strategy = computed<string>(() => {
@@ -71,11 +79,22 @@ const strategy = computed<string>(() => {
       return '총급여를 입력하면 문턱과 공제액을 계산합니다.'
     case 'belowThreshold':
       return `문턱까지 ${man(r.remainingToThreshold)} 원 남았어요. 문턱 전까지는 신용카드·체크카드 공제 차이가 없으니 혜택 좋은 카드를 쓰셔도 됩니다.`
-    case 'baseRoom':
-      return `지금부터 체크카드로 결제하면 같은 금액에 공제가 2배입니다. 기본한도까지 체크카드 기준 ${man(spendToFillBase(r, rules, 'debit'))} 원(신용카드 기준 ${man(spendToFillBase(r, rules, 'credit'))} 원) 남았어요.`
+    case 'baseRoom': {
+      // 같은 금액이면 공제율이 높은 구분일수록 공제가 크다 — 전통시장·대중교통(40%) > 체크(30%) > 신용(15%) (분석 리포트 A-2)
+      const special = specialBuckets.value
+      const specialText = special.length
+        ? `${special.map((b) => BUCKET_LABEL[b]).join('·')}(${Math.round(rules.rates[special[0]!] * 100)}%)으로 ${man(spendToFillBase(r, rules, special[0]!))} 원, `
+        : ''
+      return `기본한도까지 ${man(r.baseRoom)} 원 남았어요. ${specialText}체크카드(${Math.round(rules.rates.debit * 100)}%)로 ${man(spendToFillBase(r, rules, 'debit'))} 원, 신용카드(${Math.round(rules.rates.credit * 100)}%)로 ${man(spendToFillBase(r, rules, 'credit'))} 원 더 쓰면 차요. 같은 금액이면 공제율 높은 쪽이 유리합니다.`
+    }
     case 'extraRoom': {
       const labels = r.extraBuckets.map((b) => BUCKET_LABEL[b]).join('·')
-      return `기본한도가 찼습니다. 이제는 ${labels} 사용분만 추가로 공제돼요(${man(r.extraLimit - r.extra)} 원 여유).`
+      // 추가 대상 중 공제율이 가장 높은 구분 기준으로 '얼마 더 쓰면 추가한도가 차는지' (분석 리포트 A-1)
+      const best = [...r.extraBuckets].sort((a, b) => rules.rates[b] - rules.rates[a])[0]
+      const need = best ? spendToFillExtra(r, rules, best) : 0
+      const top = best ? r.extraBuckets.filter((b) => rules.rates[b] === rules.rates[best]).map((b) => BUCKET_LABEL[b]).join('·') : ''
+      return `기본한도가 찼습니다. 이제는 ${labels} 사용분만 추가로 공제돼요(${man(r.extraLimit - r.extra)} 원 여유)` +
+        (need > 0 ? ` — ${top}으로 약 ${man(need)} 원 더 쓰면 추가한도가 찹니다.` : '.')
     }
     case 'full':
       return '올해 카드 소득공제 한도를 모두 채웠습니다. 남은 기간은 공제와 관계없이 카드 혜택 기준으로 고르셔도 됩니다.'

@@ -49,6 +49,11 @@ export interface DeductionRules {
   extraLimit: ExtraLimitTier[]
   /** 문화체육 공제율을 적용받는 총급여 상한 (null = 상한 없음) */
   cultureMaxSalary: number | null
+  /**
+   * 대중교통을 40% 우대 없이 원래 결제수단 공제율(신용 15%·체크 30%)로 계산 — 2027년 사용분 정부 개편안(국회 미확정).
+   * 켜면 대중교통 사용액이 신용·체크로 옮겨가므로 추가한도 대상에서도 저절로 빠진다. 기준표 화면에서 켤 수 있다.
+   */
+  transitFollowsPayment?: boolean
 }
 
 const RATES_2025: Record<RatedBucket, number> = { credit: 0.15, debit: 0.3, culture: 0.3, market: 0.4, transit: 0.4 }
