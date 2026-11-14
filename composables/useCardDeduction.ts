@@ -223,6 +223,15 @@ function setOverride(txId: string, bucket: DeductionBucket | null) {
   else next[txId] = bucket
   state.value = { ...state.value, overrides: next }
 }
+/** 여러 거래를 한 번에 지정 — 묶음 처리용 (저장 한 번) */
+function setOverrides(txIds: readonly string[], bucket: DeductionBucket | null) {
+  const next = { ...state.value.overrides }
+  for (const id of txIds) {
+    if (bucket === null) delete next[id]
+    else next[id] = bucket
+  }
+  state.value = { ...state.value, overrides: next }
+}
 function dismissReview(txIds: readonly string[]) {
   const set = new Set(state.value.dismissedReview)
   for (const id of txIds) set.add(id)
@@ -242,21 +251,30 @@ function setPaymentMap(pm: string, bucket: DeductionBucket | 'default') {
 }
 
 /** 올해 거래가 있는 결제수단별 사용액·자동 구분 — 결제수단 매핑 화면과 '구분 미정' 안내용 */
+/** 결제수단 구분이 카드(신용·체크)이고 연결 카드 type이 하이브리드 — classifyTx와 같은 조건 */
+function isHybridPayment(pm: string, kind: string): boolean {
+  return (kind === '신용카드' || kind === '체크카드') && cardByPayment.value.get(pm)?.type === '하이브리드'
+}
+
 const paymentUsage = computed(() => {
   const tax = useTaxonomies()
-  const map = new Map<string, { pm: string; kind: string; amount: number; count: number; mapped: DeductionBucket | null }>()
+  const map = new Map<string, { pm: string; kind: string; hybrid: boolean; amount: number; count: number; mapped: DeductionBucket | null }>()
   for (const r of rows.value) {
     if (r.skipped || !r.cls) continue
     const pm = r.tx.paymentMethod
-    if (!map.has(pm)) map.set(pm, { pm, kind: tax.paymentKind(pm), amount: 0, count: 0, mapped: (state.value.paymentMap[pm] && state.value.paymentMap[pm] !== 'default' ? state.value.paymentMap[pm] : null) as DeductionBucket | null })
+    if (!map.has(pm)) map.set(pm, { pm, kind: tax.paymentKind(pm), hybrid: isHybridPayment(pm, tax.paymentKind(pm)), amount: 0, count: 0, mapped: (state.value.paymentMap[pm] && state.value.paymentMap[pm] !== 'default' ? state.value.paymentMap[pm] : null) as DeductionBucket | null })
     const e = map.get(pm)!
     e.amount += r.amount
     e.count++
   }
   return [...map.values()].sort((a, b) => b.amount - a.amount)
 })
-/** 구분이 '기타'(간편결제·페이 등)인데 아직 매핑하지 않은 결제수단 — 이 사용액은 공제 계산에서 빠져 있다 */
-const unmappedPayments = computed(() => paymentUsage.value.filter((p) => p.kind === '기타' && !p.mapped))
+/**
+ * 공제 구분을 사람이 한 번 정해야 하는 결제수단 (아직 매핑 안 함)
+ *  - 구분 '기타'(간편결제·페이 등): 사용액이 공제 계산에서 빠져 있다
+ *  - 하이브리드 카드: 결제수단 구분(신용/체크)대로 잠정 계산 중 — 거래마다 묻지 않고 여기서 한 번 정한다
+ */
+const unmappedPayments = computed(() => paymentUsage.value.filter((p) => (p.kind === '기타' || p.hybrid) && !p.mapped))
 
 function setRulesOverride(y: number, patch: Record<string, unknown> | null) {
   const next = { ...state.value.rulesOverride }
@@ -278,6 +296,7 @@ export function useCardDeduction() {
     unattributed,
     reviewRows,
     setOverride,
+    setOverrides,
     dismissReview,
     setCategoryMap,
     setPaymentMap,

@@ -8,6 +8,7 @@ import { computed } from 'vue'
 import { useCards } from '~/composables/useCards'
 import type { OwnerIssue } from '~/utils/cardOwner'
 import { useFamily } from '~/composables/useFamily'
+import { useTableSort } from '~/composables/useTableSort'
 
 const emit = defineEmits<{ (e: 'notify', kind: 'ok' | 'err', text: string): void }>()
 const cards = useCards()
@@ -17,6 +18,20 @@ const rows = computed(() =>
   cards.ownerIssues.value
     .map((issue) => ({ issue, card: cards.state.value.cards.find((c) => c.id === issue.cardId)! }))
     .filter((r) => r.card)
+)
+type Row = (typeof rows.value)[number]
+const KIND_ORDER: Record<OwnerIssue['kind'], number> = { orphan: 1, mismatch: 2, unset: 3 }
+/** 명의자 확인 표 정렬 — 기본: 급한 상태(삭제된 구성원 → 거래와 다름 → 명의자 없음) 순 */
+const sorter = useTableSort(
+  () => rows.value,
+  {
+    card: (r: Row) => r.card.name,
+    kind: (r: Row) => KIND_ORDER[r.issue.kind],
+    current: (r: Row) => nameOf(r.issue.currentOwnerId),
+    suggested: (r: Row) => (r.issue.suggestedOwnerId ? nameOf(r.issue.suggestedOwnerId) : null)
+  },
+  { key: 'kind', dir: 'asc' },
+  (a, b) => a.card.name.localeCompare(b.card.name, 'ko')
 )
 const nameOf = (id: string | null) => fam.members.value.find((m) => m.id === id)?.name ?? '—'
 
@@ -102,11 +117,14 @@ function applyAll() {
         <table class="w-full text-sm">
           <thead>
             <tr class="text-left text-xs text-slate-500 border-b border-slate-200">
-              <th class="py-1.5 pr-3">카드</th><th class="py-1.5 pr-3">상태</th><th class="py-1.5 pr-3">내용</th><th class="py-1.5 text-right">명의자 지정</th>
+              <SortTh :sorter="sorter" k="card" label="카드" class="py-1.5 pr-3" />
+              <SortTh :sorter="sorter" k="kind" label="상태" class="py-1.5 pr-3" />
+              <SortTh :sorter="sorter" k="current" label="지금 명의자 · 내용" class="py-1.5 pr-3" />
+              <SortTh :sorter="sorter" k="suggested" label="명의자 지정(추천)" align="right" class="py-1.5" />
             </tr>
           </thead>
           <tbody>
-            <tr v-for="r in rows" :key="r.card.id" class="border-b border-slate-100 align-top">
+            <tr v-for="r in sorter.sorted.value" :key="r.card.id" class="border-b border-slate-100 align-top">
               <td class="py-2 pr-3">
                 <div class="font-semibold text-slate-800">{{ r.card.name }}</div>
                 <div class="text-[11px] text-slate-400">{{ (r.card.linkedPaymentMethods ?? []).join(', ') || '결제수단 미연결' }}</div>

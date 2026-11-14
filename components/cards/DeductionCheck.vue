@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // 데이터 점검 — '카드 공제 구분' (설계 §4-5 데이터 점검 연동).
-// 구분을 정하지 않은 간편결제와 자동 판정이 애매한 거래를 모아 보여 준다. 수정 화면은 카드 > 소득공제의 구분 점검과 같다.
+// 공제 구분을 정해야 하는 결제수단(간편결제·하이브리드 카드)과 자동 판정이 애매한 거래를 모아 보여 준다. 수정 화면은 카드 > 소득공제의 구분 점검과 같다.
 import { useCardDeduction } from '~/composables/useCardDeduction'
 import { formatGrouped } from '~/utils/format'
 
@@ -26,8 +26,8 @@ const won = (n: number) => formatGrouped(Math.round(n), true)
 
     <div v-if="d.unmappedPayments.value.length" class="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900 flex items-center gap-2 flex-wrap">
       <span class="flex-1 min-w-[14rem]">
-        공제 구분을 정하지 않은 간편결제·기타 결제수단 <b>{{ d.unmappedPayments.value.length }}개</b>
-        ({{ won(d.unmappedPayments.value.reduce((n, p) => n + p.amount, 0)) }}원) — 계산에서 빠져 있어요.
+        공제 구분을 정해야 하는 결제수단 <b>{{ d.unmappedPayments.value.length }}개</b>
+        ({{ won(d.unmappedPayments.value.reduce((n, p) => n + p.amount, 0)) }}원) — 간편결제는 계산에서 빠져 있고, 하이브리드 카드는 잠정 계산 중이에요.
       </span>
       <NuxtLink to="/cards?tab=deduction&view=rules" class="px-2 py-1 rounded border border-amber-300 bg-white text-xs">구분 정하기</NuxtLink>
     </div>

@@ -103,15 +103,17 @@ function basePaymentBucket(t: DedTx, ctx: ClassifyContext): { bucket: DeductionB
     }
     return { bucket: 'excluded', reason: '상품권·포인트 사용 — 공제 대상인지 확인', review: true, source: 'prepaid' }
   }
-  const cardType = ctx.cardTypeOf?.(t.paymentMethod)
-  if (cardType === '하이브리드') {
-    return { bucket: 'credit', reason: '하이브리드 카드 — 체크 결제분이면 바꿔 주세요', review: true, source: 'payment' }
-  }
   const mapped = ctx.paymentMap?.[t.paymentMethod]
   if (mapped && mapped !== 'default') {
     return { bucket: mapped, reason: `결제수단 ‘${t.paymentMethod}’ 지정`, review: false, source: 'payment' }
   }
   const kind = ctx.paymentKind(t.paymentMethod)
+  // 하이브리드는 결제수단 구분이 카드(신용·체크)일 때만 본다 — 카드 페이지처럼 결제수단 설정이 우선이고 카드 type은 보조다.
+  // (카드 목록에 통장·페이가 type '하이브리드'로 들어 있으면 그 거래 전부가 확인 필요로 쏟아졌다 — 실데이터 1,678건)
+  // 체크 결제분인지는 거래마다 알 수 없으므로 거래별 확인 대신 결제수단 매핑에서 한 번 정한다(useCardDeduction.unmappedPayments).
+  if ((kind === '신용카드' || kind === '체크카드') && ctx.cardTypeOf?.(t.paymentMethod) === '하이브리드') {
+    return { bucket: kind === '체크카드' ? 'debit' : 'credit', reason: '하이브리드 카드 — 기준표 > 결제수단 매핑에서 정해 주세요', review: false, source: 'payment' }
+  }
   if (kind === '신용카드') return { bucket: 'credit', reason: '결제수단 신용카드', review: false, source: 'payment' }
   if (kind === '체크카드') return { bucket: 'debit', reason: '결제수단 체크카드', review: false, source: 'payment' }
   if (kind === '계좌') return { bucket: 'none', reason: '계좌 결제(현금영수증 받았으면 체크·현금으로)', review: false, source: 'payment' }
@@ -147,35 +149,41 @@ export function classifyTx(t: DedTx, ctx: ClassifyContext, override?: DeductionB
     }
   }
 
+  // 확인 필요(review)는 **사람이 봐야 결론이 나는 것만** 켠다. 상호·표기만으로 분명한 판정(해외 국가 코드, 영화관·서점 상호,
+  // 택시·항공, 통행료, 철도·지하철 상호)은 자동으로 확정한다 — 예전엔 키워드에 걸린 건 모두 확인 필요라 실데이터 38건 중
+  // 34건이 뻔한 판정이었다. 틀렸으면 구분 점검의 ‘전체’에서 고칠 수 있다.
   const text = `${t.description ?? ''} ${t.note ?? ''}`
   const overseas = (t.description ?? '').match(KEYWORDS.overseas)
   if (overseas) {
-    return { bucket: 'excluded', source: 'keyword', reason: `해외 가맹점으로 보임(‘${overseas[1]}’) — 공제 대상 아님`, review: true }
+    return { bucket: 'excluded', source: 'keyword', reason: `해외 가맹점(‘${overseas[1]}’) — 공제 대상 아님`, review: false }
   }
   if (KEYWORDS.excluded.test(text) || KEYWORDS.car.test(text)) {
+    // 상호에 섞여 들어갈 수 있는 낱말(보험·기부·해외 등)이라 사람이 확인
     const kw = text.match(KEYWORDS.excluded)?.[0] ?? text.match(KEYWORDS.car)?.[0]
     return { bucket: 'excluded', source: 'keyword', reason: `키워드 ‘${kw}’ — 공제 제외 항목으로 보임`, review: true }
   }
   if (KEYWORDS.toll.test(text)) {
-    return { bucket: 'excluded', source: 'keyword', reason: `키워드 ‘${text.match(KEYWORDS.toll)![0]}’ — 통행료는 공제 제외`, review: true }
+    return { bucket: 'excluded', source: 'keyword', reason: `${text.match(KEYWORDS.toll)![0]} — 통행료는 공제 제외`, review: false }
   }
   if (KEYWORDS.charge.test(text)) {
+    // 페이 충전인지 매장 결제인지는 내용만으로 알 수 없다
     return { bucket: 'excluded', source: 'keyword', reason: '키워드 ‘충전’ — 충전금은 쓸 때 잡힘', review: true }
   }
   if (KEYWORDS.notTransit.test(text)) {
     if (out.bucket === 'transit') {
-      return { ...base, source: 'keyword', reason: `키워드 ‘${text.match(KEYWORDS.notTransit)![0]}’ — 대중교통 아님`, review: true }
+      return { ...base, source: 'keyword', reason: `${text.match(KEYWORDS.notTransit)![0]} — 대중교통 아님`, review: false }
     }
     return out
   }
   if (KEYWORDS.transit.test(text) && out.bucket !== 'transit' && out.bucket !== 'excluded') {
-    return { bucket: 'transit', source: 'keyword', reason: `키워드 ‘${text.match(KEYWORDS.transit)![0]}’`, review: true }
+    return { bucket: 'transit', source: 'keyword', reason: `${text.match(KEYWORDS.transit)![0]} — 대중교통`, review: false }
   }
   if (out.bucket === 'credit' || out.bucket === 'debit') {
     const strong = text.match(KEYWORDS.culture)
+    if (strong) return { bucket: 'culture', fallback, source: 'keyword', reason: `${strong[0]} — 문화체육`, review: false }
+    // 서점·헬스 같은 일반 낱말은 강습비·카페 등이 섞일 수 있어 확인
     const weak = CULTURE_HINT_CATEGORY.test(t.category) ? text.match(KEYWORDS.cultureWeak) : null
-    const kw = strong?.[0] ?? weak?.[0]
-    if (kw) return { bucket: 'culture', fallback, source: 'keyword', reason: `키워드 ‘${kw}’`, review: true }
+    if (weak) return { bucket: 'culture', fallback, source: 'keyword', reason: `키워드 ‘${weak[0]}’ — 문화체육으로 보임`, review: true }
   }
   return out
 }

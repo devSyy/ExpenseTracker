@@ -6,6 +6,7 @@ import { useFamily } from '~/composables/useFamily'
 import { spendToFillBase, type DeductionResult } from '~/utils/cardDeduction'
 import { BUCKET_LABEL, RATED_BUCKETS, type RatedBucket } from '~/utils/deductionRules'
 import { formatGrouped } from '~/utils/format'
+import { useTableSort } from '~/composables/useTableSort'
 
 const emit = defineEmits<{ (e: 'view', v: 'review' | 'rules'): void }>()
 const d = useCardDeduction()
@@ -34,6 +35,26 @@ const res = computed<DeductionResult | null>(() => {
 const BUCKET_COLOR: Record<RatedBucket, string> = {
   credit: '#3b82f6', debit: '#10b981', culture: '#a855f7', market: '#f59e0b', transit: '#06b6d4'
 }
+// 구분별 사용액 표 정렬 — 기본: 공제율 낮은 구분부터(문턱을 채우는 순서)
+const bucketSorter = useTableSort(
+  () => RATED_BUCKETS.map((b, i) => ({ b, i })),
+  {
+    bucket: (r: { b: RatedBucket; i: number }) => r.i,
+    rate: (r: { b: RatedBucket; i: number }) => d.rules.value.rates[r.b],
+    usage: (r: { b: RatedBucket; i: number }) => res.value?.usage[r.b] ?? 0,
+    filled: (r: { b: RatedBucket; i: number }) => res.value?.filled[r.b] ?? 0
+  },
+  { key: 'bucket', dir: 'asc' }
+)
+// 합산된 사용액 표 정렬 — 기본: 금액 큰순
+const contribSorter = useTableSort(
+  () => cur.value?.contributors ?? [],
+  {
+    name: (c: { memberId: string; amount: number }) => nameOf(c.memberId),
+    amount: (c: { memberId: string; amount: number }) => c.amount
+  },
+  { key: 'amount', dir: 'desc' }
+)
 const RATE_TEXT = computed(() => (b: RatedBucket) => `${Math.round(d.rules.value.rates[b] * 100)}%`)
 
 const barMax = computed(() => {
@@ -190,11 +211,18 @@ const chart = computed(() => {
             <div v-if="res.threshold > 0" class="absolute top-0 bottom-0 w-0.5 bg-slate-900" :style="{ left: (res.threshold / barMax * 100) + '%' }" title="문턱"></div>
           </div>
           <table class="mt-2 w-full text-xs">
+            <thead>
+              <tr class="text-slate-500 border-b border-slate-200">
+                <SortTh :sorter="bucketSorter" k="bucket" label="구분" class="py-1" />
+                <SortTh :sorter="bucketSorter" k="usage" label="사용액" align="right" class="py-1" />
+                <SortTh :sorter="bucketSorter" k="filled" label="문턱에 쓰인 금액" align="right" class="py-1 w-28" />
+              </tr>
+            </thead>
             <tbody>
-              <tr v-for="b in RATED_BUCKETS" :key="b" class="border-b border-slate-100">
+              <tr v-for="{ b } in bucketSorter.sorted.value" :key="b" class="border-b border-slate-100">
                 <td class="py-1"><span class="inline-block w-2 h-2 rounded-sm mr-1.5" :style="{ background: BUCKET_COLOR[b] }"></span>{{ BUCKET_LABEL[b] }} <span class="text-slate-400">{{ RATE_TEXT(b) }}</span></td>
                 <td class="py-1 text-right tabular-nums">{{ won(res.usage[b]) }}원</td>
-                <td class="py-1 text-right tabular-nums text-slate-400 w-28">문턱 {{ won(res.filled[b]) }}</td>
+                <td class="py-1 text-right tabular-nums text-slate-400 w-28">{{ won(res.filled[b]) }}</td>
               </tr>
             </tbody>
           </table>
@@ -218,8 +246,15 @@ const chart = computed(() => {
         <div v-if="cur.contributors.length">
           <div class="text-xs text-slate-600 mb-1">{{ cur.name }}에게 합산된 사용액</div>
           <table class="w-full text-xs">
+            <thead>
+              <tr class="text-slate-500 border-b border-slate-200">
+                <SortTh :sorter="contribSorter" k="name" label="구성원" class="py-1" />
+                <SortTh :sorter="contribSorter" k="amount" label="사용액" align="right" class="py-1" />
+                <th class="py-1 w-16 text-right font-medium">비중</th>
+              </tr>
+            </thead>
             <tbody>
-              <tr v-for="c in cur.contributors" :key="c.memberId" class="border-b border-slate-100">
+              <tr v-for="c in contribSorter.sorted.value" :key="c.memberId" class="border-b border-slate-100">
                 <td class="py-1">{{ nameOf(c.memberId) }}</td>
                 <td class="py-1 text-right tabular-nums">{{ won(c.amount) }}원</td>
                 <td class="py-1 text-right tabular-nums text-slate-400 w-16">{{ res.totalUsage > 0 && mode === 'actual' ? Math.round(c.amount / cur.actual.totalUsage * 100) + '%' : '' }}</td>
@@ -237,14 +272,14 @@ const chart = computed(() => {
       </div>
       <div v-if="d.unmappedPayments.value.length" class="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900 flex items-center gap-2 flex-wrap">
         <span class="flex-1 min-w-[14rem]">
-          공제 구분을 정하지 않은 간편결제·기타 결제수단 <b>{{ d.unmappedPayments.value.length }}개</b>
-          ({{ won(d.unmappedPayments.value.reduce((n, p) => n + p.amount, 0)) }}원) — 이 사용액은 계산에서 빠져 있어요.
+          공제 구분을 정해야 하는 결제수단 <b>{{ d.unmappedPayments.value.length }}개</b>
+          ({{ won(d.unmappedPayments.value.reduce((n, p) => n + p.amount, 0)) }}원) — 간편결제는 계산에서 빠져 있고, 하이브리드 카드는 결제수단 구분대로 잠정 계산 중이에요.
           <span class="text-amber-700">{{ d.unmappedPayments.value.slice(0, 3).map((p) => p.pm).join(', ') }}{{ d.unmappedPayments.value.length > 3 ? ' 외' : '' }}</span>
         </span>
         <button type="button" class="px-2 py-1 rounded border border-amber-300 bg-white text-xs" @click="emit('view', 'rules')">구분 정하기</button>
       </div>
       <div v-if="d.reviewRows.value.length" class="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-700 flex items-center gap-2 flex-wrap">
-        <span class="flex-1">자동 판정이 애매한 거래 <b>{{ d.reviewRows.value.length }}건</b> — 택시·보험·상품권·하이브리드 카드 등</span>
+        <span class="flex-1">자동 판정이 애매한 거래 <b>{{ d.reviewRows.value.length }}건</b> — 보험·충전·상품권 결제 등 상호만으로 판단하기 어려운 것</span>
         <button type="button" class="px-2 py-1 rounded border border-slate-300 bg-white text-xs" @click="emit('view', 'review')">확인하기</button>
       </div>
       <p class="text-[11px] text-slate-400 leading-relaxed">

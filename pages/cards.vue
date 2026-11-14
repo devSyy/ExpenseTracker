@@ -9,6 +9,8 @@ import { useCards, type CardItem, type CardBenefitTier } from '~/composables/use
 import { PAYMENT_KINDS, PAYMENT_KIND_COLORS, type PaymentKind } from '~/utils/types'
 import { withBackupHint } from '~/utils/backupHint'
 import { onTxRow, TX_ROW_ATTRS } from '~/composables/useOpenTx'
+import { useTableSort } from '~/composables/useTableSort'
+import { sortRows } from '~/utils/tableSort'
 import { useFamily, type FamilyMember } from '~/composables/useFamily'
 
 useHead({ title: '카드 관리 · 가계부' })
@@ -277,6 +279,11 @@ const memberTotals = computed(() => {
     return { member: m, cards: mine.length, spending, ratio: total > 0 ? spending / total : 0 }
   })
 })
+/** 구성원별 합계 정렬 — 가족 페이지 순서 / 사용금액 많은순 */
+const memberTotalsSort = ref<'member' | 'spend'>('member')
+const sortedMemberTotals = computed(() =>
+  memberTotalsSort.value === 'spend' ? sortRows(memberTotals.value, (t) => t.spending, 'desc') : memberTotals.value
+)
 const kindChips = computed(() => [
   { value: 'all' as KindFilter, label: '전체', color: '#0f172a' },
   ...PAYMENT_KINDS.map((k) => ({ value: k as KindFilter, label: k as string, color: PAYMENT_KIND_COLORS[k] }))
@@ -311,6 +318,40 @@ const sortedDetails = computed(() => {
   }
 })
 
+// ── 혜택 달성 현황 정렬 (기본: 보유 카드 정렬을 따름) ──
+type BenefitSort = 'grid' | 'ratio' | 'next' | 'value' | 'name'
+const BENEFIT_SORTS: { value: BenefitSort; label: string }[] = [
+  { value: 'grid', label: '보유 카드 정렬 따름' },
+  { value: 'ratio', label: '달성률 높은순' },
+  { value: 'next', label: '다음 혜택까지 적게 남은순' },
+  { value: 'value', label: '달성 혜택 가치 큰순' },
+  { value: 'name', label: '이름순' }
+]
+const benefitSort = ref<BenefitSort>('grid')
+const achievedValueOf = (d: (typeof sortedDetails.value)[number]) =>
+  d.achievements.reduce((n, a) => n + (a.achieved && Number.isFinite(a.tier.benefitValue) ? Number(a.tier.benefitValue) || 0 : 0), 0)
+const benefitDetails = computed(() => {
+  const list = sortedDetails.value
+  switch (benefitSort.value) {
+    case 'ratio': return sortRows(list, (d) => d.achievedRatio, 'desc')
+    // 다음 단계가 없는(모두 달성·혜택 없음) 카드는 맨 아래
+    case 'next': return sortRows(list, (d) => (d.nextTier ? d.remainingToNext : null), 'asc')
+    case 'value': return sortRows(list, achievedValueOf, 'desc')
+    case 'name': return sortRows(list, (d) => d.card.name, 'asc')
+    default: return list
+  }
+})
+
+// ── 카드별 사용금액 차트 정렬 ──
+type ChartSort = 'spend-desc' | 'spend-asc' | 'name' | 'grid'
+const CHART_SORTS: { value: ChartSort; label: string }[] = [
+  { value: 'spend-desc', label: '사용금액 많은순' },
+  { value: 'spend-asc', label: '사용금액 적은순' },
+  { value: 'name', label: '이름순' },
+  { value: 'grid', label: '보유 카드 정렬 따름' }
+]
+const chartSort = ref<ChartSort>('spend-desc')
+
 // ── 사용내역 (선택한 카드) ──
 const selectedId = ref<string | null>(null)
 const selected = computed(() => {
@@ -322,37 +363,33 @@ const usageSearch = ref('')
 const showExcluded = ref(true)
 const PAGE = 30
 const usageLimit = ref(PAGE)
-type UsageSort = 'date-desc' | 'date-asc' | 'amount-desc' | 'amount-asc'
-const usageSort = ref<UsageSort>('date-desc')
-watch([selectedId, period, usageSearch, showExcluded, usageSort], () => { usageLimit.value = PAGE })
-/** 헤더 클릭: 같은 열이면 방향 토글, 다른 열이면 내림차순부터 */
-function toggleUsageSort(col: 'date' | 'amount') {
-  usageSort.value = usageSort.value === `${col}-desc` ? `${col}-asc` : `${col}-desc`
-}
-function sortMark(col: 'date' | 'amount'): string {
-  if (!usageSort.value.startsWith(col)) return '↕'
-  return usageSort.value.endsWith('desc') ? '↓' : '↑'
-}
-
-const usageRows = computed(() => {
+const usageFiltered = computed(() => {
   const u = usage.value
   if (!u) return []
   const q = usageSearch.value.trim().toLowerCase()
-  const list = u.rows.filter((r) => {
+  return u.rows.filter((r) => {
     if (!showExcluded.value && !r.counted) return false
     if (q && !`${r.tx.description} ${r.tx.category}`.toLowerCase().includes(q)) return false
     return true
   })
-  const time = (r: { tx: { date: unknown } }) => new Date(r.tx.date as string).getTime()
-  const amt = (r: { tx: { amount: number } }) => Number(r.tx.amount) || 0
-  // 동점이면 최신 거래가 위로 (원본 rows가 이미 최신순이라 안정 정렬로 유지됨)
-  switch (usageSort.value) {
-    case 'date-asc': return list.sort((a, b) => time(a) - time(b))
-    case 'amount-desc': return list.sort((a, b) => amt(b) - amt(a) || time(b) - time(a))
-    case 'amount-asc': return list.sort((a, b) => amt(a) - amt(b) || time(b) - time(a))
-    default: return list.sort((a, b) => time(b) - time(a))
-  }
 })
+type UsageRow = (typeof usageFiltered.value)[number]
+const usageTime = (r: UsageRow) => new Date(r.tx.date as unknown as string).getTime()
+/** 사용내역 표 정렬 — 머리글 클릭. 동점이면 최신 거래가 위로 */
+const usageSorter = useTableSort(
+  () => usageFiltered.value,
+  {
+    date: (r: UsageRow) => usageTime(r),
+    desc: (r: UsageRow) => r.tx.description,
+    category: (r: UsageRow) => r.tx.category,
+    payment: (r: UsageRow) => r.tx.paymentMethod,
+    amount: (r: UsageRow) => Number(r.tx.amount) || 0
+  },
+  { key: 'date', dir: 'desc' },
+  (a, b) => usageTime(b) - usageTime(a)
+)
+const usageRows = usageSorter.sorted
+watch([selectedId, period, usageSearch, showExcluded, usageSorter.key, usageSorter.dir], () => { usageLimit.value = PAGE })
 const maxMonth = computed(() => Math.max(1, ...(usage.value?.byMonth ?? []).map((m) => m.amount)))
 
 function fmtDate(v: unknown): string {
@@ -382,7 +419,9 @@ function pctText(p: number): string {
 // ── 차트: 카드별 사용금액 (수평 바) ──
 // d.spending(계산된 사용금액)을 사용해 대시보드 데이터에 따라 자동 갱신.
 const spendingChartData = computed(() => {
-  const sorted = filteredDetails.value.slice().sort((a, b) => b.spending - a.spending)
+  const sorted = chartSort.value === 'grid' ? sortedDetails.value
+    : chartSort.value === 'name' ? sortRows(filteredDetails.value, (d) => d.card.name, 'asc')
+    : sortRows(filteredDetails.value, (d) => d.spending, chartSort.value === 'spend-asc' ? 'asc' : 'desc')
   return {
     labels: sorted.map((d) => d.card.name),
     datasets: [
@@ -557,7 +596,7 @@ function lightenColor(hex: string, amount = 30): string {
       <div class="flex-1 min-w-[240px]">
         <b>카드에 연결되지 않은 결제수단 {{ unlinkedPaymentMethods.length }}개</b> — 이 결제수단의 거래는 카드 실적에 잡히지 않습니다.
         <div class="mt-1.5 flex flex-wrap gap-1.5">
-          <span v-for="pm in unlinkedPaymentMethods" :key="pm" class="px-2 py-0.5 rounded-full bg-white border border-amber-200">{{ pm }}</span>
+          <span v-for="pm in [...unlinkedPaymentMethods].sort((a, b) => a.localeCompare(b, 'ko'))" :key="pm" class="px-2 py-0.5 rounded-full bg-white border border-amber-200">{{ pm }}</span>
         </div>
       </div>
       <button type="button" class="btn-secondary text-xs px-3 py-1.5" @click="onAutoGenerate">⚡ 카드로 자동생성</button>
@@ -639,10 +678,16 @@ function lightenColor(hex: string, amount = 30): string {
           title="카드 명의자별로 묶은 합계예요. 대시보드·리포트의 구성원 구분은 거래를 올린 사람 기준이라, 공유 카드가 있으면 숫자가 다를 수 있어요."
           aria-label="카드 명의 기준 설명: 대시보드·리포트는 거래를 올린 사람 기준이라 공유 카드가 있으면 숫자가 다를 수 있어요"
         >ⓘ</span>
+        <button
+          type="button"
+          class="ml-2 text-[11px] text-slate-500 underline-offset-2 hover:underline"
+          :aria-label="`구성원별 합계 정렬: 지금 ${memberTotalsSort === 'member' ? '구성원순' : '사용금액순'}`"
+          @click="memberTotalsSort = memberTotalsSort === 'member' ? 'spend' : 'member'"
+        >정렬: {{ memberTotalsSort === 'member' ? '구성원순' : '사용금액 많은순' }} ⇅</button>
       </p>
       <div v-if="memberTotals.length" class="mb-3 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
         <button
-          v-for="t in memberTotals"
+          v-for="t in sortedMemberTotals"
           :key="t.member.id"
           type="button"
           class="text-left rounded-lg border border-slate-200 bg-white px-3 py-2 hover:border-slate-300 transition-colors"
@@ -950,11 +995,11 @@ function lightenColor(hex: string, amount = 30): string {
           <table class="w-full text-xs">
             <thead>
               <tr class="text-left text-slate-500 border-b border-slate-200">
-                <th class="py-2 px-1 w-24 font-medium"><button type="button" class="sort-th" @click="toggleUsageSort('date')">일자 <span :class="usageSort.startsWith('date') ? 'text-brand-600' : 'text-slate-300'">{{ sortMark('date') }}</span></button></th>
-                <th class="py-2 px-1 font-medium">내용</th>
-                <th class="py-2 px-1 w-28 font-medium">카테고리</th>
-                <th class="py-2 px-1 w-28 font-medium hidden md:table-cell">결제수단</th>
-                <th class="py-2 px-1 w-28 text-right font-medium"><button type="button" class="sort-th" @click="toggleUsageSort('amount')">금액 <span :class="usageSort.startsWith('amount') ? 'text-brand-600' : 'text-slate-300'">{{ sortMark('amount') }}</span></button></th>
+                <SortTh :sorter="usageSorter" k="date" label="일자" class="py-2 px-1 w-24" />
+                <SortTh :sorter="usageSorter" k="desc" label="내용" class="py-2 px-1" />
+                <SortTh :sorter="usageSorter" k="category" label="카테고리" class="py-2 px-1 w-28" />
+                <SortTh :sorter="usageSorter" k="payment" label="결제수단" class="py-2 px-1 w-28 hidden md:table-cell" />
+                <SortTh :sorter="usageSorter" k="amount" label="금액" align="right" class="py-2 px-1 w-28" />
               </tr>
             </thead>
             <tbody>
@@ -988,7 +1033,12 @@ function lightenColor(hex: string, amount = 30): string {
     <section v-if="state.cards.length > 0" class="card">
       <div class="flex items-center justify-between mb-2">
         <h3 class="font-semibold text-slate-900">카드별 사용금액</h3>
-        <span class="text-[11px] text-slate-400">단위: 만원</span>
+        <div class="flex items-center gap-2">
+          <select v-model="chartSort" class="form-input-sm" aria-label="카드별 사용금액 정렬">
+            <option v-for="o in CHART_SORTS" :key="o.value" :value="o.value">{{ o.label }}</option>
+          </select>
+          <span class="text-[11px] text-slate-400">단위: 만원</span>
+        </div>
       </div>
       <div :style="{ height: Math.max(180, filteredDetails.length * 38) + 'px' }">
         <Bar :data="spendingChartData" :options="spendingChartOptions" :plugins="[valueLabelsPlugin]" />
@@ -997,11 +1047,16 @@ function lightenColor(hex: string, amount = 30): string {
 
     <!-- 혜택 단계·달성률 -->
     <section v-if="state.cards.length > 0" class="card">
-      <h3 class="font-semibold text-slate-900 mb-3">혜택 달성 현황</h3>
+      <div class="flex items-center justify-between gap-2 flex-wrap mb-3">
+        <h3 class="font-semibold text-slate-900">혜택 달성 현황</h3>
+        <select v-model="benefitSort" class="form-input-sm" aria-label="혜택 달성 현황 정렬">
+          <option v-for="o in BENEFIT_SORTS" :key="o.value" :value="o.value">{{ o.label }}</option>
+        </select>
+      </div>
       <p class="text-xs text-slate-500 mb-4">각 카드의 금액별 혜택 단계와 현재 사용금액 기준 달성 여부입니다.</p>
 
       <div class="space-y-5">
-        <div v-for="d in sortedDetails" :key="d.card.id" class="border-b border-slate-100 pb-5 last:border-b-0 last:pb-0">
+        <div v-for="d in benefitDetails" :key="d.card.id" class="border-b border-slate-100 pb-5 last:border-b-0 last:pb-0">
           <header class="flex items-center justify-between mb-3 flex-wrap gap-2">
             <div class="flex items-center gap-2">
               <span class="inline-block w-3 h-3 rounded-sm" :style="{ background: d.color }"></span>
@@ -1161,8 +1216,6 @@ function lightenColor(hex: string, amount = 30): string {
   background: linear-gradient(135deg, #f5deb3 0%, #d4af37 100%);
   box-shadow: inset 0 0 0 1px rgba(0,0,0,0.15);
 }
-.sort-th { font-weight: 500; cursor: pointer; user-select: none; }
-.sort-th:hover { color: rgb(15 23 42); }
 .pm-chip:disabled { opacity: 0.4; cursor: not-allowed; }
 .card-action {
   width: 22px;

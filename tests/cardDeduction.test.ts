@@ -111,7 +111,8 @@ test('classifyTx: 결제수단 구분이 기본', () => {
   assert.equal(classifyTx(tx({ paymentMethod: '우리통장', category: '전통시장' }), ctx).bucket, 'none')
   const h = classifyTx(tx({ paymentMethod: '하이' }), ctx)
   assert.equal(h.bucket, 'credit')
-  assert.equal(h.review, true)
+  assert.equal(h.review, false) // 거래별이 아니라 결제수단 매핑에서 한 번 정한다
+  assert.match(h.reason, /하이브리드/)
 })
 
 test('classifyTx: 선불 자산 — 지역화폐 30%, 상품권은 제외(확인 필요)', () => {
@@ -126,7 +127,7 @@ test('classifyTx: 카테고리 덮어쓰기와 키워드 보정', () => {
   assert.equal(classifyTx(tx({ category: '교통', description: '서울버스' }), ctx).bucket, 'transit')
   const taxi = classifyTx(tx({ category: '교통', description: '카카오T 택시' }), ctx)
   assert.equal(taxi.bucket, 'credit')
-  assert.equal(taxi.review, true)
+  assert.equal(taxi.review, false) // 택시는 분명 — 확인 필요 아님
   assert.equal(classifyTx(tx({ category: '교통', description: '하이패스 충전' }), ctx).bucket, 'excluded')
   assert.equal(classifyTx(tx({ category: '통신비', description: 'SKT' }), ctx).bucket, 'excluded')
   assert.equal(classifyTx(tx({ category: '식비', description: '삼성화재 보험료' }), ctx).bucket, 'excluded')
@@ -229,7 +230,7 @@ test('classifyTx: 해외 판정은 내용 끝의 국가 코드만 (E-6), 교통�
   for (const d of ['대한항공', 'KOREAN AIR', '진에어', '쏘카', '지쿠터 킥보드', '따릉이']) {
     const c = classifyTx(tx({ description: d, category: '교통' }), ctx)
     assert.equal(c.bucket, 'credit', d)
-    assert.equal(c.review, true, d)
+    assert.equal(c.review, false, d)
   }
   assert.equal(classifyTx(tx({ description: '서울소재인천공항리무진버스', category: '교통' }), ctx).bucket, 'transit')
 })
@@ -254,7 +255,7 @@ test('classifyTx: 실데이터 오판 사례 — 가게 이름의 버스·서점
   assert.equal(classifyTx(tx({ description: '동네서점', category: '문화/여가' }), ctx).bucket, 'culture')
   const abroad = classifyTx(tx({ description: 'GREENCAB               Tokyo         JPN', category: '교통' }), ctx)
   assert.equal(abroad.bucket, 'excluded')
-  assert.equal(abroad.review, true)
+  assert.equal(abroad.review, false)
 })
 
 test('classifyTx: 간편결제(구분 기타)는 결제수단 매핑으로 정한다', () => {
@@ -270,4 +271,35 @@ test('classifyTx: 수동 지정 none(카드 결제 아님)은 공제 계산에�
   const c = classifyTx(tx({}), ctx, 'none')
   assert.equal(c.bucket, 'none')
   assert.equal(c.source, 'override')
+})
+
+test('classifyTx: 확인 필요는 사람이 봐야 하는 것만 — 분명한 상호·표기는 자동 확정', () => {
+  const sure = [
+    tx({ description: '롯데시네마 합정_온라인 티켓', category: '문화/여가' }),
+    tx({ description: 'GREENCAB   Tokyo   JPN', category: '교통' }),
+    tx({ description: '카카오T일반택시', category: '교통' }),
+    tx({ description: '한국철도공사', category: '생활' }),
+    tx({ description: '하이패스 통행료', category: '교통' })
+  ]
+  for (const t of sure) assert.equal(classifyTx(t, ctx).review, false, t.description)
+  const unsure = [
+    tx({ description: '동네서점', category: '문화/여가' }), // 일반 낱말
+    tx({ description: '삼성화재 보험료' }), // 상호에 섞일 수 있는 제외 낱말
+    tx({ description: '스타벅스_충전', category: '카페/간식' })
+  ]
+  for (const t of unsure) assert.equal(classifyTx(t, ctx).review, true, t.description)
+})
+
+test('classifyTx: 카드 type이 하이브리드여도 결제수단 구분이 계좌·기타면 카드로 보지 않는다 (실데이터 1,678건)', () => {
+  const c2: ClassifyContext = {
+    paymentKind: (pm) => ({ 생활통장: '계좌', 네이버페이: '기타', 진짜하이: '체크카드' } as Record<string, string>)[pm],
+    cardTypeOf: () => '하이브리드'
+  }
+  assert.equal(classifyTx(tx({ paymentMethod: '생활통장' }), c2).bucket, 'none')
+  assert.equal(classifyTx(tx({ paymentMethod: '네이버페이' }), c2).bucket, 'none')
+  const real = classifyTx(tx({ paymentMethod: '진짜하이' }), c2)
+  assert.equal(real.bucket, 'debit')
+  assert.equal(real.review, false)
+  // 결제수단 매핑이 하이브리드 판정보다 먼저
+  assert.equal(classifyTx(tx({ paymentMethod: '진짜하이' }), { ...c2, paymentMap: { 진짜하이: 'credit' } }).bucket, 'credit')
 })

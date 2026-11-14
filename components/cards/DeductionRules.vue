@@ -1,7 +1,9 @@
 <script setup lang="ts">
 // 카드 소득공제 — 기준표 + 카테고리 매핑 (설계 §4-6, §10 5·10단계).
 // 앱에 내장한 연도 값을 기본으로 보여 주고, 사용자가 고친 칸만 저장한다.
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
+import { useTableSort } from '~/composables/useTableSort'
+import { sortRows } from '~/utils/tableSort'
 import { useCardDeduction } from '~/composables/useCardDeduction'
 import { useTaxonomies } from '~/composables/useTaxonomies'
 import { DEFAULT_CATEGORY_MAP, CULTURE_CATEGORY } from '~/utils/cardDeduction'
@@ -68,7 +70,30 @@ const MAP_TEXT = (c: DeductionBucket | 'default', category: string) => {
   return '기본: 결제수단대로'
 }
 // 지출 계산 제외 카테고리(입출금·카드대금·환불 등)는 공제 계산에도 안 들어가므로 뺀다
-const expenseCategories = computed(() => tax.categories.value.filter((c) => tax.categoryType(c.name) === '지출' && !c.hidden && !tax.isExcludedCategory(c.name)).map((c) => c.name))
+const expenseCategoryList = computed(() => tax.categories.value.filter((c) => tax.categoryType(c.name) === '지출' && !c.hidden && !tax.isExcludedCategory(c.name)).map((c) => c.name))
+/** 카테고리 매핑 정렬 — 설정 순서 / 이름순 / 직접 바꾼 것 먼저 */
+const categorySort = ref<'setting' | 'name' | 'changed'>('setting')
+const expenseCategories = computed(() => {
+  const list = expenseCategoryList.value
+  if (categorySort.value === 'name') return sortRows(list, (c) => c, 'asc')
+  if (categorySort.value === 'changed') return sortRows(list, (c) => (d.state.value.categoryMap[c] ? 0 : 1), 'asc')
+  return list
+})
+
+// 결제수단 매핑 표 정렬 — 기본: 사용액 큰순
+type PayRow = (typeof d.paymentUsage.value)[number]
+const BUCKET_ORDER: Record<string, number> = { credit: 1, debit: 2, culture: 3, market: 4, transit: 5, excluded: 6, none: 7 }
+const paySorter = useTableSort(
+  () => d.paymentUsage.value,
+  {
+    pm: (p: PayRow) => p.pm,
+    kind: (p: PayRow) => (p.hybrid ? `${p.kind} 하이브리드` : p.kind),
+    amount: (p: PayRow) => p.amount,
+    // 정해야 하는데 안 정한 것(미정)이 먼저 오도록
+    bucket: (p: PayRow) => (p.mapped ? BUCKET_ORDER[p.mapped] ?? 9 : (p.kind === '기타' || p.hybrid) ? 0 : 8)
+  },
+  { key: 'amount', dir: 'desc' }
+)
 /** 'none' = 내장 매핑을 끄고 결제수단 구분대로 (예: 통신비를 공제 대상으로) */
 function setMap(category: string, v: string) {
   d.setCategoryMap(category, v as DeductionBucket | 'default')
@@ -133,13 +158,16 @@ function setMap(category: string, v: string) {
         <table class="w-full text-xs">
           <thead>
             <tr class="text-left text-slate-500 border-b border-slate-200">
-              <th class="py-1.5 pr-2">결제수단</th><th class="py-1.5 pr-2">설정 구분</th><th class="py-1.5 pr-2 text-right">{{ d.year.value }}년 사용액</th><th class="py-1.5">공제 구분</th>
+              <SortTh :sorter="paySorter" k="pm" label="결제수단" class="py-1.5 pr-2" />
+              <SortTh :sorter="paySorter" k="kind" label="설정 구분" class="py-1.5 pr-2" />
+              <SortTh :sorter="paySorter" k="amount" :label="`${d.year.value}년 사용액`" align="right" class="py-1.5 pr-2" />
+              <SortTh :sorter="paySorter" k="bucket" label="공제 구분" class="py-1.5" />
             </tr>
           </thead>
           <tbody>
-            <tr v-for="p in d.paymentUsage.value" :key="p.pm" class="border-b border-slate-100" :class="p.kind === '기타' && !p.mapped ? 'bg-amber-50/60' : ''">
+            <tr v-for="p in paySorter.sorted.value" :key="p.pm" class="border-b border-slate-100" :class="(p.kind === '기타' || p.hybrid) && !p.mapped ? 'bg-amber-50/60' : ''">
               <td class="py-1 pr-2">{{ p.pm }}</td>
-              <td class="py-1 pr-2 text-slate-500">{{ p.kind }}</td>
+              <td class="py-1 pr-2 text-slate-500">{{ p.kind }}<span v-if="p.hybrid" class="ml-1 text-amber-700">· 하이브리드 카드</span></td>
               <td class="py-1 pr-2 text-right tabular-nums">{{ Math.round(p.amount).toLocaleString() }}원 <span class="text-slate-400">({{ p.count }}건)</span></td>
               <td class="py-1">
                 <select
@@ -148,7 +176,7 @@ function setMap(category: string, v: string) {
                   :aria-label="`${p.pm} 공제 구분`"
                   @change="d.setPaymentMap(p.pm, ($event.target as HTMLSelectElement).value as DeductionBucket | 'default')"
                 >
-                  <option value="default">{{ p.kind === '신용카드' ? '기본: 신용카드 15%' : p.kind === '체크카드' ? '기본: 체크·현금 30%' : p.kind === '계좌' ? '기본: 카드 결제 아님' : '미정 (계산에서 빠짐)' }}</option>
+                  <option value="default">{{ p.hybrid ? '미정 (잠정: ' + (p.kind === '체크카드' ? '체크 30%' : '신용 15%') + ')' : p.kind === '신용카드' ? '기본: 신용카드 15%' : p.kind === '체크카드' ? '기본: 체크·현금 30%' : p.kind === '계좌' ? '기본: 카드 결제 아님' : '미정 (계산에서 빠짐)' }}</option>
                   <option value="credit">신용카드 15%</option>
                   <option value="debit">체크·현금·선불 30%</option>
                   <option value="excluded">공제 제외</option>
@@ -162,7 +190,14 @@ function setMap(category: string, v: string) {
     </section>
 
     <section>
-      <h4 class="text-sm font-semibold text-slate-800 mb-1">카테고리 매핑</h4>
+      <div class="flex items-center justify-between gap-2 flex-wrap mb-1">
+        <h4 class="text-sm font-semibold text-slate-800">카테고리 매핑</h4>
+        <select v-model="categorySort" class="rounded-md border-slate-300 text-xs py-1" aria-label="카테고리 매핑 정렬">
+          <option value="setting">설정 순서</option>
+          <option value="name">이름순</option>
+          <option value="changed">바꾼 것 먼저</option>
+        </select>
+      </div>
       <p class="text-[11px] text-slate-500 mb-2">카드로 결제한 거래의 카테고리별 기본 구분이에요. 거래 하나만 다르면 ‘구분 점검’에서 고치세요.</p>
       <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-x-4 gap-y-1.5 text-xs">
         <label v-for="c in expenseCategories" :key="c" class="flex items-center justify-between gap-2 border-b border-slate-100 py-1">
