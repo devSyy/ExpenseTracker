@@ -216,6 +216,26 @@ const earners = computed<EarnerSummary[]>(() => {
   return result
 })
 
+/**
+ * 근로자 한 명의 그 달까지 누계 공제 결과 — 월 마감 리포트용. 선택 연도(year) 거래만 본다.
+ * 계산 규칙은 earners와 같다(문화·대중교통 원래 결제수단 구분 함께).
+ */
+function deductionThrough(memberId: string, month: number): DeductionResult | null {
+  const profile = profiles.value.get(memberId)
+  if (!profile?.isEarner) return null
+  const usage = emptyAmounts()
+  const cultureFallback = { credit: 0, debit: 0 }
+  const transitFallback = { credit: 0, debit: 0 }
+  for (const r of rows.value) {
+    if (r.earnerId !== memberId || !r.cls || !isRated(r.cls.bucket) || monthOf(r.tx) > month) continue
+    const b = r.cls.bucket
+    usage[b] += r.amount
+    if (b === 'culture') cultureFallback[r.cls.fallback ?? 'credit'] += r.amount
+    if (b === 'transit') transitFallback[r.cls.fallback ?? 'credit'] += r.amount
+  }
+  return computeDeduction(usage, profile.salary, rules.value, profile.childCount, cultureFallback, transitFallback)
+}
+
 /** 귀속 근로자가 없는 공제 대상 사용액 (공제 받는 사람 미지정 등) */
 const unattributed = computed(() => {
   let amount = 0
@@ -358,6 +378,7 @@ export function useCardDeduction() {
     unmappedPayments,
     setRulesOverride,
     setMerchantRules,
-    merchantRules
+    merchantRules,
+    deductionThrough
   }
 }

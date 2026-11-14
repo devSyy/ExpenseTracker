@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// 월 마감 리포트 — 한 달의 수입·지출·저축 요약, 전월/전년 비교, 카테고리 증감, 지출 목표, 다음 달 전망, 마감 메모.
+// 월 마감 리포트 — 한 달의 수입·지출·저축 요약, 전월/전년 비교, 카테고리 증감, 지출 목표, 카드 소득공제 누계, 다음 달 전망, 마감 메모.
 import { computed, ref, watch } from 'vue'
 import { Bar } from 'vue-chartjs'
 import '~/utils/chartSetup'
@@ -9,6 +9,7 @@ import { formatGrouped } from '~/utils/format'
 import { reportToText } from '~/utils/monthReport'
 import { onTxRow, TX_ROW_ATTRS } from '~/composables/useOpenTx'
 import { EVENT_META } from '~/utils/calendarEvents'
+import { useCardDeduction } from '~/composables/useCardDeduction'
 
 useHead({ title: '월 마감 리포트 · 가계부' })
 
@@ -96,6 +97,40 @@ const outlook = computed(() => {
   }
 })
 
+// 카드 소득공제 — 그 달까지 누계와 연말 예상 (근로소득자가 있을 때만). 카드 › 소득공제와 같은 계산
+const ded = useCardDeduction()
+// 리포트에서 고른 달의 연도로 공제 연도를 맞춘다 (그 연도 거래가 있을 때)
+watch(() => cur.value?.y, (y) => {
+  if (y && ded.availableYears.value.includes(y) && ded.year.value !== y) ded.year.value = y
+}, { immediate: true })
+const man = (n: number) => `${Math.round(n / 10000).toLocaleString('ko-KR')}만원`
+const DED_STATUS: Record<string, string> = {
+  noSalary: '총급여 미입력', belowThreshold: '문턱 전', baseRoom: '기본한도 여유', extraRoom: '기본한도 도달', full: '한도 모두 도달'
+}
+const deduction = computed(() => {
+  if (ded.year.value !== cur.value.y) return []
+  return ded.earners.value.map((e) => {
+    const r = ded.deductionThrough(e.memberId, cur.value.m)
+    if (!r) return null
+    const isThisYear = cur.value.y === new Date().getFullYear()
+    return {
+      id: e.memberId,
+      name: e.name,
+      r,
+      status: DED_STATUS[r.status] ?? '',
+      // 연말 예상은 올해만 — 지난 해는 이미 확정된 사용액
+      projected: isThisYear && e.projected ? e.projected.deduction : null,
+      saving: Math.round(r.deduction * e.profile.marginalRatePct / 100)
+    }
+  }).filter((x): x is NonNullable<typeof x> => x !== null)
+})
+function deductionText(): string {
+  if (!deduction.value.length) return ''
+  const lines = deduction.value.map((d) =>
+    `${d.name}: 사용 ${man(d.r.totalUsage)} / 문턱 ${man(d.r.threshold)} · 공제 ${man(d.r.deduction)}${d.projected !== null ? ` (연말 예상 ${man(d.projected)})` : ''}`)
+  return ['', '', `[카드 소득공제 · ${cur.value.m}월까지]`, ...lines].join('\n')
+}
+
 // 메모 · 마감
 const memoText = ref('')
 watch(ym, () => { memoText.value = memos.value[ym.value]?.memo ?? '' }, { immediate: true })
@@ -113,7 +148,7 @@ function onSaveMemo(close: boolean) {
 }
 async function copySummary() {
   try {
-    await navigator.clipboard.writeText(reportToText(report.value) + (memoText.value.trim() ? `\n\n[메모]\n${memoText.value.trim()}` : ''))
+    await navigator.clipboard.writeText(reportToText(report.value) + deductionText() + (memoText.value.trim() ? `\n\n[메모]\n${memoText.value.trim()}` : ''))
     notify('ok', '요약을 복사했습니다')
   } catch { notify('err', '복사하지 못했습니다') }
 }
@@ -286,6 +321,34 @@ const maxCat = computed(() => Math.max(1, ...report.value.categories.map((c) => 
         </ol>
       </section>
     </div>
+
+    <!-- 카드 소득공제 (근로소득자가 있을 때) -->
+    <section v-if="deduction.length" class="card print-page">
+      <div class="flex items-center justify-between flex-wrap gap-2 mb-3">
+        <h3 class="font-bold text-slate-900">카드 소득공제 <span class="text-xs font-medium text-slate-400">· {{ cur.y }}년 {{ cur.m }}월까지 누계</span></h3>
+        <NuxtLink to="/cards?tab=deduction" class="text-sm font-bold text-brand-600 no-print">소득공제 자세히</NuxtLink>
+      </div>
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div v-for="d in deduction" :key="d.id" class="rounded-lg border border-slate-200 p-3">
+          <div class="flex items-center justify-between gap-2">
+            <span class="font-semibold text-slate-800">{{ d.name }}</span>
+            <span class="x-chip">{{ d.status }}</span>
+          </div>
+          <template v-if="d.r.status !== 'noSalary'">
+            <div class="mt-2 flex justify-between text-xs text-slate-500"><span>공제 대상 사용액</span><span class="tabular-nums">{{ man(d.r.totalUsage) }} / 문턱 {{ man(d.r.threshold) }}</span></div>
+            <div class="mt-1 h-1.5 rounded-full bg-slate-100 overflow-hidden" role="img" :aria-label="`문턱 대비 ${Math.min(100, Math.round(d.r.totalUsage / Math.max(1, d.r.threshold) * 100))}%`">
+              <div class="h-full rounded-full bg-slate-700" :style="{ width: Math.min(100, d.r.totalUsage / Math.max(1, d.r.threshold) * 100) + '%' }"></div>
+            </div>
+            <div class="mt-2 grid grid-cols-2 gap-2 text-center text-sm">
+              <div><div class="x-kpi-label">지금까지 공제</div><div class="font-extrabold tabular-nums text-blue-700">{{ won(d.r.deduction) }}</div></div>
+              <div><div class="x-kpi-label">{{ d.projected !== null ? '연말 예상 공제' : '예상 절세액' }}</div><div class="font-extrabold tabular-nums" :class="d.projected !== null ? 'text-blue-700' : 'text-emerald-700'">{{ won(d.projected ?? d.saving) }}</div></div>
+            </div>
+          </template>
+          <p v-else class="mt-2 text-xs text-slate-500">가족 페이지에서 총급여를 입력하면 계산합니다. <NuxtLink to="/family#tax" class="text-brand-600 font-bold no-print">입력하기</NuxtLink></p>
+        </div>
+      </div>
+      <p class="mt-2 text-[11px] text-slate-400">카드 명의자 기준으로 근로자에게 합산한 추정치입니다. 실제 공제는 국세청 간소화 자료와 다른 공제에 따라 달라집니다.</p>
+    </section>
 
     <!-- 다음 달 전망 -->
     <section class="card print-page">
