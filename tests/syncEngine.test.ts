@@ -211,7 +211,9 @@ test('S-5: 시계 오류로 막힌 뒤 시계를 고치고 직접 동기화하�
   assert.equal(syncStatus.phase, 'idle')
   assert.deepEqual(eng.outbox(), [])
   const sent = server.get(await eng.ridFor(KEY, 'r1'))
-  assert.ok(sent && sent.updatedAt <= Date.now(), '지금 시각 기준으로 다시 찍어 보냈어야 한다')
+  // 다시 찍는 시각은 단조 시계(tick: max(now, 직전+1))라 같은 ms 안에서는 지금+1ms가 된다 — '3일 미래'가 아닌지만 본다
+  assert.ok(sent, '다시 보냈어야 한다')
+  assert.ok(Math.abs(sent.updatedAt - Date.now()) < 60_000, `지금 시각 기준으로 다시 찍어 보냈어야 한다 (u=${sent.updatedAt}, now=${Date.now()})`)
 })
 
 test('S-6: 전체 다시 받기는 받는 도중 실패하면 로컬 데이터와 보내지 않은 변경을 그대로 둔다', async () => {
