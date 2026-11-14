@@ -75,8 +75,8 @@ export const CULTURE_CATEGORY = '문화/여가'
 export const CULTURE_HINT_CATEGORY = /문화|여가|도서|책|운동|스포츠|교육/
 
 export const KEYWORDS = {
-  /** 교통 카테고리여도 대중교통이 아님 */
-  notTransit: /택시|카카오T|카카오 T|주유|주차|\bCAB\b|TAXI|UBER|우버/i,
+  /** 교통 카테고리여도 대중교통이 아님 — 법상 대중교통은 노선버스·도시철도·철도뿐 (항공·카셰어링·공유 킥보드·자전거 아님, E-7) */
+  notTransit: /택시|카카오T|카카오 T|주유|주차|\bCAB\b|TAXI|UBER|우버|항공|진에어|에어부산|에어서울|티웨이|\bAIR\b|쏘카|그린카|킥보드|일레클|씽씽|따릉이/i,
   /** 제세공과금 성격 — 공제 제외 */
   toll: /하이패스|통행료/,
   /** 교통 카테고리가 아니어도 대중교통으로 볼 만큼 분명한 것만 — ‘버스’ 단독은 ‘카페캔버스’ 같은 오판이 나서 뺐다 */
@@ -85,8 +85,11 @@ export const KEYWORDS = {
   culture: /교보문고|영풍문고|알라딘|예스24|YES24|CGV|메가박스|롯데시네마|씨네Q|박물관|미술관/i,
   /** 문화·여가 등 카테고리일 때만 */
   cultureWeak: /서점|도서|공연|티켓|수영장|헬스|피트니스/i,
-  /** 해외 가맹점 표기(영문 국가 코드) — 국내 사업자 사용분이 아니라 공제 대상 아님 */
-  overseas: /\b(JPN|USA|CHN|THA|VNM|SGP|HKG|TWN|PHL|FRA|GBR|DEU|ITA|ESP|AUS|CAN|IDN|MYS|MAC|NZL|CHE|NLD)\b/,
+  /**
+   * 해외 가맹점 표기 — 카드 명세서는 “가맹점 … 도시 국가코드”처럼 내용 **끝에** 영문 국가 코드를 붙인다.
+   * 끝 위치만 보므로 ‘MAC 롯데본점’ 같은 국내 상호는 걸리지 않는다(E-6). 국내 사업자 사용분이 아니라 공제 대상 아님.
+   */
+  overseas: /\s(JPN|USA|CHN|THA|VNM|SGP|HKG|TWN|PHL|FRA|GBR|DEU|ITA|ESP|AUS|CAN|IDN|MYS|MAC|NZL|CHE|NLD)\s*$/,
   // 시행령 제121조의2 제6항 — 보험료·수업료·세금·상품권·리스(렌터카)·금융 수수료·가상자산·기부금·면세점 등
   excluded: /보험|상품권|기프트|등록금|수업료|보육료|국세|지방세|면세점|해외|현금서비스|리스료|오토리스|렌터카|렌트카|장기렌트|TV수신료|기부|가상자산|업비트|빗썸|연회비/i,
   car: /중고차|자동차 구입|신차/,
@@ -145,8 +148,9 @@ export function classifyTx(t: DedTx, ctx: ClassifyContext, override?: DeductionB
   }
 
   const text = `${t.description ?? ''} ${t.note ?? ''}`
-  if (KEYWORDS.overseas.test(text)) {
-    return { bucket: 'excluded', source: 'keyword', reason: `해외 가맹점으로 보임(‘${text.match(KEYWORDS.overseas)![0]}’) — 공제 대상 아님`, review: true }
+  const overseas = (t.description ?? '').match(KEYWORDS.overseas)
+  if (overseas) {
+    return { bucket: 'excluded', source: 'keyword', reason: `해외 가맹점으로 보임(‘${overseas[1]}’) — 공제 대상 아님`, review: true }
   }
   if (KEYWORDS.excluded.test(text) || KEYWORDS.car.test(text)) {
     const kw = text.match(KEYWORDS.excluded)?.[0] ?? text.match(KEYWORDS.car)?.[0]
@@ -390,24 +394,38 @@ export interface Projection {
   remainingMonths: number
   /** 월평균에 쓴 달 */
   basisMonths: number[]
+  /** 오늘 이전인데 거래가 아직 없어 월평균으로 채운 달 (예: 내역을 모아 올리는 경우) */
+  filledMonths: number[]
 }
 
 /**
  * 연말 예상 사용액 = 누적 + 구분별 월평균 × 남은 개월 (설계 §6-4)
- * 월평균은 이번 달 이전 최근 3개월(있는 만큼), 일회성 거래 제외. 이전 달 데이터가 없으면 null.
+ *  - 남은 개월은 **거래가 있는 마지막 달** 이후로 센다. 오늘까지 거래를 안 올린 달도 월평균으로 채운다(E-2).
+ *    마지막 거래 달이 이번 달이면 오늘 날짜 비율만큼 지난 것으로 본다.
+ *  - 월평균은 마지막 완결 달까지의 최근 3개월(있는 만큼), 일회성 거래 제외. 완결 달이 없으면 null.
+ *  - lastDataMonth: 공제 대상이 아닌 거래(계좌 결제 등)까지 포함한 마지막 거래 달 — 없으면 months에서 구한다.
  * today가 그 해가 아니면(지난 해) 누적이 곧 최종이므로 남은 개월 0.
  */
-export function projectUsage(months: readonly MonthUsage[], year: number, today: Date): Projection | null {
+export function projectUsage(months: readonly MonthUsage[], year: number, today: Date, lastDataMonth?: number): Projection | null {
   const cum = emptyAmounts()
   for (const m of months) for (const b of RATED_BUCKETS) cum[b] += m.amounts[b]
-  if (today.getFullYear() > year) return { usage: cum, remainingMonths: 0, basisMonths: [] }
+  if (today.getFullYear() > year) return { usage: cum, remainingMonths: 0, basisMonths: [], filledMonths: [] }
   if (today.getFullYear() < year) return null
   const curMonth = today.getMonth() + 1
-  const daysInMonth = new Date(year, curMonth, 0).getDate()
-  const elapsed = curMonth - 1 + today.getDate() / daysInMonth
+  const last = Math.min(curMonth, Math.max(lastDataMonth ?? 0, ...months.map((m) => m.month), 0))
+  let elapsed: number
+  let lastComplete: number
+  if (last >= curMonth) {
+    const daysInMonth = new Date(year, curMonth, 0).getDate()
+    elapsed = curMonth - 1 + today.getDate() / daysInMonth
+    lastComplete = curMonth - 1
+  } else {
+    elapsed = last
+    lastComplete = last
+  }
   const remainingMonths = Math.max(0, 12 - elapsed)
   const basis = months
-    .filter((m) => m.month < curMonth)
+    .filter((m) => m.month <= lastComplete)
     .sort((a, b) => b.month - a.month)
     .slice(0, 3)
   if (!basis.length) return null
@@ -416,7 +434,9 @@ export function projectUsage(months: readonly MonthUsage[], year: number, today:
     const avg = basis.reduce((n, m) => n + m.regular[b], 0) / basis.length
     usage[b] += Math.max(0, avg) * remainingMonths
   }
-  return { usage, remainingMonths, basisMonths: basis.map((m) => m.month).sort((a, b) => a - b) }
+  const filledMonths: number[] = []
+  for (let m = last + 1; m < curMonth; m++) filledMonths.push(m)
+  return { usage, remainingMonths, basisMonths: basis.map((m) => m.month).sort((a, b) => a - b), filledMonths }
 }
 
 /** 기본한도까지 남은 공제 가능액을 구분 b로 채우려면 더 써야 하는 금액 (설계 §6-5) */

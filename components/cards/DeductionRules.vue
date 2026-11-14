@@ -15,26 +15,41 @@ const r = computed(() => d.rules.value)
 const hasOverride = computed(() => !!d.state.value.rulesOverride[String(d.year.value)])
 const man = (n: number | null) => (n === null ? '상한 없음' : `${Math.round(n / 10000).toLocaleString()}만`)
 
-function setRate(b: RatedBucket, raw: string) {
-  const pct = Number(raw)
-  if (!Number.isFinite(pct) || pct < 0 || pct > 100) { emit('notify', 'err', '0~100 사이 숫자를 넣어 주세요'); return }
+/**
+ * 숫자 칸 읽기 — 비었거나 범위 밖이면 저장하지 않고 원래 값으로 되돌린 뒤 알린다.
+ * (예전엔 한도 칸을 비우면 Number('') = 0이 그대로 저장돼 공제액이 0이 됐다, E-5)
+ */
+function readNum(el: HTMLInputElement, current: number, min: number, max: number, hint: string): number | null {
+  const raw = el.value.trim()
+  const v = Number(raw)
+  if (raw === '' || !Number.isFinite(v) || v < min || v > max) {
+    emit('notify', 'err', hint)
+    el.value = String(current)
+    return null
+  }
+  return v
+}
+function setRate(b: RatedBucket, el: HTMLInputElement) {
+  const pct = readNum(el, Math.round(r.value.rates[b] * 100), 0, 100, '공제율은 0~100 사이 숫자로 넣어 주세요')
+  if (pct === null) return
   d.setRulesOverride(d.year.value, { rates: { ...r.value.rates, [b]: pct / 100 } })
 }
-function setThreshold(raw: string) {
-  const pct = Number(raw)
-  if (!Number.isFinite(pct) || pct <= 0 || pct > 100) return
+function setThreshold(el: HTMLInputElement) {
+  const pct = readNum(el, Math.round(r.value.thresholdPct * 100), 1, 100, '문턱은 1~100 사이 숫자로 넣어 주세요')
+  if (pct === null) return
   d.setRulesOverride(d.year.value, { thresholdPct: pct / 100 })
 }
-function setBaseLimit(i: number, field: 'limit' | 'perChild' | 'maxChildBonus', rawMan: string) {
-  const v = Math.round(Number(rawMan) * 10000)
-  if (!Number.isFinite(v) || v < 0) return
-  const next = r.value.baseLimit.map((t, j) => (j === i ? { ...t, [field]: v } : { ...t }))
+function setBaseLimit(i: number, field: 'limit' | 'perChild' | 'maxChildBonus', el: HTMLInputElement) {
+  const tier = r.value.baseLimit[i]!
+  const man = readNum(el, (tier[field] ?? 0) / 10000, 0, 100_000, '한도는 만 원 단위 숫자로 넣어 주세요')
+  if (man === null) return
+  const next = r.value.baseLimit.map((t, j) => (j === i ? { ...t, [field]: Math.round(man * 10000) } : { ...t }))
   d.setRulesOverride(d.year.value, { baseLimit: next })
 }
-function setExtraLimit(i: number, rawMan: string) {
-  const v = Math.round(Number(rawMan) * 10000)
-  if (!Number.isFinite(v) || v < 0) return
-  const next = r.value.extraLimit.map((t, j) => (j === i ? { ...t, limit: v } : { ...t, buckets: [...t.buckets] }))
+function setExtraLimit(i: number, el: HTMLInputElement) {
+  const man = readNum(el, r.value.extraLimit[i]!.limit / 10000, 0, 100_000, '한도는 만 원 단위 숫자로 넣어 주세요')
+  if (man === null) return
+  const next = r.value.extraLimit.map((t, j) => (j === i ? { ...t, limit: Math.round(man * 10000) } : { ...t, buckets: [...t.buckets] }))
   d.setRulesOverride(d.year.value, { extraLimit: next })
 }
 function resetRules() {
@@ -75,11 +90,11 @@ function setMap(category: string, v: string) {
           <div class="font-semibold text-slate-700">공제율</div>
           <label class="flex items-center justify-between gap-2">
             <span>문턱 (총급여 대비)</span>
-            <span><input type="number" step="1" min="1" max="100" class="w-16 rounded-md border-slate-300 text-xs py-1 text-right" :value="Math.round(r.thresholdPct * 100)" @change="setThreshold(($event.target as HTMLInputElement).value)" /> %</span>
+            <span><input type="number" step="1" min="1" max="100" class="w-16 rounded-md border-slate-300 text-xs py-1 text-right" :value="Math.round(r.thresholdPct * 100)" @change="setThreshold($event.target as HTMLInputElement)" /> %</span>
           </label>
           <label v-for="b in RATED_BUCKETS" :key="b" class="flex items-center justify-between gap-2">
             <span>{{ BUCKET_LABEL[b] }}</span>
-            <span><input type="number" step="1" min="0" max="100" class="w-16 rounded-md border-slate-300 text-xs py-1 text-right" :value="Math.round(r.rates[b] * 100)" @change="setRate(b, ($event.target as HTMLInputElement).value)" /> %</span>
+            <span><input type="number" step="1" min="0" max="100" class="w-16 rounded-md border-slate-300 text-xs py-1 text-right" :value="Math.round(r.rates[b] * 100)" @change="setRate(b, $event.target as HTMLInputElement)" /> %</span>
           </label>
           <div class="text-slate-400">문화체육은 총급여 {{ man(r.cultureMaxSalary) }} 원 이하만</div>
         </div>
@@ -88,17 +103,17 @@ function setMap(category: string, v: string) {
           <div v-for="(t, i) in r.baseLimit" :key="i" class="space-y-1">
             <div class="text-slate-500">총급여 {{ t.maxSalary === null ? '그 외' : man(t.maxSalary) + ' 원 이하' }}</div>
             <div class="flex items-center gap-1 flex-wrap">
-              <input type="number" class="w-20 rounded-md border-slate-300 text-xs py-1 text-right" :value="t.limit / 10000" @change="setBaseLimit(i, 'limit', ($event.target as HTMLInputElement).value)" /> 만 원
+              <input type="number" class="w-20 rounded-md border-slate-300 text-xs py-1 text-right" :value="t.limit / 10000" @change="setBaseLimit(i, 'limit', $event.target as HTMLInputElement)" /> 만 원
               <span class="text-slate-400 ml-1">+ 자녀등 1명당</span>
-              <input type="number" class="w-16 rounded-md border-slate-300 text-xs py-1 text-right" :value="(t.perChild ?? 0) / 10000" @change="setBaseLimit(i, 'perChild', ($event.target as HTMLInputElement).value)" /> 만
+              <input type="number" class="w-16 rounded-md border-slate-300 text-xs py-1 text-right" :value="(t.perChild ?? 0) / 10000" @change="setBaseLimit(i, 'perChild', $event.target as HTMLInputElement)" /> 만
               <span class="text-slate-400">(최대</span>
-              <input type="number" class="w-16 rounded-md border-slate-300 text-xs py-1 text-right" :value="(t.maxChildBonus ?? 0) / 10000" @change="setBaseLimit(i, 'maxChildBonus', ($event.target as HTMLInputElement).value)" /><span class="text-slate-400">만)</span>
+              <input type="number" class="w-16 rounded-md border-slate-300 text-xs py-1 text-right" :value="(t.maxChildBonus ?? 0) / 10000" @change="setBaseLimit(i, 'maxChildBonus', $event.target as HTMLInputElement)" /><span class="text-slate-400">만)</span>
             </div>
           </div>
           <div class="font-semibold text-slate-700 pt-1">추가한도</div>
           <div v-for="(t, i) in r.extraLimit" :key="'x' + i" class="flex items-center gap-1 flex-wrap">
             <span class="text-slate-500 w-28">{{ t.maxSalary === null ? '그 외' : man(t.maxSalary) + ' 원 이하' }}</span>
-            <input type="number" class="w-20 rounded-md border-slate-300 text-xs py-1 text-right" :value="t.limit / 10000" @change="setExtraLimit(i, ($event.target as HTMLInputElement).value)" /> 만 원
+            <input type="number" class="w-20 rounded-md border-slate-300 text-xs py-1 text-right" :value="t.limit / 10000" @change="setExtraLimit(i, $event.target as HTMLInputElement)" /> 만 원
             <span class="text-slate-400">({{ t.buckets.map((b) => BUCKET_LABEL[b]).join('·') }})</span>
           </div>
         </div>

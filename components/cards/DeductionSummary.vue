@@ -164,6 +164,10 @@ const chart = computed(() => {
           </div>
         </div>
 
+        <p v-if="mode === 'projected' && cur.projection?.filledMonths.length" class="text-[11px] text-amber-700">
+          {{ cur.projection.filledMonths.length > 1 ? `${cur.projection.filledMonths[0]}~${cur.projection.filledMonths[cur.projection.filledMonths.length - 1]}` : cur.projection.filledMonths[0] }}월 거래가 아직 없어 최근 월평균으로 채웠어요. 내역을 올리면 정확해져요.
+        </p>
+
         <!-- 전략 -->
         <div class="rounded-lg border border-blue-100 bg-blue-50 px-3 py-2.5 text-sm text-blue-900">
           {{ strategy }}

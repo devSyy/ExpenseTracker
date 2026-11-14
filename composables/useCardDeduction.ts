@@ -85,17 +85,23 @@ const rows = computed<DedRow[]>(() => {
     categoryMap: state.value.categoryMap,
     paymentMap: state.value.paymentMap
   }
+  // 숨김(비활성) 카테고리 거래는 모든 화면에서 빠진다 — 공제도 같은 규칙 (useExpenses.filterContext)
+  const hiddenCats = new Set(tax.categories.value.filter((c) => c.hidden).map((c) => c.name))
+  const memberIds = new Set(fam.members.value.map((m) => m.id))
   const out: DedRow[] = []
   for (const t of transactions.value) {
     if (yearOf(t) !== year.value) continue
     let skipped: string | null = null
-    if (isExcluded(t)) skipped = t.refund || t.refundPair ? '환불(짝 맞춤)' : '지출 제외'
+    if (hiddenCats.has(t.category)) skipped = '숨김 카테고리'
+    else if (isExcluded(t)) skipped = t.refund || t.refundPair ? '환불(짝 맞춤)' : '지출 제외'
     else {
       const kind = flowKind(t)
       if (kind !== '지출') skipped = kind === null ? '이체·충전' : kind
     }
     const card = cardByPayment.value.get(t.paymentMethod)
-    const ownerId = card ? cards.ownerIdOf(card) : (t.memberId || primary)
+    // 연결 카드가 없으면 거래를 올린 사람 — 비었거나 삭제된 구성원이면 주 멤버 (카드 명의자 resolveCardOwner와 같은 규칙)
+    const uploader = t.memberId && memberIds.has(t.memberId) ? t.memberId : primary
+    const ownerId = card ? cards.ownerIdOf(card) : uploader
     const earnerId = attributeEarner(ownerId, profiles.value)
     if (skipped) { out.push({ tx: t, amount: 0, skipped, cls: null, ownerId, earnerId }); continue }
     const ded: DedTx = {
@@ -140,6 +146,9 @@ function isRated(b: DeductionBucket): b is RatedBucket {
 const earners = computed<EarnerSummary[]>(() => {
   const fam = useFamily()
   const result: EarnerSummary[] = []
+  // 가족 전체 거래 중 마지막 달 — 연말 예상은 이 달 이후를 월평균으로 채운다 (빈 달 포함, E-2)
+  let lastDataMonth = 0
+  for (const r of rows.value) lastDataMonth = Math.max(lastDataMonth, monthOf(r.tx))
   for (const m of fam.members.value) {
     const profile = profiles.value.get(m.id)
     if (!profile?.isEarner) continue
@@ -164,7 +173,7 @@ const earners = computed<EarnerSummary[]>(() => {
     }
     const actual = computeDeduction(usage, profile.salary, rules.value, profile.childCount, cultureFallback)
     const monthList = [...months.values()]
-    const projection = projectUsage(monthList, year.value, new Date())
+    const projection = projectUsage(monthList, year.value, new Date(), lastDataMonth)
     const projected = projection && projection.remainingMonths > 0
       ? computeDeduction(projection.usage, profile.salary, rules.value, profile.childCount, cultureFallback)
       : null

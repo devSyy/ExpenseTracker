@@ -197,13 +197,41 @@ test('resolveTaxProfiles: 공제 받는 사람이 근로자가 아니면 귀속 
 test('projectUsage: 최근 3개월 평균(일회성 제외) × 남은 개월', () => {
   const mk = (month: number, credit: number, regular = credit): MonthUsage => ({ month, amounts: amounts({ credit }), regular: amounts({ credit: regular }) })
   const months = [mk(1, 100), mk(2, 100), mk(3, 100), mk(4, 400, 100)]
-  const p = projectUsage(months, 2026, new Date(2026, 4, 31)) // 5월 31일 — 5개월 경과
+  // 이번 달(5월) 거래가 있으면 오늘 날짜 비율만큼 지난 것으로 — 5월 31일이면 5개월 경과
+  const p = projectUsage([...months, mk(5, 50)], 2026, new Date(2026, 4, 31))
   assert.ok(p)
   assert.deepEqual(p!.basisMonths, [2, 3, 4])
   assert.ok(Math.abs(p!.remainingMonths - 7) < 1e-9)
-  assert.ok(Math.abs(p!.usage.credit - (700 + 100 * 7)) < 1e-6)
+  assert.ok(Math.abs(p!.usage.credit - (750 + 100 * 7)) < 1e-6)
+  assert.deepEqual(p!.filledMonths, [])
   assert.equal(projectUsage(months, 2026, new Date(2026, 0, 15)), null) // 이전 달 없음
   assert.equal(projectUsage(months, 2025, new Date(2026, 4, 1))!.remainingMonths, 0) // 지난 해
+})
+
+test('projectUsage: 아직 안 올린 달도 월평균으로 채운다 (E-2)', () => {
+  const mk = (month: number, credit: number): MonthUsage => ({ month, amounts: amounts({ credit }), regular: amounts({ credit }) })
+  const jan2aug = [1, 2, 3, 4, 5, 6, 7, 8].map((m) => mk(m, 100))
+  const p = projectUsage(jan2aug, 2026, new Date(2026, 10, 14))! // 11/14인데 8월까지만 올림
+  assert.equal(p.remainingMonths, 4)
+  assert.deepEqual(p.basisMonths, [6, 7, 8])
+  assert.deepEqual(p.filledMonths, [9, 10])
+  assert.equal(Math.round(p.usage.credit), 1200) // 예전 953 (약 21% 과소)
+  // 9월에 계좌 결제 등 공제 대상이 아닌 거래만 있어도 9월까지는 올린 것으로 본다
+  const q = projectUsage(jan2aug, 2026, new Date(2026, 10, 14), 9)!
+  assert.equal(q.remainingMonths, 3)
+  assert.deepEqual(q.filledMonths, [10])
+})
+
+test('classifyTx: 해외 판정은 내용 끝의 국가 코드만 (E-6), 교통의 항공·카셰어링은 대중교통 아님 (E-7)', () => {
+  assert.equal(classifyTx(tx({ description: 'MAC 롯데본점', category: '의류/미용' }), ctx).bucket, 'credit')
+  assert.equal(classifyTx(tx({ description: 'CAN 커피' }), ctx).bucket, 'credit')
+  assert.equal(classifyTx(tx({ description: 'STARBUCKS  SEATTLE  USA ' }), ctx).bucket, 'excluded')
+  for (const d of ['대한항공', 'KOREAN AIR', '진에어', '쏘카', '지쿠터 킥보드', '따릉이']) {
+    const c = classifyTx(tx({ description: d, category: '교통' }), ctx)
+    assert.equal(c.bucket, 'credit', d)
+    assert.equal(c.review, true, d)
+  }
+  assert.equal(classifyTx(tx({ description: '서울소재인천공항리무진버스', category: '교통' }), ctx).bucket, 'transit')
 })
 
 test('classifyTx: 시행령 제외 키워드 — 가게 이름에 섞인 글자는 걸리지 않게', () => {

@@ -24,9 +24,24 @@ function patchTax(m: FamilyMember, patch: Partial<MemberTax>) {
 function setEarner(m: FamilyMember, on: boolean) {
   patchTax(m, on ? { isEarner: true, dependentOf: undefined } : { isEarner: false })
 }
-function setSalary(m: FamilyMember, raw: string) {
-  const n = Math.round(Number(String(raw).replace(/[^\d]/g, '')))
-  patchTax(m, n > 0 ? { annualSalary: n, salarySource: 'manual', salaryYear: thisYear } : { annualSalary: undefined, salarySource: undefined, salaryYear: undefined })
+/** 만 원 단위 입력 — 쉼표·공백만 지우고 소수점은 살린다 (예전엔 '6000.5'가 60005만 원이 됐다, E-4) */
+function setSalaryMan(m: FamilyMember, el: HTMLInputElement) {
+  const raw = el.value.replace(/[,\s]/g, '')
+  if (raw === '') {
+    patchTax(m, { annualSalary: undefined, salarySource: undefined, salaryYear: undefined })
+    return
+  }
+  const man = Number(raw)
+  if (!Number.isFinite(man) || man <= 0) {
+    emit('notify', 'err', '총급여는 만 원 단위 숫자로 넣어 주세요 (예: 6000)')
+    el.value = fmtMan(m.tax?.annualSalary)
+    return
+  }
+  if (man > 100_000 && !window.confirm(`총급여 ${Math.round(man).toLocaleString()}만 원(약 ${Math.round(man / 10000)}억 원)이 맞나요?`)) {
+    el.value = fmtMan(m.tax?.annualSalary)
+    return
+  }
+  patchTax(m, { annualSalary: Math.round(man * 10000), salarySource: 'manual', salaryYear: thisYear })
 }
 function setDependentOf(m: FamilyMember, v: string) {
   patchTax(m, { dependentOf: v })
@@ -105,7 +120,7 @@ const nameOf = (id: string | null) => fam.members.value.find((m) => m.id === id)
                     :value="fmtMan(m.tax?.annualSalary)"
                     placeholder="예: 6,000"
                     :aria-label="`${m.name} 연간 총급여(만 원)`"
-                    @change="setSalary(m, String(Number(($event.target as HTMLInputElement).value.replace(/[^\d]/g, '')) * 10000))"
+                    @change="setSalaryMan(m, $event.target as HTMLInputElement)"
                   />
                   <span class="text-xs text-slate-500">만 원</span>
                   <button type="button" class="btn-mini" @click="onEstimate(m)">추정</button>
