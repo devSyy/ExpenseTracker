@@ -61,6 +61,8 @@ const DEBOUNCE_MS = 2000
 const MAX_BACKOFF_MS = 60_000
 /** 기록된 시계가 지금보다 이만큼 넘게 앞서 있으면 시계가 잘못돼 있던 것으로 본다 */
 const CLOCK_REBASE_MS = 10 * 60 * 1000
+/** 서버 요청 하나가 이 시간 안에 끝나지 않으면 응답 없음으로 본다 — 멈춘 요청이 동기화를 영영 붙잡지 않도록 */
+const REQUEST_TIMEOUT_MS = 30_000
 
 export type ResyncReason = 'EPOCH_CHANGED' | 'GC_PASSED' | 'CURSOR_AHEAD'
 
@@ -77,7 +79,9 @@ export const syncStatus = reactive({
   /** 이 기기에서만 초기화되어 전파를 보류한 저장 키 — '동기화 저장'을 눌러야 모든 기기에 반영된다 */
   held: [] as string[],
   /** 사용자 결정이 필요한 재동기화 (epoch 변경 + 미반영 변경 존재) */
-  resync: null as null | { reason: ResyncReason; pending: number; epoch: number }
+  resync: null as null | { reason: ResyncReason; pending: number; epoch: number },
+  /** 서버 무응답(연결 실패·시간 초과·429/5xx)이 이어지기 시작한 시각 — 서버가 응답하면 null */
+  serverDownSince: null as number | null
 })
 
 /**
@@ -332,7 +336,7 @@ export async function leaveSpace(): Promise<void> {
   await keyStore.clear().catch(() => undefined)
   Object.assign(syncStatus, {
     configured: false, syncId: '', phase: 'idle', lastSyncAt: null, pending: 0, held: [],
-    deferred: false, error: null, resync: null
+    deferred: false, error: null, resync: null, serverDownSince: null
   })
 }
 
@@ -358,7 +362,7 @@ async function activate(
   storage.remove(K_HELD)
   storage.remove(K_DIAG)
   storage.remove(K_PARKED)
-  Object.assign(syncStatus, { configured: true, syncId: id, error: null, resync: null, phase: 'idle', held: [] })
+  Object.assign(syncStatus, { configured: true, syncId: id, error: null, resync: null, phase: 'idle', held: [], serverDownSince: null })
 }
 
 // ─────────────────────────────────────────── 동기화 실행
@@ -387,6 +391,7 @@ export async function syncNow(opts: { manual?: boolean } = {}): Promise<void> {
           await pushAll()
           backoff = 2000
           syncStatus.error = null
+          syncStatus.serverDownSince = null
           syncStatus.phase = 'idle'
         } catch (e) {
           rerun = false   // 실패했으면 오류 처리의 재시도 일정에 맡긴다
@@ -444,6 +449,8 @@ async function withLock(fn: () => Promise<void>): Promise<boolean> {
 
 async function handleError(e: unknown): Promise<void> {
   if (e instanceof SyncHttpError) {
+    // 서버가 응답은 했다(거부했더라도) — 무응답 알림 대상이 아니다
+    if (e.status !== 429 && e.status < 500) syncStatus.serverDownSince = null
     if (e.status === 410 && e.reason) return startResync(e.reason, e.epoch ?? 1)
     if (e.status === 401) {
       return setError('UNAUTHORIZED', '공간이 폐기되었거나 접속키가 바뀌었습니다. 이 기기를 해제한 뒤 다시 참여하세요.', 'blocked')
@@ -456,14 +463,24 @@ async function handleError(e: unknown): Promise<void> {
       return scheduleRetry((e.retryAfter ?? 60) * 1000)
     }
     if (e.status === 429 || e.status >= 500) {
+      markServerDown()
       setError(e.code, '서버가 응답하지 않아 잠시 후 다시 시도합니다.', 'error')
       return scheduleRetry(nextBackoff())
     }
     return setError(e.code, e.message, 'error')
   }
-  // 네트워크 오류 — 로컬 기능은 그대로, 연결되면 다시 시도
+  // 네트워크 오류·시간 초과 — 로컬 기능은 그대로, 연결되면 다시 시도
+  markServerDown()
+  if (e instanceof DOMException && (e.name === 'TimeoutError' || e.name === 'AbortError')) {
+    setError('TIMEOUT', '서버가 제때 응답하지 않아 잠시 후 다시 시도합니다.', 'error')
+    return scheduleRetry(nextBackoff())
+  }
   setError('NETWORK', '서버에 연결할 수 없습니다. 연결되면 자동으로 다시 시도합니다.', 'error')
   scheduleRetry(nextBackoff())
+}
+
+function markServerDown(): void {
+  syncStatus.serverDownSince ??= Date.now()
 }
 
 function setError(code: string, message: string, phase: 'error' | 'blocked', retryAfter?: number): void {
@@ -1132,7 +1149,8 @@ async function request<T = unknown>(method: string, path: string, body: unknown,
   if (body !== undefined) headers['Content-Type'] = 'application/json'
   if (token) headers.Authorization = `Bearer ${token}`
   const res = await fetch(apiBase + path, {
-    method, headers, body: body === undefined ? undefined : JSON.stringify(body), cache: 'no-store'
+    method, headers, body: body === undefined ? undefined : JSON.stringify(body), cache: 'no-store',
+    signal: typeof AbortSignal.timeout === 'function' ? AbortSignal.timeout(REQUEST_TIMEOUT_MS) : undefined
   })
   if (res.status === 204) return undefined as T
   const data = await res.json().catch(() => ({})) as Record<string, any>

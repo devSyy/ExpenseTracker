@@ -538,6 +538,8 @@ const navSub = 'block px-3 py-1.5 rounded-md text-xs text-slate-500 hover:text-s
 
     <!-- 본문 -->
     <main class="flex-1 min-w-0">
+      <!-- 기기 동기화 서버 무응답 알림 — 본문 맨 위 -->
+      <SyncServerAlert :backup-state="backupState" @backup="onQuickBackup()" />
       <!--
         모바일 상단 바 (md 미만 전용).
 
