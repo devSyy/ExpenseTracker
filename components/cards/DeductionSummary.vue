@@ -5,6 +5,7 @@ import { useCardDeduction, type EarnerSummary } from '~/composables/useCardDeduc
 import { useFamily } from '~/composables/useFamily'
 import { spendToFillBase, spendToFillExtra, type DeductionResult } from '~/utils/cardDeduction'
 import { BUCKET_LABEL, RATED_BUCKETS, type RatedBucket } from '~/utils/deductionRules'
+import type { ExplainInput } from '~/utils/deductionExplain'
 import { formatGrouped } from '~/utils/format'
 import { useTableSort } from '~/composables/useTableSort'
 
@@ -109,6 +110,29 @@ const coverage = computed(() => {
   return isRange ? `${ms[0]}~${ms[ms.length - 1]}월 거래` : `${ms.join('·')}월 거래`
 })
 
+// 용어 설명 팝업(DeductionTerm)에 넘길 값 — 지금 보이는 모드(현재까지/연말 예상)의 결과 그대로
+const explainInput = computed<ExplainInput | null>(() => {
+  const c = cur.value
+  const r = res.value
+  if (!c || !r) return null
+  const projected = mode.value === 'projected' && !!c.projected
+  return {
+    res: r,
+    rules: d.rules.value,
+    name: c.name,
+    salary: c.profile.salary,
+    childCount: c.profile.childCount,
+    childCountIsDefault: c.profile.childCountIsDefault,
+    marginalRatePct: c.profile.marginalRatePct,
+    saving: projected && c.projectedSaving !== null ? c.projectedSaving : c.saving,
+    mode: projected ? 'projected' : 'actual',
+    remainingMonths: projected ? c.projection?.remainingMonths ?? null : null,
+    coverage: coverage.value,
+    fallbackFrom: d.rulesFallbackFrom.value
+  }
+})
+const onTermView = (v: 'review' | 'rules') => emit('view', v)
+
 // 월별 누적 그래프 (SVG)
 const W = 320, H = 120, PAD = 6
 const chart = computed(() => {
@@ -166,17 +190,17 @@ const chart = computed(() => {
             <div v-else-if="cur.profile.salaryYear && cur.profile.salaryYear < d.year.value" class="text-[11px] text-amber-600">{{ cur.profile.salaryYear }}년 총급여예요</div>
           </div>
           <div class="rounded-lg border border-slate-200 p-3">
-            <div class="text-[11px] text-slate-500">공제 대상 사용액</div>
+            <div class="text-[11px] text-slate-500"><CardsDeductionTerm k="usage" :input="explainInput" @view="onTermView">공제 대상 사용액</CardsDeductionTerm></div>
             <div class="text-lg font-bold tabular-nums text-slate-900">{{ won(res.totalUsage) }}원</div>
             <div class="text-[11px] text-slate-400">{{ coverage }}</div>
           </div>
           <div class="rounded-lg border border-slate-200 p-3">
-            <div class="text-[11px] text-slate-500">{{ mode === 'projected' ? '연말 예상 공제액' : '예상 공제액' }}</div>
+            <div class="text-[11px] text-slate-500"><CardsDeductionTerm k="deduction" :input="explainInput" @view="onTermView">{{ mode === 'projected' ? '연말 예상 공제액' : '예상 공제액' }}</CardsDeductionTerm></div>
             <div class="text-lg font-bold tabular-nums text-blue-700">{{ res.status === 'noSalary' ? '—' : won(res.deduction) + '원' }}</div>
             <div class="text-[11px] text-slate-400">기본 {{ won(res.base) }} + 추가 {{ won(res.extra) }}</div>
           </div>
           <div class="rounded-lg border border-slate-200 p-3">
-            <div class="text-[11px] text-slate-500">예상 절세액 <span class="text-slate-400">({{ cur.profile.marginalRatePct }}%)</span></div>
+            <div class="text-[11px] text-slate-500"><CardsDeductionTerm k="saving" :input="explainInput" @view="onTermView">예상 절세액</CardsDeductionTerm> <span class="text-slate-400">({{ cur.profile.marginalRatePct }}%)</span></div>
             <div class="text-lg font-bold tabular-nums text-emerald-700">{{ res.status === 'noSalary' ? '—' : won(mode === 'projected' && cur.projectedSaving !== null ? cur.projectedSaving : cur.saving) + '원' }}</div>
             <div class="text-[11px] text-slate-400">대략적인 값 — 다른 공제에 따라 달라져요</div>
           </div>
@@ -185,12 +209,12 @@ const chart = computed(() => {
         <!-- 문턱·한도 진행 -->
         <div v-if="res.status !== 'noSalary'" class="grid grid-cols-1 md:grid-cols-3 gap-2 text-xs">
           <div class="rounded-lg bg-slate-50 p-3">
-            <div class="flex justify-between"><span class="text-slate-600">문턱 (총급여 {{ Math.round(d.rules.value.thresholdPct * 100) }}%)</span><span class="tabular-nums">{{ man(res.threshold) }}</span></div>
+            <div class="flex justify-between"><span class="text-slate-600"><CardsDeductionTerm k="threshold" :input="explainInput" @view="onTermView">문턱 (총급여 {{ Math.round(d.rules.value.thresholdPct * 100) }}%)</CardsDeductionTerm></span><span class="tabular-nums">{{ man(res.threshold) }}</span></div>
             <div class="mt-1.5 h-1.5 rounded-full bg-slate-200 overflow-hidden"><div class="h-full bg-slate-700" :style="{ width: Math.min(100, res.totalUsage / Math.max(1, res.threshold) * 100) + '%' }"></div></div>
             <div class="mt-1 text-slate-500">{{ res.remainingToThreshold > 0 ? `문턱까지 ${man(res.remainingToThreshold)} 원 남음` : '문턱 넘음' }}</div>
           </div>
           <div class="rounded-lg bg-slate-50 p-3">
-            <div class="flex justify-between"><span class="text-slate-600">기본한도</span><span class="tabular-nums">{{ man(res.base) }} / {{ man(res.baseLimit) }}</span></div>
+            <div class="flex justify-between"><span class="text-slate-600"><CardsDeductionTerm k="baseLimit" :input="explainInput" @view="onTermView">기본한도</CardsDeductionTerm></span><span class="tabular-nums">{{ man(res.base) }} / {{ man(res.baseLimit) }}</span></div>
             <div class="mt-1.5 h-1.5 rounded-full bg-slate-200 overflow-hidden"><div class="h-full bg-blue-600" :style="{ width: Math.min(100, res.base / Math.max(1, res.baseLimit) * 100) + '%' }"></div></div>
             <div class="mt-1 text-slate-500">
               {{ res.base >= res.baseLimit ? '기본한도 도달' : `${man(res.baseLimit - res.base)} 원 여유` }}
@@ -198,7 +222,7 @@ const chart = computed(() => {
             </div>
           </div>
           <div class="rounded-lg bg-slate-50 p-3">
-            <div class="flex justify-between"><span class="text-slate-600">추가한도 ({{ res.extraBuckets.map((b) => BUCKET_LABEL[b]).join('·') }})</span><span class="tabular-nums">{{ man(res.extra) }} / {{ man(res.extraLimit) }}</span></div>
+            <div class="flex justify-between"><span class="text-slate-600"><CardsDeductionTerm k="extraLimit" :input="explainInput" @view="onTermView">추가한도 ({{ res.extraBuckets.map((b) => BUCKET_LABEL[b]).join('·') }})</CardsDeductionTerm></span><span class="tabular-nums">{{ man(res.extra) }} / {{ man(res.extraLimit) }}</span></div>
             <div class="mt-1.5 h-1.5 rounded-full bg-slate-200 overflow-hidden"><div class="h-full bg-amber-500" :style="{ width: Math.min(100, res.extra / Math.max(1, res.extraLimit) * 100) + '%' }"></div></div>
             <div class="mt-1 text-slate-500">기본한도를 넘은 공제액 중 이 구분 사용분만</div>
           </div>
