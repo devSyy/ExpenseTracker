@@ -28,6 +28,12 @@ export interface FamilyState {
   primaryMemberId: string | null
   /** 화면 표시(필터/합산) 대상 멤버 집합. 비어있으면 [primary]로 간주. */
   activeMemberIds: string[]
+  /**
+   * 기준 멤버 — 명의자가 비어 있는 카드·소속 없는 거래를 계산상 누구 것으로 볼지.
+   * 주 멤버(사이드바 클릭마다 바뀜)나 목록 순서(▲▼)에 묶으면 카드 명의자·소득공제 귀속이 조용히 옮겨 가므로
+   * 따로 저장하고, 가족 관리에서 직접 바꾸거나 그 구성원을 지울 때만 바뀐다.
+   */
+  baseMemberId: string | null
 }
 
 const KEY = 'family:state:v1'
@@ -69,7 +75,8 @@ function defaultFamilyState(): FamilyState {
     familyName: '우리 가족',
     members: [husband, wife],
     primaryMemberId: husband.id,
-    activeMemberIds: [husband.id, wife.id]  // 기본은 둘 다 활성 (합산 표시)
+    activeMemberIds: [husband.id, wife.id],  // 기본은 둘 다 활성 (합산 표시)
+    baseMemberId: husband.id
   }
 }
 
@@ -111,11 +118,17 @@ export const familyRepo = createRepository<FamilyState>({
       active = members.map((m) => m.id)
     }
 
+    // 기준 멤버가 없던 데이터(이전 버전)는 지금 목록 맨 위 구성원 — 이전 버전이 계산에 쓰던 값과 같다
+    const base = typeof r.baseMemberId === 'string' && members.some((m) => m.id === r.baseMemberId)
+      ? r.baseMemberId as string
+      : members[0]?.id ?? null
+
     return {
       familyName: typeof r.familyName === 'string' ? r.familyName : def.familyName,
       members,
       primaryMemberId: primary,
-      activeMemberIds: active
+      activeMemberIds: active,
+      baseMemberId: base
     }
   }
 })

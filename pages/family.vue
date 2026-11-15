@@ -20,6 +20,8 @@ const {
   isActive,
   toggleActive,
   setPrimary,
+  baseMemberId,
+  setBaseMember,
   activateAll,
   setFamilyName,
   addMember,
@@ -106,6 +108,13 @@ function onRemove(id: string, name: string) {
   }
   if (!window.confirm(`'${name}' 멤버를 삭제할까요?`)) return
   if (removeMember(id)) notify('ok', withBackupHint(`'${name}' 삭제됨`))
+}
+
+/** 기준 멤버 변경 — 명의자 없는 카드·소속 없는 거래의 카드 관리·소득공제 귀속이 옮겨 가므로 확인 후 */
+function onSetBase(id: string, name: string) {
+  if (!window.confirm(`명의자가 비어 있는 카드와 소속 없는 거래를 '${name}' 것으로 계산할까요?\n카드 관리의 구성원별 카드·소득공제 금액이 바뀔 수 있어요.`)) return
+  setBaseMember(id)
+  notify('ok', withBackupHint(`기준 멤버를 '${name}'(으)로 바꿨습니다`))
 }
 
 function onResetAll() {
@@ -223,7 +232,7 @@ const COLOR_PRESETS = ['#3b82f6', '#ec4899', '#10b981', '#f59e0b', '#8b5cf6', '#
           v-for="(m, idx) in members"
           :key="m.id"
           :class="[
-            'flex items-center gap-3 px-3 py-2.5',
+            'flex flex-wrap items-center gap-3 px-3 py-2.5',
             primaryMemberId === m.id
               ? 'bg-blue-50/80'
               : isActive(m.id) ? 'bg-emerald-50/30' : 'bg-white hover:bg-slate-50/50'
@@ -295,16 +304,22 @@ const COLOR_PRESETS = ['#3b82f6', '#ec4899', '#10b981', '#f59e0b', '#8b5cf6', '#
               class="avatar-lg flex-shrink-0"
               :style="{ background: m.color || roleColor(m.role), color: '#fff' }"
             >{{ m.emoji || roleEmoji(m.role) }}</span>
-            <div class="flex-1 min-w-0">
+            <!-- 이름 칸이 버튼에 밀려 한 글자씩 꺾이지 않게 최소 폭 — 좁으면 버튼 줄이 아래로 내려간다 -->
+            <div class="flex-1 min-w-[9rem]">
               <div class="flex items-center gap-2 flex-wrap">
                 <span class="font-semibold text-slate-900">{{ m.name }}</span>
                 <span class="text-[11px] px-1.5 py-0.5 rounded bg-slate-100 text-slate-600">{{ m.role }}</span>
                 <span v-if="primaryMemberId === m.id" class="text-[10px] px-1.5 py-0.5 rounded bg-blue-600 text-white">주 멤버</span>
                 <span v-if="isActive(m.id)" class="text-[10px] px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-700 border border-emerald-200">활성 (합산)</span>
+                <span
+                  v-if="members.length > 1 && baseMemberId === m.id"
+                  class="text-[10px] px-1.5 py-0.5 rounded bg-violet-100 text-violet-700 border border-violet-200"
+                  title="명의자가 비어 있는 카드와 소속 없는 거래를 이 구성원 것으로 계산합니다 (카드 관리·소득공제)"
+                >기준</span>
               </div>
               <div v-if="m.note" class="text-[11px] text-slate-500 mt-0.5 truncate">{{ m.note }}</div>
             </div>
-            <div class="flex gap-1.5 flex-wrap">
+            <div class="flex gap-1.5 flex-wrap justify-end ml-auto">
               <label class="flex items-center gap-1 text-xs text-slate-600 select-none cursor-pointer" :title="primaryMemberId === m.id ? '주 멤버는 항상 활성' : '활성/비활성 토글'">
                 <input
                   type="checkbox"
@@ -322,6 +337,13 @@ const COLOR_PRESETS = ['#3b82f6', '#ec4899', '#10b981', '#f59e0b', '#8b5cf6', '#
                 title="이 멤버를 신규 입력 시 자동 태깅되는 주 멤버로 설정"
                 @click="setPrimary(m.id)"
               >주 멤버로</button>
+              <button
+                v-if="members.length > 1 && baseMemberId !== m.id"
+                type="button"
+                class="btn-mini"
+                title="명의자가 비어 있는 카드와 소속 없는 거래를 이 구성원 것으로 계산 (카드 관리·소득공제)"
+                @click="onSetBase(m.id, m.name)"
+              >기준으로</button>
               <button type="button" class="btn-mini" @click="startEdit(m)">편집</button>
               <button type="button" class="btn-mini-danger" @click="onRemove(m.id, m.name)">삭제</button>
             </div>
@@ -348,6 +370,7 @@ const COLOR_PRESETS = ['#3b82f6', '#ec4899', '#10b981', '#f59e0b', '#8b5cf6', '#
         <li><b>주 멤버</b>는 새로 입력하는 거래/카드/대출/납입의 자동 태깅 대상이고 항상 활성입니다.</li>
         <li>예: 남편만 체크 = 남편 데이터, 둘 다 체크 = 가족 합산. 자녀를 추가하고 체크하면 자녀 지출까지 함께 합산.</li>
         <li>멤버를 다른 멤버로 바꾸려면 항목 우측 "주 멤버로" 버튼을 누르세요. 기존 데이터의 소속은 변경되지 않습니다.</li>
+        <li><b>기준</b> 멤버는 명의자가 비어 있는 카드와 소속 없는 거래를 카드 관리·소득공제에서 누구 것으로 볼지 정합니다. 주 멤버 선택이나 순서 변경으로는 바뀌지 않고 "기준으로" 버튼으로만 바뀝니다. 카드마다 명의자를 정하려면 데이터 점검 › 카드 명의자에서 확정하세요.</li>
         <li>최소 한 명의 멤버는 유지되어야 합니다. 변경 사항은 자동 저장됩니다.</li>
       </ul>
     </section>

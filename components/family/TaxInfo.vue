@@ -60,7 +60,8 @@ function estimateSalary(m: FamilyMember): number {
   const months = now.getMonth() + 1
   let sum = 0
   for (const t of transactions.value) {
-    if ((t.memberId || fam.primaryMemberId.value) !== m.id) continue
+    // 소속 없는 거래는 기준 멤버 — 주 멤버 선택에 따라 추정 급여가 바뀌지 않게 (useCardDeduction과 같은 규칙)
+    if ((t.memberId || fam.baseMemberId.value) !== m.id) continue
     const d = t.date instanceof Date ? t.date : new Date(t.date as unknown as string)
     if (d.getFullYear() !== thisYear) continue
     if (flowKind(t) !== '수입' || !SALARY_RE.test(t.category)) continue

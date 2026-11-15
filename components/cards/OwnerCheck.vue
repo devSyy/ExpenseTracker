@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // 데이터 점검 — '카드 명의자 확인' (설계 docs/카드_가족구분_소득공제_기능설계.md §4-5·§9 E-08)
-//  - 삭제된 구성원을 가리키는 카드 → 지금은 주 멤버로 계산 중
-//  - 명의자가 비어 있는 카드(구버전·자동생성) → 주 멤버로 간주 중
+//  - 삭제된 구성원을 가리키는 카드 → 지금은 기준 멤버(가족 관리에서 지정)로 계산 중
+//  - 명의자가 비어 있는 카드(구버전·자동생성) → 기준 멤버로 간주 중 (주 멤버 선택과 무관)
 //  - 연결 결제수단 거래의 70% 이상을 다른 구성원이 올린 카드 → 명의자가 틀렸을 수 있음
 // 판정은 utils/cardOwner.ts. 자동으로 바꾸지 않고, 사용자가 추천을 적용하거나 직접 고른다.
 import { computed } from 'vue'
@@ -68,14 +68,14 @@ function confirmLabel(i: OwnerIssue): string {
 }
 const recommendable = computed(() => rows.value.filter((r) => r.issue.suggestedOwnerId && r.issue.suggestedOwnerId !== r.card.memberId))
 
-// 명의자가 비어 있지만 추천도 주 멤버라 경고하지 않는 카드 — 접힌 안내로만 보여 준다
-const primaryId = computed(() => fam.primaryMemberId.value)
+// 명의자가 비어 있지만 추천도 기준 멤버라 경고하지 않는 카드 — 접힌 안내로만 보여 준다
+const primaryId = computed(() => fam.baseMemberId.value)
 const quietUnset = computed(() =>
   cards.unsetOwnerCardIds.value
     .map((id) => cards.state.value.cards.find((c) => c.id === id))
     .filter((c): c is NonNullable<typeof c> => !!c)
 )
-/** 추천이 없는 '삭제된 구성원' 카드 + 조용한 '명의자 없음' 카드 — 지금 계산 중인 명의자(주 멤버)로 한꺼번에 확정 */
+/** 추천이 없는 '삭제된 구성원' 카드 + 조용한 '명의자 없음' 카드 — 지금 계산 중인 명의자(기준 멤버)로 한꺼번에 확정 */
 const confirmable = computed(() => [
   ...rows.value
     .filter((r) => r.issue.kind === 'orphan' && !r.issue.suggestedOwnerId && r.issue.currentOwnerId)
@@ -104,7 +104,7 @@ function applyAll() {
     <template v-else>
       <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
         <p class="text-[11px] text-slate-500 flex-1 min-w-[14rem]">
-          카드마다 누구 명의인지 확인해요. 명의자는 구성원별 카드 보기와 (예정) 카드 소득공제 계산의 기준이 됩니다.
+          카드마다 누구 명의인지 확인해요. 명의자는 구성원별 카드 보기와 카드 소득공제 계산의 기준이 됩니다. 명의자가 비어 있으면 가족 관리의 기준 멤버 카드로 계산해요.
           추천은 그 카드 결제수단의 거래를 가장 많이 올린 구성원이에요 — 공유 카드처럼 올린 사람과 명의자가 다를 수 있으니 확인 후 적용하세요.
         </p>
         <div class="flex gap-1.5 flex-wrap">

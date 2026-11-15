@@ -20,9 +20,12 @@ const { transactions: dashboardTxs } = useExpenses()
 
 const memberIdSet = computed(() => new Set(useFamily().members.value.map((m) => m.id)))
 
-/** 카드 명의자 — memberId가 없거나 삭제된 구성원이면 주 멤버 (utils/cardOwner.ts) */
+/**
+ * 카드 명의자 — memberId가 없거나 삭제된 구성원이면 기준 멤버(가족 관리에서 지정) (utils/cardOwner.ts).
+ * 주 멤버(업로드 대상)를 쓰지 않는다: 사이드바에서 주 멤버를 고를 때마다 카드 명의자가 바뀌면 안 된다.
+ */
 function ownerIdOf(card: CardItem): string | null {
-  return resolveCardOwner(card, memberIdSet.value, useFamily().primaryMemberId.value)
+  return resolveCardOwner(card, memberIdSet.value, useFamily().baseMemberId.value)
 }
 
 /**
@@ -36,10 +39,10 @@ const visibleCards = computed<CardItem[]>(() => {
 
 /** 명의자 확인이 필요한 카드 (데이터 점검) — 활성 필터와 무관하게 전체 카드·전체 거래 기준 */
 const ownerIssues = computed<OwnerIssue[]>(() =>
-  cardOwnerIssues(state.value.cards, dashboardTxs.value, memberIdSet.value, useFamily().primaryMemberId.value)
+  cardOwnerIssues(state.value.cards, dashboardTxs.value, memberIdSet.value, useFamily().baseMemberId.value)
 )
 
-/** 명의자가 비어 있지만 경고할 근거는 없는 카드 — 주 멤버로 계산 중 */
+/** 명의자가 비어 있지만 경고할 근거는 없는 카드 — 기준 멤버로 계산 중 */
 const unsetOwnerCardIds = computed<string[]>(() => unsetCardIds(state.value.cards, ownerIssues.value, memberIdSet.value))
 
 /** 사용자가 명의자를 지정·확인 — 같은 값이어도 ownerConfirmed를 남겨 '거래와 다름' 경고를 끈다 */
@@ -387,7 +390,7 @@ function autoGenerateFromDashboard(): { added: number; skipped: number } {
   }
   const palette = ['#0046ff', '#10b981', '#f59e0b', '#ef4444', '#8b5cf6', '#0ea5e9', '#f97316', '#22c55e', '#1428a0', '#ffbc00']
   const tax = useTaxonomies()
-  const primaryId = useFamily().primaryMemberId.value
+  const baseId = useFamily().baseMemberId.value
   let added = 0
   let skipped = 0
   const newCards: CardItem[] = []
@@ -406,8 +409,8 @@ function autoGenerateFromDashboard(): { added: number; skipped: number } {
       benefits: [],
       note: '',
       linkedPaymentMethods: [pm],
-      // 명의자 기본값: 이 결제수단 거래를 가장 많이 올린 구성원 (없으면 주 멤버)
-      memberId: inferOwnerFromTxs([pm], dashboardTxs.value, memberIdSet.value, primaryId) ?? undefined
+      // 명의자 기본값: 이 결제수단 거래를 가장 많이 올린 구성원 (없으면 기준 멤버)
+      memberId: inferOwnerFromTxs([pm], dashboardTxs.value, memberIdSet.value, baseId) ?? undefined
     })
     added++
   }

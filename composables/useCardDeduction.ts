@@ -34,7 +34,7 @@ export interface DedRow {
   /** 공제 계산 대상이 아니면 그 사유 (지출 제외·이체 등) */
   skipped: string | null
   cls: Classified | null
-  /** 카드 명의자(없으면 거래 올린 사람, 그것도 없으면 주 멤버) */
+  /** 카드 명의자(없으면 거래 올린 사람, 그것도 없으면 기준 멤버) */
   ownerId: string | null
   /** 사용액이 합산되는 근로자 (없으면 귀속 없음) */
   earnerId: string | null
@@ -78,7 +78,8 @@ const rows = computed<DedRow[]>(() => {
   const tax = useTaxonomies()
   const fam = useFamily()
   const cards = useCards()
-  const primary = fam.primaryMemberId.value
+  // 소속 없는 거래의 귀속 대체값 — 주 멤버(업로드 대상)가 아니라 기준 멤버. 주 멤버를 고를 때마다 공제액이 옮겨 가면 안 된다.
+  const base = fam.baseMemberId.value
   const ctx = {
     paymentKind: (pm: string) => tax.paymentKind(pm),
     cardTypeOf: (pm: string) => cardByPayment.value.get(pm)?.type,
@@ -100,8 +101,8 @@ const rows = computed<DedRow[]>(() => {
       if (kind !== '지출') skipped = kind === null ? '이체·충전' : kind
     }
     const card = cardByPayment.value.get(t.paymentMethod)
-    // 연결 카드가 없으면 거래를 올린 사람 — 비었거나 삭제된 구성원이면 주 멤버 (카드 명의자 resolveCardOwner와 같은 규칙)
-    const uploader = t.memberId && memberIds.has(t.memberId) ? t.memberId : primary
+    // 연결 카드가 없으면 거래를 올린 사람 — 비었거나 삭제된 구성원이면 기준 멤버 (카드 명의자 resolveCardOwner와 같은 규칙)
+    const uploader = t.memberId && memberIds.has(t.memberId) ? t.memberId : base
     const ownerId = card ? cards.ownerIdOf(card) : uploader
     const earnerId = attributeEarner(ownerId, profiles.value)
     if (skipped) { out.push({ tx: t, amount: 0, skipped, cls: null, ownerId, earnerId }); continue }

@@ -132,7 +132,7 @@ function startEditCard(card: CardItem, ownerId: string | null) {
   editingCardId.value = card.id
   Object.assign(editCardDraft, card, {
     linkedPaymentMethods: (card.linkedPaymentMethods ?? []).slice(),
-    // 삭제된 구성원을 가리키던 카드는 지금 계산에 쓰는 명의자(주 멤버)로 채워 둔다
+    // 삭제된 구성원을 가리키던 카드는 지금 계산에 쓰는 명의자(가족 관리의 기준 멤버)로 채워 둔다
     memberId: ownerId ?? undefined
   })
 }

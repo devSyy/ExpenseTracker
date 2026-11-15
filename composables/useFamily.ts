@@ -32,6 +32,17 @@ const activeMembers = computed<FamilyMember[]>(() =>
   state.value.members.filter((m) => activeMemberIds.value.includes(m.id))
 )
 const hasActiveMember = computed<boolean>(() => activeMemberIds.value.length > 0)
+/**
+ * 기준 멤버 — 소속이 비어 있는 카드·거래를 **계산상** 누구 것으로 볼지 정할 때 쓴다 (FamilyState.baseMemberId).
+ * 주 멤버는 사이드바에서 이름을 누를 때마다 바뀌므로(업로드 대상), 카드 명의자·소득공제 귀속의 대체값으로 쓰면
+ * 주 멤버를 고를 때마다 카드와 공제액이 다른 사람에게 옮겨 간다. 목록 순서(▲▼)에도 묶지 않는다.
+ * 저장값이 사라진 구성원을 가리키면(동기화 경합 등) 목록 맨 위 구성원.
+ */
+const baseMemberId = computed<string | null>(() => {
+  const id = state.value.baseMemberId
+  if (id && state.value.members.some((m) => m.id === id)) return id
+  return state.value.members[0]?.id ?? null
+})
 const primaryMember = computed<FamilyMember | null>(() =>
   state.value.members.find((m) => m.id === state.value.primaryMemberId) ?? state.value.members[0] ?? null
 )
@@ -73,6 +84,12 @@ function setPrimary(id: string) {
     ? state.value.activeMemberIds
     : [...state.value.activeMemberIds, id]
   state.value = { ...state.value, primaryMemberId: id, activeMemberIds: active }
+}
+
+/** 기준 멤버 변경 — 명의자 없는 카드·소속 없는 거래의 귀속이 이 사람으로 바뀐다 (가족 관리에서만) */
+function setBaseMember(id: string) {
+  if (!state.value.members.some((m) => m.id === id)) return
+  state.value = { ...state.value, baseMemberId: id }
 }
 
 function toggleActive(id: string) {
@@ -145,11 +162,16 @@ function removeMember(id: string): boolean {
   const nextMembers = state.value.members.filter((m) => m.id !== id)
   let primary = state.value.primaryMemberId
   if (primary === id) primary = nextMembers[0]?.id ?? null
+  // 기준 멤버를 지우면 지금 계산에 쓰이던 대체값(baseMemberId computed)과 같은 규칙으로 맨 위 구성원
+  const base = state.value.baseMemberId && state.value.baseMemberId !== id && nextMembers.some((m) => m.id === state.value.baseMemberId)
+    ? state.value.baseMemberId
+    : nextMembers[0]?.id ?? null
   const nextActive = state.value.activeMemberIds.filter((x) => x !== id)
   state.value = {
     ...state.value,
     members: nextMembers,
     primaryMemberId: primary,
+    baseMemberId: base,
     activeMemberIds: nextActive.length > 0 ? nextActive : (primary ? [primary] : [])
   }
   return true
@@ -182,6 +204,7 @@ export function useFamily() {
     familyName,
     primaryMember,
     primaryMemberId,
+    baseMemberId,
     activeMembers,
     activeMemberIds,
     activeMemberSet,
@@ -193,6 +216,7 @@ export function useFamily() {
     isMemberActive,
     setFamilyName,
     setPrimary,
+    setBaseMember,
     setUploadTarget,
     toggleActive,
     activateAll,
