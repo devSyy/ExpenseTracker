@@ -38,7 +38,8 @@ const {
   cardDetails,
   DORMANT_MONTHS,
   usageOf,
-  ownerOf,
+  linkConflictOf,
+  clearUploaderScope,
   ownerIssues,
   unlinkedPaymentMethods,
   brokenLinksOf,
@@ -415,9 +416,18 @@ function fmtDate(v: unknown): string {
   return formatDate(d)
 }
 /** 이미 다른 카드가 쓰는 결제수단인지 (이중 집계 방지) */
+/** 다른 카드가 같은 결제수단을 이미 쓰는지 — 올린 사람 범위가 서로 다르면 겹치지 않는다 (useCards.linkConflictOf) */
 function takenByOther(pm: string, cardId: string | null): boolean {
-  const o = ownerOf(pm)
-  return !!o && o.id !== cardId
+  const scope = cardId ? state.value.cards.find((c) => c.id === cardId)?.uploaderScope : undefined
+  return !!linkConflictOf(pm, cardId, scope)
+}
+function conflictName(pm: string, cardId: string | null): string {
+  const scope = cardId ? state.value.cards.find((c) => c.id === cardId)?.uploaderScope : undefined
+  return linkConflictOf(pm, cardId, scope)?.name ?? ''
+}
+function onClearScope(cardId: string) {
+  if (!window.confirm('올린 사람 범위를 풀까요? 이 카드가 다시 이 결제수단의 모든 사람 거래를 받습니다(같은 결제수단의 다른 범위 카드는 그대로).')) return
+  if (clearUploaderScope(cardId)) notify('ok', withBackupHint('올린 사람 범위를 풀었습니다'))
 }
 function onLinkSuggested(cardId: string, pm: string) {
   if (linkPayment(cardId, pm)) notify('ok', withBackupHint(`'${pm}' 연결됨 — 사용내역이 동기화되었습니다`))
@@ -791,7 +801,7 @@ function lightenColor(hex: string | undefined, amount = 30): string {
                 (newCardDraft.linkedPaymentMethods ?? []).includes(pm) ? 'pm-chip-active' : ''
               ]"
               :disabled="takenByOther(pm, null)"
-              :title="takenByOther(pm, null) ? `'${ownerOf(pm)?.name}' 카드에 연결됨` : ''"
+              :title="takenByOther(pm, null) ? `'${conflictName(pm, null)}' 카드에 연결됨` : ''"
               @click="toggleNewLink(pm)"
             >{{ pm }}</button>
           </div>
@@ -826,7 +836,12 @@ function lightenColor(hex: string | undefined, amount = 30): string {
         >
           <!-- 편집 모드 -->
           <div v-if="editingCardId === d.card.id" class="space-y-2 text-slate-900">
-            <div v-if="showOwner" class="flex items-center gap-1 flex-wrap" role="radiogroup" aria-label="명의자">
+            <!-- 올린 사람 범위가 있는 카드는 명의자 = 범위 구성원 (구성원별로 나눈 카드) -->
+            <div v-if="showOwner && d.card.uploaderScope && memberById(d.card.uploaderScope)" class="flex items-center gap-1.5 flex-wrap text-[11px] text-slate-600">
+              <span>명의자 {{ memberById(d.card.uploaderScope)!.name }} · 올린 사람이 {{ memberById(d.card.uploaderScope)!.name }}인 거래만 계산</span>
+              <button type="button" class="btn-mini" @click="onClearScope(d.card.id)">범위 풀기</button>
+            </div>
+            <div v-else-if="showOwner" class="flex items-center gap-1 flex-wrap" role="radiogroup" aria-label="명의자">
               <span class="text-[11px] text-slate-500 mr-0.5">명의자</span>
               <button
                 v-for="m in fam.members.value"
@@ -868,7 +883,7 @@ function lightenColor(hex: string | undefined, amount = 30): string {
                     (editCardDraft.linkedPaymentMethods ?? []).includes(pm) ? 'pm-chip-active' : ''
                   ]"
                   :disabled="takenByOther(pm, editingCardId)"
-                  :title="takenByOther(pm, editingCardId) ? `'${ownerOf(pm)?.name}' 카드에 연결됨` : ''"
+                  :title="takenByOther(pm, editingCardId) ? `'${conflictName(pm, editingCardId)}' 카드에 연결됨` : ''"
                   @click="toggleEditLink(pm)"
                 >{{ pm }}</button>
               </div>
@@ -904,6 +919,11 @@ function lightenColor(hex: string | undefined, amount = 30): string {
 
             <div v-if="d.linked" class="mt-2 flex flex-wrap gap-1">
               <span v-for="pm in d.card.linkedPaymentMethods" :key="pm" class="text-[10px] px-1.5 py-0.5 rounded bg-black/20" :class="brokenLinksOf(d.card).includes(pm) ? 'line-through opacity-70' : ''">{{ pm }}</span>
+              <span
+                v-if="showOwner && d.card.uploaderScope && memberById(d.card.uploaderScope)"
+                class="text-[10px] px-1.5 py-0.5 rounded bg-white/25"
+                :title="`이름이 같은 결제수단이라도 올린 사람이 ${memberById(d.card.uploaderScope)!.name}인 거래만 이 카드로 계산해요 (데이터 점검에서 구성원별로 나눔)`"
+              >{{ memberById(d.card.uploaderScope)!.name }} 거래만</span>
             </div>
 
             <div class="mt-3 pt-3 border-t border-white/30">

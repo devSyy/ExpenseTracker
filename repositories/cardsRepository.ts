@@ -37,6 +37,14 @@ export interface CardItem {
   memberId?: string
   /** 사용자가 명의자를 직접 지정·확인함 — 데이터 점검의 '거래와 다름' 경고를 끈다 (utils/cardOwner.ts) */
   ownerConfirmed?: boolean
+  /**
+   * 올린 사람 범위 — 이 구성원이 올린 거래만 이 카드 거래로 본다 (명의자도 이 구성원).
+   * 남편·아내가 '네이버페이 간편결제'처럼 이름이 같은 다른 계정을 쓸 때 데이터 점검의 '구성원별로 나누기'가 채운다.
+   * 같은 결제수단에 범위가 다른 카드가 여러 장 연결될 수 있다. 없으면 그 결제수단의 모든 거래 (utils/cardOwner.ts)
+   */
+  uploaderScope?: string
+  /** 여러 구성원이 함께 쓰는 카드로 확인함 — 데이터 점검의 '여러 구성원 사용' 경고를 끈다 */
+  allowShared?: boolean
 }
 
 export interface CardState {

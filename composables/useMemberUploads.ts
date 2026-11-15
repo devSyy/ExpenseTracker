@@ -301,11 +301,15 @@ function save(memberId: string | null | undefined): MemberSaveResult {
   // 보유 카드 명의자 자동 식별 — 이 파일의 결제수단에 연결된 카드 중 명의자가 비어 있는 것만 채운다.
   // 실패해도 거래 저장은 이미 끝났으므로 저장 결과에는 영향을 주지 않는다.
   try {
-    const owners = useCards().assignOwnersFromUpload(new Set(plainPaymentMethods(slot.transactions)))
-    if (owners.length > 0) {
+    const { assigned, shared } = useCards().assignOwnersFromUpload(new Set(plainPaymentMethods(slot.transactions)))
+    if (assigned.length > 0) {
       const fam = useFamily()
-      const names = owners.slice(0, 3).map((o) => `${o.name}→${fam.memberName(o.memberId)}`).join(', ')
-      parts.push(`카드 명의자 자동 지정 ${owners.length}장 (${names}${owners.length > 3 ? ' 외' : ''})`)
+      const names = assigned.slice(0, 3).map((o) => `${o.name}→${fam.memberName(o.memberId)}`).join(', ')
+      parts.push(`카드 명의자 자동 지정 ${assigned.length}장 (${names}${assigned.length > 3 ? ' 외' : ''})`)
+    }
+    // 여러 구성원이 올린 카드는 한 사람에게 몰지 않는다 — 데이터 점검에서 구성원별로 나누도록 안내
+    if (shared.length > 0) {
+      parts.push(`여러 구성원이 올린 카드 ${shared.length}장 (${shared.slice(0, 2).join(', ')}${shared.length > 2 ? ' 외' : ''}) — 데이터 점검 › 카드 명의자에서 구성원별로 나눌 수 있어요`)
     }
   } catch { /* 명의자 지정은 부가 기능 */ }
   slot.message = parts.join(' · ')

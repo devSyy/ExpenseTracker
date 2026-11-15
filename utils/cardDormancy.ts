@@ -36,44 +36,51 @@ export function monthsBefore(d: Date, n: number): Date {
 
 /**
  * 거래 목록을 한 번 훑어 판정에 필요한 색인을 만든다 — 카드마다 전체 거래를 다시 훑지 않게.
+ * keyOf: 거래를 묶는 열쇠. 기본은 결제수단 이름. 카드 화면은 카드 ID(utils/cardOwner.ts buildCardResolver)를 쓴다 —
+ * 이름이 같은 다른 사람 계정을 '올린 사람 범위'로 나눈 카드가 서로의 사용 이력을 가져가지 않게.
  */
-export function buildDormancyIndex(txs: readonly DormancyTx[]) {
-  const lastByPm = new Map<string, number>()
+export function buildDormancyIndex<T extends DormancyTx>(
+  txs: readonly T[],
+  keyOf: (t: T) => string | null = (t) => t.paymentMethod || null
+) {
+  const lastByKey = new Map<string, number>()
   const lastByMember = new Map<string, number>()
-  const uploadersByPm = new Map<string, Set<string>>()
+  const uploadersByKey = new Map<string, Set<string>>()
   let lastAll = -Infinity
   for (const t of txs) {
     const time = toTime(t.date)
     if (!Number.isFinite(time)) continue
     if (time > lastAll) lastAll = time
-    const pm = t.paymentMethod
-    if (pm && time > (lastByPm.get(pm) ?? -Infinity)) lastByPm.set(pm, time)
     const who = t.memberId ?? ''
     if (time > (lastByMember.get(who) ?? -Infinity)) lastByMember.set(who, time)
-    if (pm) {
-      const s = uploadersByPm.get(pm) ?? new Set<string>()
-      s.add(who)
-      uploadersByPm.set(pm, s)
-    }
+    const key = keyOf(t)
+    if (!key) continue
+    if (time > (lastByKey.get(key) ?? -Infinity)) lastByKey.set(key, time)
+    const s = uploadersByKey.get(key) ?? new Set<string>()
+    s.add(who)
+    uploadersByKey.set(key, s)
   }
-  return { lastByPm, lastByMember, uploadersByPm, lastAll }
+  return { lastByKey, lastByMember, uploadersByKey, lastAll }
 }
 
 export type DormancyIndex = ReturnType<typeof buildDormancyIndex>
 
-/** 카드 한 장 판정. 연결 결제수단이 없으면 null(판정 안 함). */
+/**
+ * 카드 한 장 판정. keys는 색인의 열쇠(기본: 연결 결제수단 이름들, 카드 화면: [카드 ID]).
+ * 비어 있으면(결제수단 미연결 카드) null — 판정 안 함.
+ */
 export function dormancyOf(
-  linkedPaymentMethods: readonly string[] | undefined,
+  keys: readonly string[] | undefined,
   index: DormancyIndex,
   months: number = DORMANT_MONTHS
 ): Dormancy | null {
-  const pms = linkedPaymentMethods ?? []
-  if (pms.length === 0) return null
+  const list = keys ?? []
+  if (list.length === 0) return null
   let last = -Infinity
   let ref = -Infinity
-  for (const pm of pms) {
-    last = Math.max(last, index.lastByPm.get(pm) ?? -Infinity)
-    for (const who of index.uploadersByPm.get(pm) ?? []) ref = Math.max(ref, index.lastByMember.get(who) ?? -Infinity)
+  for (const k of list) {
+    last = Math.max(last, index.lastByKey.get(k) ?? -Infinity)
+    for (const who of index.uploadersByKey.get(k) ?? []) ref = Math.max(ref, index.lastByMember.get(who) ?? -Infinity)
   }
   if (!Number.isFinite(ref)) ref = index.lastAll
   if (!Number.isFinite(ref)) return { lastUsedAt: null, refDate: null, dormant: false }   // 거래가 전혀 없음 — 판단 보류

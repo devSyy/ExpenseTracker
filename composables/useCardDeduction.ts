@@ -65,7 +65,10 @@ const rules = computed(() => resolved.value.rules)
 
 const profiles = computed<Map<string, TaxProfile>>(() => resolveTaxProfiles(useFamily().members.value))
 
-/** 결제수단 → 연결 카드 */
+/**
+ * 결제수단 → 연결 카드 (첫 번째) — 카드 구분(하이브리드 여부) 판정용.
+ * 명의(귀속)는 이걸 쓰지 않고 useCards.cardOfTx(올린 사람 범위까지 본다)를 쓴다.
+ */
 const cardByPayment = computed(() => {
   const map = new Map<string, ReturnType<typeof useCards>['state']['value']['cards'][number]>()
   for (const c of useCards().state.value.cards) for (const pm of c.linkedPaymentMethods ?? []) if (!map.has(pm)) map.set(pm, c)
@@ -100,7 +103,8 @@ const rows = computed<DedRow[]>(() => {
       const kind = flowKind(t)
       if (kind !== '지출') skipped = kind === null ? '이체·충전' : kind
     }
-    const card = cardByPayment.value.get(t.paymentMethod)
+    // 결제수단 이름 + 올린 사람 범위로 찾는다 — 이름이 같은 남편·아내 계정을 나눈 카드는 각자 명의로 귀속 (useCards.cardOfTx)
+    const card = cards.cardOfTx(t)
     // 연결 카드가 없으면 거래를 올린 사람 — 비었거나 삭제된 구성원이면 기준 멤버 (카드 명의자 resolveCardOwner와 같은 규칙)
     const uploader = t.memberId && memberIds.has(t.memberId) ? t.memberId : base
     const ownerId = card ? cards.ownerIdOf(card) : uploader

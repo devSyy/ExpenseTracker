@@ -11,7 +11,10 @@ import { useTaxonomies } from '~/composables/useTaxonomies'
 import { PAYMENT_KINDS, type PaymentKind, type Transaction } from '~/utils/types'
 import { isLocalCurrencyTx } from '~/utils/localCurrency'
 import { localOnly } from '~/utils/syncEngine'
-import { resolveCardOwner, inferOwnerFromTxs, cardOwnerIssues, unsetCardIds, ownersFromUpload, type OwnerIssue } from '~/utils/cardOwner'
+import {
+  resolveCardOwner, inferOwnerFromTxs, cardOwnerIssues, unsetCardIds, ownersFromUpload, buildCardResolver, groupTxsByCard,
+  planSplit, scopeOf, type OwnerIssue
+} from '~/utils/cardOwner'
 import { buildDormancyIndex, dormancyOf, DORMANT_MONTHS, type Dormancy } from '~/utils/cardDormancy'
 
 export type { CardBenefitTier, CardItem, CardState }
@@ -52,15 +55,34 @@ function setCardOwner(cardId: string, memberId: string): boolean {
   return updateCard(cardId, { memberId, ownerConfirmed: true })
 }
 
+// ── 거래 → 카드 연결 (utils/cardOwner.ts buildCardResolver) ──
+// 결제수단 이름 + '올린 사람 범위'로 찾는다. 이름이 같은 남편·아내 계정을 나눈 카드가 서로의 거래를 가져가지 않게.
+
+/** 거래 → 카드 ID 찾기 */
+const resolver = computed(() => buildCardResolver(state.value.cards, memberIdSet.value, useFamily().baseMemberId.value))
+/** 이 거래가 연결된 카드 ID (없으면 null) — 소득공제 귀속도 이 함수를 쓴다 */
+function cardIdOfTx(t: Pick<Transaction, 'paymentMethod' | 'memberId'>): string | null {
+  return resolver.value(t)
+}
+/** 이 거래가 연결된 카드 */
+function cardOfTx(t: Pick<Transaction, 'paymentMethod' | 'memberId'>): CardItem | undefined {
+  const id = cardIdOfTx(t)
+  return id ? cardById.value.get(id) : undefined
+}
+const cardById = computed(() => new Map(state.value.cards.map((c) => [c.id, c])))
+/** 카드별 전체 거래 (기간·숨김 카테고리 무관) — 명의 점검·나누기용 */
+const txsByCard = computed(() => groupTxsByCard(dashboardTxs.value, resolver.value))
+
 /**
  * 엑셀 업로드 저장 직후 — 그 파일의 결제수단에 연결된, 명의자 없는 카드의 명의자를 거래 올린 구성원으로 채운다
  * (utils/cardOwner.ts ownersFromUpload). 사용자가 확인한 것은 아니므로 ownerConfirmed는 남기지 않는다.
- * 반환: 지정한 카드 이름과 구성원 ID — 업로드 결과 안내용.
+ * 여러 구성원이 올린 카드는 지정하지 않고 shared로 돌려준다 — 데이터 점검의 '구성원별로 나누기' 안내용.
  */
-function assignOwnersFromUpload(paymentMethods: Iterable<string>): { name: string; memberId: string }[] {
-  const picks = ownersFromUpload(state.value.cards, paymentMethods, dashboardTxs.value, memberIdSet.value)
-  if (!picks.length) return []
-  const byId = new Map(picks.map((p) => [p.cardId, p.memberId]))
+function assignOwnersFromUpload(paymentMethods: Iterable<string>): { assigned: { name: string; memberId: string }[]; shared: string[] } {
+  const picks = ownersFromUpload(state.value.cards, paymentMethods, dashboardTxs.value, memberIdSet.value, useFamily().baseMemberId.value)
+  const shared = picks.shared.map((id) => cardById.value.get(id)?.name ?? '').filter(Boolean)
+  if (!picks.assigned.length) return { assigned: [], shared }
+  const byId = new Map(picks.assigned.map((p) => [p.cardId, p.memberId]))
   const assigned: { name: string; memberId: string }[] = []
   const next = state.value.cards.map((c) => {
     const m = byId.get(c.id)
@@ -69,7 +91,83 @@ function assignOwnersFromUpload(paymentMethods: Iterable<string>): { name: strin
     return { ...c, memberId: m }
   })
   state.value = { ...state.value, cards: next }
-  return assigned
+  return { assigned, shared }
+}
+
+/**
+ * 구성원별로 나누기 — 이 카드 거래를 올린 구성원마다 카드 한 장씩 (utils/cardOwner.ts planSplit).
+ *  - 지금 카드: 범위·명의 = keep 구성원, 혜택 단계·메모 그대로
+ *  - 새 카드: 같은 결제수단·이름·구분·색, 범위·명의 = 그 구성원, 혜택 단계는 비움(카드마다 혜택이 다를 수 있다)
+ * 반환: 새로 만든 카드 수 (나눌 것이 없으면 0)
+ */
+function splitCardByUploader(cardId: string): number {
+  return splitCards([cardId])
+}
+/** 여러 장을 한 번에 나눈다 (저장 한 번) */
+function splitCards(cardIds: readonly string[]): number {
+  const fam = useFamily()
+  const base = fam.baseMemberId.value
+  const ids = new Set(cardIds)
+  let added = 0
+  const next: CardItem[] = []
+  for (const c of state.value.cards) {
+    if (!ids.has(c.id) || scopeOf(c, memberIdSet.value)) { next.push(c); continue }
+    const plan = planSplit(c, txsByCard.value.get(c.id) ?? [], memberIdSet.value, base)
+    if (!plan) { next.push(c); continue }
+    next.push({ ...c, uploaderScope: plan.keep, memberId: plan.keep, ownerConfirmed: true, allowShared: undefined })
+    for (const m of plan.others) {
+      next.push({
+        ...c,
+        id: createId('cd_'),
+        uploaderScope: m,
+        memberId: m,
+        ownerConfirmed: true,
+        allowShared: undefined,
+        benefits: [],
+        monthlySpending: 0,
+        note: ''
+      })
+      added++
+    }
+  }
+  if (added > 0) state.value = { ...state.value, cards: next }
+  return added
+}
+
+/** 여러 구성원이 함께 쓰는 카드로 확인 — '여러 구성원 사용' 경고를 끄고, 지금 명의자를 확정한다 */
+function markCardShared(cardId: string): boolean {
+  const card = cardById.value.get(cardId)
+  if (!card) return false
+  const owner = ownerIdOf(card)
+  return updateCard(cardId, { allowShared: true, ownerConfirmed: true, ...(owner ? { memberId: owner } : {}) })
+}
+
+/** 범위 해제 — 다시 그 결제수단의 모든 거래를 받는다 (같은 결제수단의 다른 범위 카드는 그대로) */
+function clearUploaderScope(cardId: string): boolean {
+  return updateCard(cardId, { uploaderScope: undefined })
+}
+
+/**
+ * 연결된 결제수단의 거래가 한 건도 없는 카드 — 예전 업로드의 결제수단이 교체 저장으로 사라진 흔적 (데이터 점검).
+ * 결제수단이 연결되지 않은 수동 카드는 제외.
+ */
+const cardsWithoutTxs = computed<CardItem[]>(() => {
+  const live = new Set<string>()
+  for (const t of dashboardTxs.value) if (t.paymentMethod) live.add(t.paymentMethod)
+  return state.value.cards.filter((c) => (c.linkedPaymentMethods ?? []).length > 0 && (c.linkedPaymentMethods ?? []).every((pm) => !live.has(pm)))
+})
+
+/**
+ * 결제수단을 이 카드에 연결하면 다른 카드와 겹치는지 — 겹치면 그 카드.
+ * 범위가 둘 다 있고 서로 다르면 겹치지 않는다(이름이 같은 다른 사람 계정). 한쪽이라도 범위가 없으면 겹친다.
+ */
+function linkConflictOf(pm: string, cardId: string | null, scope?: string | null): CardItem | undefined {
+  const mine = scope && memberIdSet.value.has(scope) ? scope : null
+  return state.value.cards.find((c) => {
+    if (c.id === cardId || !(c.linkedPaymentMethods ?? []).includes(pm)) return false
+    const theirs = scopeOf(c, memberIdSet.value)
+    return !(mine && theirs && mine !== theirs)
+  })
 }
 
 // ── 기간 선택 ──
@@ -142,16 +240,21 @@ const periodTxs = computed<Transaction[]>(() => {
   return baseTxs.value.filter((t) => ymOf(t) === ym)
 })
 
-/** 카드 한 장의 효과적 사용금액 = 연결된 paymentMethod의 **실적 인정** 거래 합계 (없으면 수동값) */
-function effectiveSpendingFor(card: CardItem): number {
-  const linked = card.linkedPaymentMethods ?? []
-  if (linked.length === 0) return card.monthlySpending || 0
-  const set = new Set(linked)
-  let sum = 0
+/** 기간 내 카드별 실적 인정 합계 — 거래마다 연결 카드 하나(cardIdOfTx)에만 더한다 */
+const periodSpendingByCard = computed(() => {
+  const out = new Map<string, number>()
   for (const t of periodTxs.value) {
-    if (set.has(t.paymentMethod) && usageStatus(t).counted) sum += Number(t.amount) || 0
+    const id = cardIdOfTx(t)
+    if (!id || !usageStatus(t).counted) continue
+    out.set(id, (out.get(id) ?? 0) + (Number(t.amount) || 0))
   }
-  return sum
+  return out
+})
+
+/** 카드 한 장의 효과적 사용금액 = 이 카드에 연결된 **실적 인정** 거래 합계 (결제수단 미연결이면 수동값) */
+function effectiveSpendingFor(card: CardItem): number {
+  if ((card.linkedPaymentMethods ?? []).length === 0) return card.monthlySpending || 0
+  return periodSpendingByCard.value.get(card.id) ?? 0
 }
 
 /** 대시보드 연결 여부 */
@@ -220,7 +323,8 @@ export interface CardDetail {
 }
 
 /** 미사용 추정 판정용 색인 — 거래 전체(기간·숨김 카테고리와 무관)를 한 번만 훑는다 */
-const dormancyIndex = computed(() => buildDormancyIndex(dashboardTxs.value))
+// 열쇠는 카드 ID — 같은 결제수단을 범위로 나눈 카드가 서로의 사용 이력을 가져가지 않게
+const dormancyIndex = computed(() => buildDormancyIndex(dashboardTxs.value, (t) => cardIdOfTx(t)))
 
 /** 설정에 등록된 결제수단 중 이 카드에 연결된 첫 번째 것 — 구분·색상의 소스 */
 function primaryPayment(card: CardItem): string | undefined {
@@ -274,7 +378,7 @@ const cardDetails = computed<CardDetail[]>(() =>
       remainingToNext,
       progressToNext,
       achievedRatio,
-      dormancy: dormancyOf(card.linkedPaymentMethods, dormancyIndex.value)
+      dormancy: dormancyOf(isLinked(card) ? [card.id] : [], dormancyIndex.value)
     }
   })
 )
@@ -301,7 +405,8 @@ const toDate = (v: unknown): Date => (v instanceof Date ? v : new Date(v as stri
 
 function usageOf(card: CardItem): UsageSummary {
   const linked = new Set(card.linkedPaymentMethods ?? [])
-  const mine = (t: Transaction) => linked.has(t.paymentMethod)
+  // 결제수단 이름 + 올린 사람 범위로 이 카드에 연결된 거래만 (cardIdOfTx)
+  const mine = (t: Transaction) => linked.has(t.paymentMethod) && cardIdOfTx(t) === card.id
 
   const rows: UsageRow[] = periodTxs.value
     .filter(mine)
@@ -371,7 +476,7 @@ function suggestLinksFor(card: CardItem): string[] {
 
 function linkPayment(cardId: string, pm: string): boolean {
   const card = state.value.cards.find((c) => c.id === cardId)
-  if (!card || ownerOf(pm)) return false
+  if (!card || linkConflictOf(pm, cardId, card.uploaderScope)) return false
   return updateCard(cardId, { linkedPaymentMethods: [...(card.linkedPaymentMethods ?? []), pm] })
 }
 
@@ -509,6 +614,14 @@ export function useCards() {
     unsetOwnerCardIds,
     setCardOwner,
     assignOwnersFromUpload,
+    cardIdOfTx,
+    cardOfTx,
+    splitCardByUploader,
+    splitCards,
+    markCardShared,
+    clearUploaderScope,
+    cardsWithoutTxs,
+    linkConflictOf,
     unlinkedPaymentMethods,
     brokenLinksOf,
     suggestLinksFor,
