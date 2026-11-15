@@ -10,6 +10,9 @@ import { PAYMENT_KINDS, PAYMENT_KIND_COLORS, type PaymentKind } from '~/utils/ty
 import { withBackupHint } from '~/utils/backupHint'
 import { onTxRow, openDashboardCard, TX_ROW_ATTRS } from '~/composables/useOpenTx'
 import { isYearPeriod } from '~/utils/cardLink'
+import { useCardDeduction } from '~/composables/useCardDeduction'
+import { attributeEarner } from '~/utils/cardDeduction'
+import { adviceMessage, type ShiftAdvice } from '~/utils/deductionAdvice'
 import { useTableSort } from '~/composables/useTableSort'
 import { sortRows } from '~/utils/tableSort'
 import { useFamily, type FamilyMember } from '~/composables/useFamily'
@@ -184,6 +187,65 @@ function onAutoGenerate() {
   } else {
     notify('ok', `이미 모든 결제수단(${r.skipped}개)이 카드에 연결되어 있습니다`)
   }
+}
+
+// ── 구성원별 공제 한도·초과와 다른 근로자 카드 추천 (보고서 docs/구성원별_공제한도_초과추천_분석보고서_2026-11-15.md) ──
+// 공제는 카드 페이지 기간과 무관하게 연간·근로자 기준·가족 전체로 계산한다(useCardDeduction).
+const ded = useCardDeduction()
+const manText = (n: number) => `${Math.round(n / 10_000).toLocaleString('ko-KR')}만`
+type MemberDeduction =
+  | { kind: 'earner'; noSalary: boolean; usage: number; threshold: number; reach: number; maxDeduction: number; excess: number; projectedExcess: number; status: string }
+  | { kind: 'dependent'; earnerName: string }
+  | null
+/** 구성원별 합계 카드 아래 공제 줄 — 근로자면 한도·초과, 소득 없는 가족이면 합산 대상 */
+function memberDeduction(memberId: string): MemberDeduction {
+  const p = ded.profiles.value.get(memberId)
+  if (!p) return null
+  if (!p.isEarner) {
+    return p.dependentOf ? { kind: 'dependent', earnerName: memberById(p.dependentOf)?.name ?? '' } : null
+  }
+  const e = ded.earners.value.find((x) => x.memberId === memberId)
+  const l = ded.limits.value.get(memberId)
+  if (!e || !l) return null
+  const r = e.actual
+  const status = r.status === 'noSalary' ? '' : l.actual.excess > 0 ? '초과' : r.base >= r.baseLimit ? '한도 도달' : r.status === 'belowThreshold' ? '기준 전' : '공제 중'
+  return {
+    kind: 'earner', noSalary: r.status === 'noSalary', usage: l.actual.totalUsage, threshold: l.actual.threshold,
+    reach: l.actual.reachUsage, maxDeduction: l.actual.maxDeduction, excess: l.actual.excess,
+    projectedExcess: l.projected?.excess ?? 0, status
+  }
+}
+
+/**
+ * 추천 받는 사람에게 공제가 붙는 카드 — 명의자(또는 그 공제 받는 사람)가 그 근로자, 예시·미사용 추정 제외. 체크카드 우선 여부.
+ * 신용·체크카드만: 간편결제처럼 공제 구분이 정해지지 않은 결제수단은 공제 계산에서 빠지므로 추천하면 안 된다(실데이터에서 발견).
+ */
+function cardsForEarner(earnerId: string, preferDebit: boolean): string[] {
+  const unmapped = new Set(ded.unmappedPayments.value.map((p) => p.pm))
+  const list = cardDetails.value.filter((d) =>
+    d.linked && !d.sample && !d.dormancy?.dormant &&
+    (d.kind === '신용카드' || d.kind === '체크카드') &&
+    (d.card.linkedPaymentMethods ?? []).some((pm) => !unmapped.has(pm)) &&
+    attributeEarner(d.ownerId, ded.profiles.value) === earnerId)
+  const rank = (d: (typeof list)[number]) => (preferDebit ? (d.kind === '체크카드' ? 0 : 1) : (d.kind === '신용카드' ? 0 : 1))
+  return list.slice().sort((a, b) => rank(a) - rank(b) || b.spending - a.spending).map((d) => d.card.name)
+}
+
+// 추천 안내 줄 닫기 — 이 기기에서만, 같은 해·같은 방향 추천은 다시 띄우지 않는다
+const ADVICE_DISMISS_KEY = 'cards:deduction-advice-dismissed:v1'
+const dismissedAdvice = ref<string[]>([])
+try { dismissedAdvice.value = JSON.parse(localStorage.getItem(ADVICE_DISMISS_KEY) ?? '[]') } catch { /* 저장소를 못 써도 안내는 동작 */ }
+const adviceKey = (a: ShiftAdvice) => `${ded.year.value}:${a.fromId}>${a.toId}`
+const visibleAdvice = computed(() => ded.advice.value.filter((a) => !dismissedAdvice.value.includes(adviceKey(a))))
+function dismissAdvice(a: ShiftAdvice) {
+  dismissedAdvice.value = [...dismissedAdvice.value, adviceKey(a)]
+  try { localStorage.setItem(ADVICE_DISMISS_KEY, JSON.stringify(dismissedAdvice.value)) } catch { /* 저장 못 해도 이번 화면에선 닫힘 */ }
+}
+const adviceLine = (a: ShiftAdvice) => adviceMessage(a, (id) => memberById(id)?.name ?? '다른 가족', cardsForEarner(a.toId, a.preferDebit))
+/** 추천 받는 사람이 사이드바에서 꺼져 있어 카드가 안 보이는지 */
+const adviceTargetHidden = (a: ShiftAdvice) => !fam.isMemberActive(a.toId)
+function openDual() {
+  router.replace({ query: { ...route.query, tab: 'deduction', view: 'dual' } })
 }
 
 /** 예시 카드(처음 실행 시 들어간 기본 카드)를 모두 지운다 */
@@ -779,7 +841,50 @@ function lightenColor(hex: string | undefined, amount = 30): string {
           <div class="mt-1 h-1.5 rounded-full bg-slate-100 overflow-hidden">
             <div class="h-full transition-all" :style="{ width: (t.ratio * 100) + '%', background: t.member.color }"></div>
           </div>
+          <!-- 올해 공제 (카드 페이지 기간과 무관한 연간 값) -->
+          <template v-for="md in [memberDeduction(t.member.id)]" :key="'ded-' + t.member.id">
+            <div v-if="md?.kind === 'earner'" class="mt-2 pt-2 border-t border-slate-100 text-[11px] text-slate-500" data-test="member-deduction">
+              <div v-if="md.noSalary">{{ ded.year.value }}년 공제 · 총급여를 넣으면 한도를 계산해요</div>
+              <template v-else>
+                <div class="flex items-center justify-between gap-2">
+                  <span :title="'공제 대상 사용액 — 지역화폐·공과금 등은 빠져 카드 사용금액과 다를 수 있어요'">{{ ded.year.value }}년 공제 대상 <b class="text-slate-700 tabular-nums">{{ manText(md.usage) }}</b></span>
+                  <span
+                    :class="['shrink-0 px-1.5 py-0.5 rounded-full font-semibold', md.status === '초과' ? 'bg-rose-100 text-rose-700' : md.status === '한도 도달' ? 'bg-blue-100 text-blue-700' : md.status === '공제 중' ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-100 text-slate-600']"
+                  >{{ md.status === '초과' ? `초과 ${manText(md.excess)}` : md.status }}</span>
+                </div>
+                <!-- 막대: 0 ~ max(한도 도달, 사용액), 세로선 = 공제 기준금액·한도 도달 사용액 -->
+                <div class="relative mt-1 h-1.5 rounded-full bg-slate-100 overflow-hidden" role="img" :aria-label="`공제 대상 ${manText(md.usage)}, 공제 기준금액 ${manText(md.threshold)}, 한도 도달 ${manText(md.reach)}`">
+                  <div class="h-full bg-slate-400" :style="{ width: Math.min(100, md.usage / Math.max(1, md.reach, md.usage) * 100) + '%' }"></div>
+                  <div class="absolute top-0 bottom-0 w-px bg-slate-700" :style="{ left: (md.threshold / Math.max(1, md.reach, md.usage) * 100) + '%' }"></div>
+                  <div class="absolute top-0 bottom-0 w-px bg-rose-500" :style="{ left: (md.reach / Math.max(1, md.reach, md.usage) * 100) + '%' }"></div>
+                </div>
+                <div class="mt-1 tabular-nums">
+                  공제 기준금액 {{ manText(md.threshold) }} · 한도 도달 {{ manText(md.reach) }} · 최대 공제 {{ manText(md.maxDeduction) }}
+                </div>
+                <div v-if="md.excess === 0 && md.projectedExcess > 0" class="mt-0.5 text-rose-600">연말 예상 초과 {{ manText(md.projectedExcess) }}</div>
+              </template>
+            </div>
+            <div v-else-if="md?.kind === 'dependent' && md.earnerName" class="mt-2 pt-2 border-t border-slate-100 text-[11px] text-slate-400">
+              공제는 {{ md.earnerName }}에게 합산
+            </div>
+          </template>
         </button>
+      </div>
+
+      <!-- 다른 근로자 카드 추천 (연말 예상 기준, utils/deductionAdvice.ts) -->
+      <div
+        v-for="a in visibleAdvice"
+        :key="adviceKey(a)"
+        class="mb-3 flex items-start justify-between gap-3 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-900"
+        data-test="card-deduction-advice"
+      >
+        <p class="leading-relaxed">
+          💡 {{ adviceLine(a) }}
+          <span class="text-emerald-700">({{ ded.year.value }}년 연말 예상 기준 · 카드 실적 구간도 함께 확인하세요)</span>
+          <span v-if="adviceTargetHidden(a)" class="block text-emerald-700">사이드바에서 {{ memberById(a.toId)?.name }}을(를) 체크하면 그 카드가 보여요.</span>
+          <button type="button" class="ml-1 underline" @click="openDual">맞벌이 비교에서 자세히 →</button>
+        </p>
+        <button type="button" class="shrink-0 text-emerald-700 hover:text-emerald-900" aria-label="이 추천 닫기" @click="dismissAdvice(a)">×</button>
       </div>
 
       <!-- 카드 추가 폼 -->

@@ -116,7 +116,7 @@ const gainText = (n: number) => (n >= 100_000 ? `${man(n)} 원` : `${won(n)}원`
 
 const statusText = (s: DualScenario, i: 0 | 1) => {
   const r = s.results[i]
-  if (r.status === 'belowThreshold') return `문턱까지 ${man(r.remainingToThreshold)}`
+  if (r.status === 'belowThreshold') return `공제 기준금액까지 ${man(r.remainingToThreshold)}`
   if (r.status === 'baseRoom') return '기본한도 여유'
   if (r.status === 'extraRoom') return '기본한도 도달'
   if (r.status === 'full') return '한도 모두 도달'
@@ -240,10 +240,10 @@ const statusText = (s: DualScenario, i: 0 | 1) => {
 
         <ul class="text-[11px] text-slate-500 space-y-0.5 list-disc pl-4">
           <li>
-            지금까지 사용액: {{ A.name }} {{ man(A.actual.totalUsage) }} 원(문턱 {{ man(A.actual.threshold) }}, 세율 {{ A.profile.marginalRatePct }}%) ·
-            {{ B.name }} {{ man(B.actual.totalUsage) }} 원(문턱 {{ man(B.actual.threshold) }}, 세율 {{ B.profile.marginalRatePct }}%)
+            지금까지 사용액: {{ A.name }} {{ man(A.actual.totalUsage) }} 원(공제 기준금액 {{ man(A.actual.threshold) }}, 세율 {{ A.profile.marginalRatePct }}%) ·
+            {{ B.name }} {{ man(B.actual.totalUsage) }} 원(공제 기준금액 {{ man(B.actual.threshold) }}, 세율 {{ B.profile.marginalRatePct }}%)
           </li>
-          <li>각자 따로 쓰는 지출이 더 있다면 그만큼 문턱·한도가 먼저 차므로 결과가 달라질 수 있어요. 공용 지출 칸에는 둘 중 누구 카드로든 쓸 수 있는 지출만 넣어 주세요.</li>
+          <li>각자 따로 쓰는 지출이 더 있다면 그만큼 공제 기준금액·한도가 먼저 차므로 결과가 달라질 수 있어요. 공용 지출 칸에는 둘 중 누구 카드로든 쓸 수 있는 지출만 넣어 주세요.</li>
           <li>절세액은 공제액 × 세율(가족 페이지에서 입력, 지방세 포함)로 낸 대략적인 값이에요. 결정세액이 적으면 실제 절세액은 더 작아요.</li>
           <li>배우자 카드로 쓴 금액은 맞벌이면 그 배우자 본인 공제로만 들어가요(조특법 시행령 제121조의2 제3항).</li>
         </ul>

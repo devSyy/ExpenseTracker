@@ -105,7 +105,7 @@ watch(() => cur.value?.y, (y) => {
 }, { immediate: true })
 const man = (n: number) => `${Math.round(n / 10000).toLocaleString('ko-KR')}만원`
 const DED_STATUS: Record<string, string> = {
-  noSalary: '총급여 미입력', belowThreshold: '문턱 전', baseRoom: '기본한도 여유', extraRoom: '기본한도 도달', full: '한도 모두 도달'
+  noSalary: '총급여 미입력', belowThreshold: '공제 기준금액 전', baseRoom: '기본한도 여유', extraRoom: '기본한도 도달', full: '한도 모두 도달'
 }
 const deduction = computed(() => {
   if (ded.year.value !== cur.value.y) return []
@@ -127,7 +127,7 @@ const deduction = computed(() => {
 function deductionText(): string {
   if (!deduction.value.length) return ''
   const lines = deduction.value.map((d) =>
-    `${d.name}: 사용 ${man(d.r.totalUsage)} / 문턱 ${man(d.r.threshold)} · 공제 ${man(d.r.deduction)}${d.projected !== null ? ` (연말 예상 ${man(d.projected)})` : ''}`)
+    `${d.name}: 사용 ${man(d.r.totalUsage)} / 공제 기준금액 ${man(d.r.threshold)} · 공제 ${man(d.r.deduction)}${d.projected !== null ? ` (연말 예상 ${man(d.projected)})` : ''}`)
   return ['', '', `[카드 소득공제 · ${cur.value.m}월까지]`, ...lines].join('\n')
 }
 
@@ -335,8 +335,8 @@ const maxCat = computed(() => Math.max(1, ...report.value.categories.map((c) => 
             <span class="x-chip">{{ d.status }}</span>
           </div>
           <template v-if="d.r.status !== 'noSalary'">
-            <div class="mt-2 flex justify-between text-xs text-slate-500"><span>공제 대상 사용액</span><span class="tabular-nums">{{ man(d.r.totalUsage) }} / 문턱 {{ man(d.r.threshold) }}</span></div>
-            <div class="mt-1 h-1.5 rounded-full bg-slate-100 overflow-hidden" role="img" :aria-label="`문턱 대비 ${Math.min(100, Math.round(d.r.totalUsage / Math.max(1, d.r.threshold) * 100))}%`">
+            <div class="mt-2 flex justify-between text-xs text-slate-500"><span>공제 대상 사용액</span><span class="tabular-nums">{{ man(d.r.totalUsage) }} / 공제 기준금액 {{ man(d.r.threshold) }}</span></div>
+            <div class="mt-1 h-1.5 rounded-full bg-slate-100 overflow-hidden" role="img" :aria-label="`공제 기준금액 대비 ${Math.min(100, Math.round(d.r.totalUsage / Math.max(1, d.r.threshold) * 100))}%`">
               <div class="h-full rounded-full bg-slate-700" :style="{ width: Math.min(100, d.r.totalUsage / Math.max(1, d.r.threshold) * 100) + '%' }"></div>
             </div>
             <div class="mt-2 grid grid-cols-2 gap-2 text-center text-sm">

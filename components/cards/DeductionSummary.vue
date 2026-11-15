@@ -6,10 +6,11 @@ import { useFamily } from '~/composables/useFamily'
 import { spendToFillBase, spendToFillExtra, type DeductionResult } from '~/utils/cardDeduction'
 import { BUCKET_LABEL, RATED_BUCKETS, type RatedBucket } from '~/utils/deductionRules'
 import type { ExplainInput } from '~/utils/deductionExplain'
+import { adviceMessage, type ShiftAdvice } from '~/utils/deductionAdvice'
 import { formatGrouped } from '~/utils/format'
 import { useTableSort } from '~/composables/useTableSort'
 
-const emit = defineEmits<{ (e: 'view', v: 'review' | 'rules'): void }>()
+const emit = defineEmits<{ (e: 'view', v: 'review' | 'rules' | 'dual'): void }>()
 const d = useCardDeduction()
 const fam = useFamily()
 
@@ -36,7 +37,7 @@ const res = computed<DeductionResult | null>(() => {
 const BUCKET_COLOR: Record<RatedBucket, string> = {
   credit: '#3b82f6', debit: '#10b981', culture: '#a855f7', market: '#f59e0b', transit: '#06b6d4'
 }
-// 구분별 사용액 표 정렬 — 기본: 공제율 낮은 구분부터(문턱을 채우는 순서)
+// 구분별 사용액 표 정렬 — 기본: 공제율 낮은 구분부터(공제 기준금액을 채우는 순서)
 const bucketSorter = useTableSort(
   () => RATED_BUCKETS.map((b, i) => ({ b, i })),
   {
@@ -77,9 +78,9 @@ const strategy = computed<string>(() => {
   const rules = d.rules.value
   switch (r.status) {
     case 'noSalary':
-      return '총급여를 입력하면 문턱과 공제액을 계산합니다.'
+      return '총급여를 입력하면 공제 기준금액과 공제액을 계산합니다.'
     case 'belowThreshold':
-      return `문턱까지 ${man(r.remainingToThreshold)} 원 남았어요. 문턱 전까지는 신용카드·체크카드 공제 차이가 없으니 혜택 좋은 카드를 쓰셔도 됩니다.`
+      return `공제 기준금액까지 ${man(r.remainingToThreshold)} 원 남았어요. 공제 기준금액 전까지는 신용카드·체크카드 공제 차이가 없으니 혜택 좋은 카드를 쓰셔도 됩니다.`
     case 'baseRoom': {
       // 같은 금액이면 공제율이 높은 구분일수록 공제가 크다 — 전통시장·대중교통(40%) > 체크(30%) > 신용(15%) (분석 리포트 A-2)
       const special = specialBuckets.value
@@ -128,10 +129,23 @@ const explainInput = computed<ExplainInput | null>(() => {
     mode: projected ? 'projected' : 'actual',
     remainingMonths: projected ? c.projection?.remainingMonths ?? null : null,
     coverage: coverage.value,
-    fallbackFrom: d.rulesFallbackFrom.value
+    fallbackFrom: d.rulesFallbackFrom.value,
+    headroom: headroom.value,
+    hasOtherEarner: d.earners.value.length > 1
   }
 })
-const onTermView = (v: 'review' | 'rules') => emit('view', v)
+const onTermView = (v: 'review' | 'rules' | 'dual') => emit('view', v)
+
+// 최대 공제액·한도 도달 사용액·초과분 — 지금 보이는 모드의 값
+const headroom = computed(() => {
+  const l = cur.value ? d.limits.value.get(cur.value.memberId) : undefined
+  if (!l) return null
+  return mode.value === 'projected' && l.projected ? l.projected : l.actual
+})
+// 이 근로자가 보내는 쪽인 추천
+const myAdvice = computed(() => d.advice.value.find((a) => a.fromId === cur.value?.memberId) ?? null)
+const adviceText = (a: ShiftAdvice) => adviceMessage(a, nameOf)
+
 
 // 월별 누적 그래프 (SVG)
 const W = 320, H = 120, PAD = 6
@@ -206,12 +220,12 @@ const chart = computed(() => {
           </div>
         </div>
 
-        <!-- 문턱·한도 진행 -->
+        <!-- 공제 기준금액·한도 진행 -->
         <div v-if="res.status !== 'noSalary'" class="grid grid-cols-1 md:grid-cols-3 gap-2 text-xs">
           <div class="rounded-lg bg-slate-50 p-3">
-            <div class="flex justify-between"><span class="text-slate-600"><CardsDeductionTerm k="threshold" :input="explainInput" @view="onTermView">문턱 (총급여 {{ Math.round(d.rules.value.thresholdPct * 100) }}%)</CardsDeductionTerm></span><span class="tabular-nums">{{ man(res.threshold) }}</span></div>
+            <div class="flex justify-between"><span class="text-slate-600"><CardsDeductionTerm k="threshold" :input="explainInput" @view="onTermView">공제 기준금액 (총급여 {{ Math.round(d.rules.value.thresholdPct * 100) }}%)</CardsDeductionTerm></span><span class="tabular-nums">{{ man(res.threshold) }}</span></div>
             <div class="mt-1.5 h-1.5 rounded-full bg-slate-200 overflow-hidden"><div class="h-full bg-slate-700" :style="{ width: Math.min(100, res.totalUsage / Math.max(1, res.threshold) * 100) + '%' }"></div></div>
-            <div class="mt-1 text-slate-500">{{ res.remainingToThreshold > 0 ? `문턱까지 ${man(res.remainingToThreshold)} 원 남음` : '문턱 넘음' }}</div>
+            <div class="mt-1 text-slate-500">{{ res.remainingToThreshold > 0 ? `공제 기준금액까지 ${man(res.remainingToThreshold)} 원 남음` : '공제 기준금액 넘음' }}</div>
           </div>
           <div class="rounded-lg bg-slate-50 p-3">
             <div class="flex justify-between"><span class="text-slate-600"><CardsDeductionTerm k="baseLimit" :input="explainInput" @view="onTermView">기본한도</CardsDeductionTerm></span><span class="tabular-nums">{{ man(res.base) }} / {{ man(res.baseLimit) }}</span></div>
@@ -228,6 +242,28 @@ const chart = computed(() => {
           </div>
         </div>
 
+        <!-- 최대 공제액 · 한도 도달 사용액 · 초과분 (utils/deductionHeadroom.ts) -->
+        <div v-if="res.status !== 'noSalary' && headroom" class="grid grid-cols-3 gap-2 text-xs" data-test="deduction-headroom">
+          <div class="rounded-lg border border-slate-200 px-3 py-2">
+            <div class="text-slate-500"><CardsDeductionTerm k="maxDeduction" :input="explainInput" @view="onTermView">최대 공제액</CardsDeductionTerm></div>
+            <div class="font-semibold tabular-nums text-slate-900">{{ man(headroom.maxDeduction) }} 원</div>
+          </div>
+          <div class="rounded-lg border border-slate-200 px-3 py-2">
+            <div class="text-slate-500"><CardsDeductionTerm k="reachUsage" :input="explainInput" @view="onTermView">한도 도달 사용액</CardsDeductionTerm></div>
+            <div class="font-semibold tabular-nums text-slate-900">{{ man(headroom.reachUsage) }} 원</div>
+          </div>
+          <div :class="['rounded-lg border px-3 py-2', headroom.excess > 0 ? 'border-rose-200 bg-rose-50' : 'border-slate-200']">
+            <div class="text-slate-500"><CardsDeductionTerm k="excess" :input="explainInput" @view="onTermView">초과분</CardsDeductionTerm></div>
+            <div :class="['font-semibold tabular-nums', headroom.excess > 0 ? 'text-rose-700' : 'text-slate-900']">{{ headroom.excess > 0 ? `${man(headroom.excess)} 원` : '없음' }}</div>
+          </div>
+        </div>
+
+        <!-- 다른 근로자 카드 추천 (연말 예상 기준, utils/deductionAdvice.ts) -->
+        <div v-if="myAdvice" class="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2.5 text-sm text-emerald-900" data-test="deduction-advice">
+          💡 {{ adviceText(myAdvice) }}
+          <button type="button" class="ml-1 text-xs text-emerald-800 underline" @click="emit('view', 'dual')">맞벌이 비교에서 자세히 →</button>
+        </div>
+
         <p v-if="mode === 'projected' && cur.projection?.filledMonths.length" class="text-[11px] text-amber-700">
           {{ cur.projection.filledMonths.length > 1 ? `${cur.projection.filledMonths[0]}~${cur.projection.filledMonths[cur.projection.filledMonths.length - 1]}` : cur.projection.filledMonths[0] }}월 거래가 아직 없어 최근 월평균으로 채웠어요. 내역을 올리면 정확해져요.
         </p>
@@ -242,23 +278,23 @@ const chart = computed(() => {
         <div>
           <div class="flex items-center justify-between text-xs text-slate-600 mb-1">
             <span>구분별 사용액</span>
-            <span class="text-slate-400">문턱 금액은 공제율이 낮은 신용카드 사용분부터 채운 것으로 계산</span>
+            <span class="text-slate-400">공제 기준금액은 공제율이 낮은 신용카드 사용분부터 채운 것으로 계산</span>
           </div>
-          <div class="relative h-6 rounded bg-slate-100 overflow-hidden flex" role="img" :aria-label="`구분별 사용액, 문턱 ${man(res.threshold)} 원`">
+          <div class="relative h-6 rounded bg-slate-100 overflow-hidden flex" role="img" :aria-label="`구분별 사용액, 공제 기준금액 ${man(res.threshold)} 원`">
             <div
               v-for="b in RATED_BUCKETS"
               :key="b"
               :style="{ width: (res.usage[b] / barMax * 100) + '%', background: BUCKET_COLOR[b] }"
               :title="`${BUCKET_LABEL[b]} ${won(res.usage[b])}원`"
             ></div>
-            <div v-if="res.threshold > 0" class="absolute top-0 bottom-0 w-0.5 bg-slate-900" :style="{ left: (res.threshold / barMax * 100) + '%' }" title="문턱"></div>
+            <div v-if="res.threshold > 0" class="absolute top-0 bottom-0 w-0.5 bg-slate-900" :style="{ left: (res.threshold / barMax * 100) + '%' }" title="공제 기준금액"></div>
           </div>
           <table class="mt-2 w-full text-xs">
             <thead>
               <tr class="text-slate-500 border-b border-slate-200">
                 <SortTh :sorter="bucketSorter" k="bucket" label="구분" class="py-1" />
                 <SortTh :sorter="bucketSorter" k="usage" label="사용액" align="right" class="py-1" />
-                <SortTh :sorter="bucketSorter" k="filled" label="문턱에 쓰인 금액" align="right" class="py-1 w-28" />
+                <SortTh :sorter="bucketSorter" k="filled" label="공제 기준금액에 쓰인 금액" align="right" class="py-1 w-28" />
               </tr>
             </thead>
             <tbody>
@@ -276,7 +312,7 @@ const chart = computed(() => {
 
         <!-- 월별 누적 -->
         <div v-if="chart">
-          <div class="text-xs text-slate-600 mb-1">월별 누적 사용액 <span class="text-slate-400">— 실선 실제 · 점선 연말 예상 · 가로선 문턱</span></div>
+          <div class="text-xs text-slate-600 mb-1">월별 누적 사용액 <span class="text-slate-400">— 실선 실제 · 점선 연말 예상 · 가로선 공제 기준금액</span></div>
           <svg :viewBox="`0 0 ${W} ${H}`" class="w-full max-w-xl h-32" role="img" aria-label="월별 누적 공제 대상 사용액">
             <line :x1="PAD" :x2="W - PAD" :y1="chart.thresholdY" :y2="chart.thresholdY" stroke="#94a3b8" stroke-dasharray="2 3" stroke-width="1" />
             <polyline v-if="chart.actualPts" :points="chart.actualPts" fill="none" stroke="#2563eb" stroke-width="2" />

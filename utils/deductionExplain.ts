@@ -1,11 +1,12 @@
 // 카드 소득공제 요약의 용어 설명 팝업 내용 (components/cards/DeductionTerm.vue).
 // 숫자는 이미 계산된 DeductionResult만 읽는다 — 화면 값과 어긋나지 않게 다시 계산하지 않는다.
-// 기준 숫자(문턱 %, 한도, 공제율)는 모두 rules에서 읽는다 — 기준표를 고치거나 연도가 바뀌어도 설명이 계산과 같게.
+// 기준 숫자(공제 기준금액 %, 한도, 공제율)는 모두 rules에서 읽는다 — 기준표를 고치거나 연도가 바뀌어도 설명이 계산과 같게.
 // 분석: docs/소득공제_용어설명팝업_분석_2026-11-15.md
 import type { DeductionResult } from './cardDeduction'
+import type { Headroom } from './deductionHeadroom'
 import { BUCKET_LABEL, RATED_BUCKETS, type DeductionRules, type RatedBucket } from './deductionRules'
 
-export type TermKey = 'usage' | 'deduction' | 'saving' | 'threshold' | 'baseLimit' | 'extraLimit'
+export type TermKey = 'usage' | 'deduction' | 'saving' | 'threshold' | 'baseLimit' | 'extraLimit' | 'maxDeduction' | 'reachUsage' | 'excess'
 
 export interface ExplainRow {
   label: string
@@ -23,7 +24,7 @@ export interface ExplainLink {
   /** 다른 페이지로 이동 */
   to?: string
   /** 소득공제 탭 안의 다른 화면 */
-  view?: 'review' | 'rules'
+  view?: 'review' | 'rules' | 'dual'
 }
 
 export interface Explanation {
@@ -55,6 +56,10 @@ export interface ExplainInput {
   coverage?: string
   /** 기준표가 없어 다른 연도 값을 쓰는 중이면 그 연도 */
   fallbackFrom?: number | null
+  /** 한도 도달 사용액·초과분 (utils/deductionHeadroom.ts) — 같은 모드의 값 */
+  headroom?: Headroom | null
+  /** 다른 근로자가 있어 맞벌이 비교로 보낼 수 있는지 */
+  hasOtherEarner?: boolean
 }
 
 /** 원 단위 (반올림) */
@@ -67,9 +72,12 @@ const TITLES: Record<TermKey, string> = {
   usage: '공제 대상 사용액',
   deduction: '예상 공제액',
   saving: '예상 절세액',
-  threshold: '문턱 (최저사용금액)',
+  threshold: '공제 기준금액 (최저사용금액)',
   baseLimit: '기본한도',
-  extraLimit: '추가한도'
+  extraLimit: '추가한도',
+  maxDeduction: '최대 공제액',
+  reachUsage: '한도 도달 사용액',
+  excess: '초과분'
 }
 
 const salaryRange = (tiers: readonly { maxSalary: number | null }[], i: number): string => {
@@ -99,7 +107,7 @@ export function explainDeduction(key: TermKey, x: ExplainInput): Explanation {
   }
   const salaryLink: ExplainLink = { label: '가족 페이지에서 총급여·세율 입력', to: '/family#tax' }
   const needSalary = () => {
-    out.notes.push('총급여를 입력해야 문턱과 공제액을 계산할 수 있어요.')
+    out.notes.push('총급여를 입력해야 공제 기준금액과 공제액을 계산할 수 있어요.')
     out.links.push(salaryLink)
   }
 
@@ -126,12 +134,12 @@ export function explainDeduction(key: TermKey, x: ExplainInput): Explanation {
     }
 
     case 'deduction': {
-      out.summary = '문턱을 넘게 쓴 금액에 구분별 공제율을 곱한 뒤, 기본한도와 추가한도로 자른 금액이에요. 이만큼 과세 대상 소득이 줄어듭니다.'
+      out.summary = '공제 기준금액을 넘게 쓴 금액에 구분별 공제율을 곱한 뒤, 기본한도와 추가한도로 자른 금액이에요. 이만큼 과세 대상 소득이 줄어듭니다.'
       out.formula = '공제액 = min(공제 가능액, 기본한도) + min(기본한도를 넘은 공제 가능액, 추가한도, 추가 대상 공제액)'
       if (noSalary) { needSalary(); break }
       out.rows.push(
         { label: '사용액 × 공제율 합계', value: won(res.gross) },
-        { label: '문턱만큼 빠지는 공제', value: `− ${won(res.thresholdDeduction)}` },
+        { label: '공제 기준금액만큼 빠지는 공제', value: `− ${won(res.thresholdDeduction)}` },
         { label: '공제 가능액', value: won(res.eligible) },
         { label: `기본공제 (한도 ${manWon(res.baseLimit)})`, value: won(res.base) },
         { label: `추가공제 (한도 ${manWon(res.extraLimit)})`, value: won(res.extra) },
@@ -158,20 +166,20 @@ export function explainDeduction(key: TermKey, x: ExplainInput): Explanation {
 
     case 'threshold': {
       out.summary = `총급여의 ${pct(rules.thresholdPct)}까지 쓴 금액은 공제되지 않아요. 이 금액을 넘게 쓴 부분부터 공제가 시작됩니다.`
-      out.formula = `문턱 = 총급여 × ${pct(rules.thresholdPct)}`
+      out.formula = `공제 기준금액 = 총급여 × ${pct(rules.thresholdPct)}`
       if (noSalary) { needSalary(); break }
       out.rows.push(
         { label: '총급여', value: won(x.salary ?? 0) },
-        { label: `문턱 (× ${pct(rules.thresholdPct)})`, value: won(res.threshold), strong: true },
+        { label: `공제 기준금액 (× ${pct(rules.thresholdPct)})`, value: won(res.threshold), strong: true },
         { label: '공제 대상 사용액', value: won(res.totalUsage) },
         res.remainingToThreshold > 0
-          ? { label: '문턱까지 남은 금액', value: won(res.remainingToThreshold), strong: true }
-          : { label: '문턱을 넘은 금액', value: won(res.totalUsage - res.threshold), strong: true }
+          ? { label: '공제 기준금액까지 남은 금액', value: won(res.remainingToThreshold), strong: true }
+          : { label: '공제 기준금액을 넘은 금액', value: won(res.totalUsage - res.threshold), strong: true }
       )
       for (const b of RATED_BUCKETS) {
-        if (res.filled[b] > 0) out.rows.push({ label: `문턱에 쓰인 ${BUCKET_LABEL[b]}`, value: won(res.filled[b]), muted: true })
+        if (res.filled[b] > 0) out.rows.push({ label: `공제 기준금액에 쓰인 ${BUCKET_LABEL[b]}`, value: won(res.filled[b]), muted: true })
       }
-      out.notes.push('문턱은 공제율이 낮은 신용카드 사용분부터 채운 것으로 계산해요(근로자에게 가장 유리한 법정 방식). 그래서 문턱을 넘기 전에는 어떤 결제수단을 써도 공제에 차이가 없어요.')
+      out.notes.push('공제 기준금액은 공제율이 낮은 신용카드 사용분부터 채운 것으로 계산해요(근로자에게 가장 유리한 법정 방식). 그래서 공제 기준금액을 넘기 전에는 어떤 결제수단을 써도 공제에 차이가 없어요.')
       break
     }
 
@@ -228,6 +236,61 @@ export function explainDeduction(key: TermKey, x: ExplainInput): Explanation {
         out.notes.push(`총급여가 ${manWon(rules.cultureMaxSalary)}을 넘어 문화체육은 추가한도 대상이 아니에요.`)
       }
       out.links.push({ label: '기준표 보기', view: 'rules' })
+      break
+    }
+
+    case 'maxDeduction': {
+      out.summary = '받을 수 있는 공제의 최대 금액이에요. 일반 사용분(신용·체크 등)으로는 기본한도까지, 그 위는 추가한도 대상 구분 사용분으로만 채워져요.'
+      out.formula = '최대 공제액 = 기본한도 + 추가한도'
+      if (noSalary) { needSalary(); break }
+      const buckets = res.extraBuckets.map((b) => BUCKET_LABEL[b]).join('·')
+      out.rows.push(
+        { label: '기본한도', value: won(res.baseLimit) },
+        { label: `추가한도${buckets ? ` (${buckets})` : ''}`, value: won(res.extraLimit) },
+        { label: '최대 공제액', value: won(res.baseLimit + res.extraLimit), strong: true },
+        { label: x.mode === 'projected' ? '연말 예상 공제액' : '지금 공제액', value: won(res.deduction) }
+      )
+      break
+    }
+
+    case 'reachUsage': {
+      out.summary = '지금 결제 구성(신용·체크 등의 비율) 그대로 쓸 때 기본한도를 다 채우는 사용액이에요. 이보다 더 쓴 일반 사용분은 공제가 늘지 않아요.'
+      out.formula = `신용카드만 쓰면 = 공제 기준금액 + 기본한도 ÷ ${pct(rules.rates.credit)}`
+      if (noSalary || !x.headroom) { needSalary(); break }
+      const hr = x.headroom
+      out.rows.push(
+        { label: '공제 기준금액', value: won(hr.threshold) },
+        { label: '기본한도', value: won(hr.baseLimit) },
+        { label: '한도 도달 사용액', value: won(hr.reachUsage), strong: true },
+        { label: '공제 대상 사용액', value: won(hr.totalUsage) },
+        hr.totalUsage < hr.reachUsage
+          ? { label: '한도까지 더 쓸 수 있는 금액', value: won(hr.reachUsage - hr.totalUsage) }
+          : { label: '한도를 넘은 금액', value: won(hr.totalUsage - hr.reachUsage) }
+      )
+      if (hr.totalUsage < hr.threshold) out.notes.push('아직 공제 기준금액 전이라 결제 구성을 알기 어려워 신용카드만 쓴다고 보고 계산했어요.')
+      out.notes.push(`체크카드(${pct(rules.rates.debit)}) 비중이 높을수록 공제율이 높아 더 적은 지출로 한도에 닿아요.`)
+      out.notes.push('전통시장·대중교통 등 추가한도 대상은 기본한도를 넘어도 추가한도까지 공제돼요.')
+      break
+    }
+
+    case 'excess': {
+      out.summary = '기본한도를 다 채운 뒤 쓴 일반 사용액이에요. 이 금액은 더 써도 공제가 늘지 않아요.'
+      out.formula = '초과분 = 공제 대상 사용액 − 한도 도달 사용액 (추가한도가 남은 동안 전통시장·대중교통 등은 제외)'
+      if (noSalary || !x.headroom) { needSalary(); break }
+      const hr = x.headroom
+      out.rows.push(
+        { label: '공제 대상 사용액', value: won(hr.totalUsage) },
+        { label: '한도 도달 사용액', value: won(hr.reachUsage) },
+        { label: '초과분', value: won(hr.excess), strong: true }
+      )
+      if (hr.wastedEligible > 0) out.rows.push({ label: '한도에 잘린 공제 가능액 (참고)', value: won(hr.wastedEligible), muted: true })
+      if (hr.excess > 0) {
+        out.notes.push('남은 기간 지출을 공제 기준금액을 넘길 수 있는 다른 근로자 본인 명의 카드로 결제하면 가족 전체 절세액이 늘 수 있어요.')
+        out.notes.push('맞벌이 배우자는 서로의 사용액을 합산할 수 없어요 — 옮기려면 그 사람 명의 카드로 결제해야 해요.')
+        if (x.hasOtherEarner) out.links.push({ label: '맞벌이 비교에서 계산해 보기', view: 'dual' })
+      } else {
+        out.notes.push('아직 초과분이 없어요. 한도 도달 사용액까지는 쓴 만큼 공제가 늘어요.')
+      }
       break
     }
   }

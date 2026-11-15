@@ -37,7 +37,7 @@ function setRate(b: RatedBucket, el: HTMLInputElement) {
   d.setRulesOverride(d.year.value, { rates: { ...r.value.rates, [b]: pct / 100 } })
 }
 function setThreshold(el: HTMLInputElement) {
-  const pct = readNum(el, Math.round(r.value.thresholdPct * 100), 1, 100, '문턱은 1~100 사이 숫자로 넣어 주세요')
+  const pct = readNum(el, Math.round(r.value.thresholdPct * 100), 1, 100, '공제 기준금액 비율(총급여 대비 %)은 1~100 사이 숫자로 넣어 주세요')
   if (pct === null) return
   d.setRulesOverride(d.year.value, { thresholdPct: pct / 100 })
 }
@@ -138,7 +138,7 @@ function setMap(category: string, v: string) {
         <div class="rounded-lg border border-slate-200 p-3 space-y-1.5">
           <div class="font-semibold text-slate-700">공제율</div>
           <label class="flex items-center justify-between gap-2">
-            <span>문턱 (총급여 대비)</span>
+            <span>공제 기준금액 (총급여 대비)</span>
             <span><input type="number" step="1" min="1" max="100" class="w-16 rounded-md border-slate-300 text-xs py-1 text-right" :value="Math.round(r.thresholdPct * 100)" @change="setThreshold($event.target as HTMLInputElement)" /> %</span>
           </label>
           <label v-for="b in RATED_BUCKETS" :key="b" class="flex items-center justify-between gap-2">

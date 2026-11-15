@@ -23,7 +23,7 @@ const EX1 = amounts({ credit: 2000 * M, debit: 800 * M, market: 200 * M, transit
 test('예상 공제액: 계산 과정이 결과 값과 같다', () => {
   const e = explainDeduction('deduction', input(EX1, 6000 * M))
   assert.equal(row(e, '사용액 × 공제율'), '6,600,000원')
-  assert.equal(row(e, '문턱만큼'), '− 2,250,000원')
+  assert.equal(row(e, '공제 기준금액만큼'), '− 2,250,000원')
   assert.equal(row(e, '공제 가능액'), '4,350,000원')
   assert.equal(row(e, '기본공제'), '3,000,000원')
   assert.equal(row(e, '추가공제'), '1,200,000원')
@@ -36,18 +36,18 @@ test('예상 절세액: 공제액 × 세율', () => {
   assert.equal(row(e, '예상 절세액'), '693,000원')
 })
 
-test('문턱: 총급여 × 25%, 문턱을 채운 구분은 신용카드부터', () => {
+test('공제 기준금액: 총급여 × 25%, 공제 기준금액을 채운 구분은 신용카드부터', () => {
   const e = explainDeduction('threshold', input(EX1, 6000 * M))
-  assert.equal(row(e, '문턱 (×'), '15,000,000원')
-  assert.equal(row(e, '문턱을 넘은 금액'), '16,000,000원')
-  assert.equal(row(e, '문턱에 쓰인 신용카드'), '15,000,000원')
-  assert.equal(row(e, '문턱에 쓰인 체크'), undefined)
+  assert.equal(row(e, '공제 기준금액 (×'), '15,000,000원')
+  assert.equal(row(e, '공제 기준금액을 넘은 금액'), '16,000,000원')
+  assert.equal(row(e, '공제 기준금액에 쓰인 신용카드'), '15,000,000원')
+  assert.equal(row(e, '공제 기준금액에 쓰인 체크'), undefined)
   assert.match(e.formula, /25%/)
 })
 
-test('문턱 전이면 남은 금액을 보여 준다', () => {
+test('공제 기준금액 전이면 남은 금액을 보여 준다', () => {
   const e = explainDeduction('threshold', input(amounts({ credit: 1000 * M }), 6000 * M))
-  assert.equal(row(e, '문턱까지 남은 금액'), '5,000,000원')
+  assert.equal(row(e, '공제 기준금액까지 남은 금액'), '5,000,000원')
 })
 
 test('기본한도: 해당 총급여 구간을 표시하고 자녀 가산을 더한다', () => {
@@ -116,4 +116,25 @@ test('기준표 대체 연도 안내', () => {
   const rules = { ...R, year: 2027 }
   const e = explainDeduction('threshold', input(EX1, 6000 * M, { fallbackFrom: 2026 }, rules))
   assert.ok(e.notes.some((n) => n.includes('2027년 기준표가 아직 없어 2026년 값')))
+})
+
+test('최대 공제액·한도 도달 사용액·초과분 팝업', async () => {
+  const { headroomOf } = await import('../utils/deductionHeadroom.ts')
+  const usage = amounts({ credit: 4000 * M })
+  const base = input(usage, 5130 * M)
+  const headroom = headroomOf({ usage, salary: 5130 * M, childCount: 0 }, R, base.res)
+  const x = { ...base, headroom, hasOtherEarner: true }
+  const mx = explainDeduction('maxDeduction', x)
+  assert.equal(row(mx, '최대 공제액'), '6,000,000원')
+  const ru = explainDeduction('reachUsage', x)
+  assert.equal(row(ru, '한도 도달 사용액'), '32,825,000원')
+  assert.equal(row(ru, '한도를 넘은 금액'), '7,175,000원')
+  const ex = explainDeduction('excess', x)
+  assert.equal(row(ex, '초과분'), '7,175,000원')
+  assert.ok(ex.links.some((l) => l.view === 'dual'))
+  // 초과가 없으면 맞벌이 비교 링크 없음
+  const small = input(amounts({ credit: 2000 * M }), 5130 * M)
+  const ex2 = explainDeduction('excess', { ...small, headroom: headroomOf({ usage: amounts({ credit: 2000 * M }), salary: 5130 * M, childCount: 0 }, R, small.res), hasOtherEarner: true })
+  assert.equal(row(ex2, '초과분'), '0원')
+  assert.equal(ex2.links.length, 0)
 })

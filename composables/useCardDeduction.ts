@@ -20,6 +20,8 @@ import {
   type BucketAmounts, type Classified, type DedTx, type DeductionResult, type MonthUsage, type Projection, type TaxProfile
 } from '~/utils/cardDeduction'
 import { RATED_BUCKETS, rulesFor, type DeductionBucket, type RatedBucket } from '~/utils/deductionRules'
+import { headroomOf, type Headroom } from '~/utils/deductionHeadroom'
+import { adviseShift, type AdviceEarner, type ShiftAdvice } from '~/utils/deductionAdvice'
 
 const state = deductionRepo.state
 const { transactions } = useExpenses()
@@ -355,6 +357,52 @@ const merchantRules = computed(() => {
   }))
 })
 
+// ── 공제 여유·초과와 다른 근로자 카드 추천 (보고서 docs/구성원별_공제한도_초과추천_분석보고서_2026-11-15.md) ──
+
+export interface EarnerLimits {
+  /** 현재까지 기준 */
+  actual: Headroom
+  /** 연말 예상 기준 (예상이 없으면 null) */
+  projected: Headroom | null
+}
+
+/** 근로자별 공제 기준금액·한도 도달 사용액·최대 공제액·초과분 */
+const limits = computed<Map<string, EarnerLimits>>(() => {
+  const out = new Map<string, EarnerLimits>()
+  for (const e of earners.value) {
+    const base = { salary: e.profile.salary, childCount: e.profile.childCount, cultureFallback: e.cultureFallback, transitFallback: e.transitFallback }
+    out.set(e.memberId, {
+      actual: headroomOf({ ...base, usage: e.rawUsage }, rules.value, e.actual),
+      projected: e.projected && e.projection ? headroomOf({ ...base, usage: e.projection.usage }, rules.value, e.projected) : null
+    })
+  }
+  return out
+})
+
+/**
+ * 남은 기간 지출을 다른 근로자 카드로 옮기라는 추천 — 올해, 연말 예상이 있고 남은 개월이 있을 때만.
+ * 지난해는 이미 끝나 옮길 지출이 없다.
+ */
+const advice = computed<ShiftAdvice[]>(() => {
+  if (year.value !== new Date().getFullYear()) return []
+  const list: AdviceEarner[] = []
+  for (const e of earners.value) {
+    if (!e.projection || e.projection.remainingMonths <= 0) continue
+    list.push({
+      id: e.memberId,
+      name: e.name,
+      salary: e.profile.salary,
+      childCount: e.profile.childCount,
+      marginalRatePct: e.profile.marginalRatePct,
+      projectedUsage: e.projection.usage,
+      remaining: e.monthlyAvg * e.projection.remainingMonths,
+      cultureFallback: e.cultureFallback,
+      transitFallback: e.transitFallback
+    })
+  }
+  return adviseShift(list, rules.value)
+})
+
 function setRulesOverride(y: number, patch: Record<string, unknown> | null) {
   const next = { ...state.value.rulesOverride }
   if (patch === null) delete next[String(y)]
@@ -384,6 +432,8 @@ export function useCardDeduction() {
     setRulesOverride,
     setMerchantRules,
     merchantRules,
-    deductionThrough
+    deductionThrough,
+    limits,
+    advice
   }
 }

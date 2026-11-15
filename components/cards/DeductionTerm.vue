@@ -11,7 +11,7 @@ const props = defineProps<{
   /** 설명에 쓸 값 — 없으면(근로자 없음 등) 버튼만 비활성 */
   input: ExplainInput | null
 }>()
-const emit = defineEmits<{ (e: 'view', v: 'review' | 'rules'): void }>()
+const emit = defineEmits<{ (e: 'view', v: 'review' | 'rules' | 'dual'): void }>()
 
 // 한 번에 하나만 열리게 — 모든 인스턴스가 공유
 const openKey = useState<string | null>('deduction-term-open', () => null)
