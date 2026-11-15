@@ -1,12 +1,53 @@
 // 카드 관리 → 대시보드 거래내역 '사용내역 확인' 이동 (`/?card=<카드 ID>&period=<기간>`)의 순수 계산.
 // 화면 쪽은 pages/cards.vue(버튼)·pages/index.vue(수신)·components/TransactionsTable.vue(카드 필터).
 
-/** 카드 페이지 기간: 'current'(이번 달) | 'all'(전체) | 'YYYY-MM' */
+/** 카드 페이지 기간: 'current'(이번 달) | 'all'(전체) | 'YYYY'(연도) | 'YYYY-MM'(월) */
 export type CardLinkPeriod = 'current' | 'all' | string
 
 export interface PeriodFilters {
   year: number | 'all'
   month: number | 'all'
+}
+
+const YEAR_RE = /^(\d{4})$/
+const MONTH_RE = /^(\d{4})-(\d{2})$/
+
+/** 연도 단위 기간인지 ('YYYY') */
+export function isYearPeriod(period: string | null | undefined): boolean {
+  return typeof period === 'string' && YEAR_RE.test(period)
+}
+
+/** 로컬(KST) 기준 'YYYY-MM' — toISOString()은 UTC라 매월 1일 새벽에 전달로 계산된다 */
+export function localYm(now: Date): string {
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`
+}
+
+/** 거래 월('YYYY-MM', Transaction.monthLabel)이 카드 페이지 기간에 드는지 */
+export function matchesCardPeriod(monthLabel: string, period: CardLinkPeriod, now: Date): boolean {
+  if (period === 'all') return true
+  if (period === 'current') return monthLabel === localYm(now)
+  if (isYearPeriod(period)) return monthLabel.startsWith(`${period}-`)
+  return monthLabel === period
+}
+
+/** 화면 표시용 기간 이름 */
+export function cardPeriodLabel(period: CardLinkPeriod, now: Date): string {
+  if (period === 'all') return '전체 기간'
+  if (period === 'current') return `${localYm(now)} (이번 달)`
+  if (isYearPeriod(period)) return `${period}년${Number(period) === now.getFullYear() ? ' (올해)' : ''}`
+  return period
+}
+
+/** 거래 월 목록 → 선택지 (연도·월 각각 최신순) */
+export function cardPeriodOptions(monthLabels: Iterable<string>): { years: string[]; months: string[] } {
+  const months = new Set<string>()
+  const years = new Set<string>()
+  for (const ym of monthLabels) {
+    if (!ym || !MONTH_RE.test(ym)) continue
+    months.add(ym)
+    years.add(ym.slice(0, 4))
+  }
+  return { years: [...years].sort().reverse(), months: [...months].sort().reverse() }
 }
 
 /**
@@ -15,7 +56,9 @@ export interface PeriodFilters {
  */
 export function periodToFilters(period: CardLinkPeriod | null | undefined, now: Date): PeriodFilters {
   if (period === 'all') return { year: 'all', month: 'all' }
-  const m = typeof period === 'string' ? /^(\d{4})-(\d{2})$/.exec(period) : null
+  const y = typeof period === 'string' ? YEAR_RE.exec(period) : null
+  if (y) return { year: Number(y[1]), month: 'all' }
+  const m = typeof period === 'string' ? MONTH_RE.exec(period) : null
   if (m) {
     const month = Number(m[2])
     if (month >= 1 && month <= 12) return { year: Number(m[1]), month }

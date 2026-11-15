@@ -9,6 +9,7 @@ import { useCards, type CardItem, type CardBenefitTier } from '~/composables/use
 import { PAYMENT_KINDS, PAYMENT_KIND_COLORS, type PaymentKind } from '~/utils/types'
 import { withBackupHint } from '~/utils/backupHint'
 import { onTxRow, openDashboardCard, TX_ROW_ATTRS } from '~/composables/useOpenTx'
+import { isYearPeriod } from '~/utils/cardLink'
 import { useTableSort } from '~/composables/useTableSort'
 import { sortRows } from '~/utils/tableSort'
 import { useFamily, type FamilyMember } from '~/composables/useFamily'
@@ -28,6 +29,7 @@ const {
   period,
   periodLabel,
   availablePeriods,
+  availableYears,
   availablePaymentMethods,
   cardCount: _all_cardCount,
   linkedCardCount: _all_linkedCardCount,
@@ -556,7 +558,12 @@ function lightenColor(hex: string | undefined, amount = 30): string {
         <select v-model="period" class="form-input-sm">
           <option value="current">이번 달</option>
           <option value="all">전체</option>
-          <option v-for="ym in availablePeriods" :key="ym" :value="ym">{{ ym }}</option>
+          <optgroup v-if="availableYears.length" label="연도">
+            <option v-for="y in availableYears" :key="y" :value="y">{{ y }}년</option>
+          </optgroup>
+          <optgroup v-if="availablePeriods.length" label="월">
+            <option v-for="ym in availablePeriods" :key="ym" :value="ym">{{ ym }}</option>
+          </optgroup>
         </select>
         <span class="text-slate-300 mx-1">·</span>
         <span>기준일:</span>
@@ -609,7 +616,7 @@ function lightenColor(hex: string | undefined, amount = 30): string {
         <div class="text-2xl font-bold text-slate-900 tabular-nums">{{ cardCount }}<span class="text-sm font-medium ml-1">장</span></div>
       </div>
       <div class="card">
-        <div class="text-xs font-semibold text-rose-600 mb-1">{{ period === 'all' ? '전체' : period === 'current' ? '이번 달' : period }} 사용금액</div>
+        <div class="text-xs font-semibold text-rose-600 mb-1">{{ period === 'all' ? '전체' : period === 'current' ? '이번 달' : isYearPeriod(period) ? `${period}년` : period }} 사용금액</div>
         <div class="text-2xl font-bold text-rose-600 tabular-nums">{{ fmtKRW(totalSpending) }}<span class="text-sm font-medium ml-1">원</span></div>
       </div>
       <div class="card">

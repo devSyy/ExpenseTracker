@@ -17,6 +17,7 @@ import {
 } from '~/utils/cardOwner'
 import { buildDormancyIndex, dormancyOf, DORMANT_MONTHS, type Dormancy } from '~/utils/cardDormancy'
 import { isSampleCard as isSampleCardOf, withoutSampleCards } from '~/utils/sampleCards'
+import { cardPeriodLabel, cardPeriodOptions, matchesCardPeriod } from '~/utils/cardLink'
 
 export type { CardBenefitTier, CardItem, CardState }
 
@@ -172,29 +173,19 @@ function linkConflictOf(pm: string, cardId: string | null, scope?: string | null
 }
 
 // ── 기간 선택 ──
-// 'current' = 시스템 현재 월, 'all' = 전체, 'YYYY-MM' = 특정 월
+// 'current' = 시스템 현재 월, 'all' = 전체, 'YYYY' = 특정 연도, 'YYYY-MM' = 특정 월 (판정은 utils/cardLink.ts)
 export type CardPeriod = 'current' | 'all' | string
 const period = ref<CardPeriod>('current')
 
-// 로컬(KST) 기준 월 — toISOString()은 UTC라 매월 1일 새벽(00~09시)에 전달로 계산된다
-const currentYm = (): string => {
-  const d = new Date()
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`
-}
+const periodLabel = computed<string>(() => cardPeriodLabel(period.value, new Date()))
 
-const periodLabel = computed<string>(() => {
-  if (period.value === 'all') return '전체 기간'
-  if (period.value === 'current') return `${currentYm()} (이번 달)`
-  return period.value
-})
+/** 기간 선택지 — 거래가 있는 연도·월 (각각 최신순) */
+const periodOptions = computed(() => cardPeriodOptions(dashboardTxs.value.map((t) => t.monthLabel)))
 
-const availablePeriods = computed<string[]>(() => {
-  const set = new Set<string>()
-  for (const t of dashboardTxs.value) {
-    if (t.monthLabel) set.add(t.monthLabel)
-  }
-  return Array.from(set).sort().reverse()
-})
+/** 월 선택지 ('YYYY-MM', 최신순) */
+const availablePeriods = computed<string[]>(() => periodOptions.value.months)
+/** 연도 선택지 ('YYYY', 최신순) */
+const availableYears = computed<string[]>(() => periodOptions.value.years)
 
 /** 대시보드에서 등장한 모든 paymentMethod (활성 정렬) */
 const availablePaymentMethods = computed<string[]>(() => {
@@ -237,8 +228,9 @@ const ymOf = (t: Transaction): string => t.monthLabel
 /** 현재 기간(period)에 해당하는 거래 부분집합 */
 const periodTxs = computed<Transaction[]>(() => {
   if (period.value === 'all') return baseTxs.value
-  const ym = period.value === 'current' ? currentYm() : period.value
-  return baseTxs.value.filter((t) => ymOf(t) === ym)
+  const p = period.value
+  const now = new Date()
+  return baseTxs.value.filter((t) => matchesCardPeriod(ymOf(t), p, now))
 })
 
 /** 기간 내 카드별 실적 인정 합계 — 거래마다 연결 카드 하나(cardIdOfTx)에만 더한다 */
@@ -621,6 +613,7 @@ export function useCards() {
     period,
     periodLabel,
     availablePeriods,
+    availableYears,
     availablePaymentMethods,
     cardCount,
     linkedCardCount,
