@@ -8,7 +8,7 @@ import '~/utils/chartSetup'
 import { useCards, type CardItem, type CardBenefitTier } from '~/composables/useCards'
 import { PAYMENT_KINDS, PAYMENT_KIND_COLORS, type PaymentKind } from '~/utils/types'
 import { withBackupHint } from '~/utils/backupHint'
-import { onTxRow, TX_ROW_ATTRS } from '~/composables/useOpenTx'
+import { onTxRow, openDashboardCard, TX_ROW_ATTRS } from '~/composables/useOpenTx'
 import { useTableSort } from '~/composables/useTableSort'
 import { sortRows } from '~/utils/tableSort'
 import { useFamily, type FamilyMember } from '~/composables/useFamily'
@@ -949,6 +949,16 @@ function lightenColor(hex: string | undefined, amount = 30): string {
               <span>모든 단계 달성</span>
             </div>
 
+            <!-- 대시보드 거래내역에서 이 카드 거래만 보기 (결제수단이 연결된 카드만) -->
+            <button
+              v-if="d.linked"
+              type="button"
+              class="mt-3 w-full text-xs font-semibold rounded-lg bg-white/20 hover:bg-white/30 px-2 py-1.5 transition-colors"
+              :title="`대시보드 거래내역에서 ${d.card.name} 거래만 보기 (${periodLabel})`"
+              data-test="card-open-dashboard"
+              @click.stop="openDashboardCard(d.card.id, period)"
+            >사용내역 확인 →</button>
+
             <!-- 우상단 액션 -->
             <div class="absolute top-2 right-2 flex gap-1">
               <button type="button" class="card-action" title="편집" @click.stop="startEditCard(d.card, d.ownerId)">✎</button>
@@ -978,6 +988,7 @@ function lightenColor(hex: string | undefined, amount = 30): string {
           <label class="inline-flex items-center gap-1 text-slate-600 cursor-pointer select-none">
             <input v-model="showExcluded" type="checkbox" class="rounded border-slate-300" /> 제외 항목 표시
           </label>
+          <button type="button" class="btn-mini" @click="openDashboardCard(selected.card.id, period)">대시보드에서 보기 →</button>
         </div>
       </div>
 

@@ -8,6 +8,7 @@ import { useExpenses, type UpdateScope } from '~/composables/useExpenses'
 import { useTaxonomies } from '~/composables/useTaxonomies'
 import { useLocalCurrency } from '~/composables/useLocalCurrency'
 import { useFamily } from '~/composables/useFamily'
+import { useCards } from '~/composables/useCards'
 import { isLocalCurrencyTx } from '~/utils/localCurrency'
 import { formatDate, formatKRW } from '~/utils/format'
 import { downloadTransactionsXlsx } from '~/utils/exportTransactions'
@@ -91,6 +92,19 @@ const isNeutralCategory = (name: string) => isTransferCategory(name) || isSaving
 // 토글할 수 있도록 하는 다중 선택 필터. 빈 Set = 필터 미적용(전체).
 const selectedCategories = ref<Set<string>>(new Set())
 
+// ── 카드 필터 (카드 관리 '사용내역 확인'에서 넘어옴, 테이블 로컬) ──
+// 결제수단 이름이 아니라 카드 관리와 같은 판정(useCards.cardIdOfTx — 결제수단 이름 + 올린 사람 범위)으로 거른다.
+// 이름이 같은 결제수단을 구성원별로 나눈 카드도 그 카드의 거래만 보인다 (카드 사용내역과 같은 목록).
+// 표의 다른 필터(칩·검색·고급)는 모두 이 결과 위에 걸린다.
+const { cardIdOfTx } = useCards()
+const cardFilter = ref<{ id: string; name: string } | null>(null)
+function clearCardFilter() { cardFilter.value = null }
+const cardRows = computed<Transaction[]>(() => {
+  const f = cardFilter.value
+  if (!f) return filteredAll.value
+  return filteredAll.value.filter((t) => cardIdOfTx(t) === f.id)
+})
+
 function toggleCategoryChip(name: string) {
   const next = new Set(selectedCategories.value)
   if (next.has(name)) next.delete(name)
@@ -113,7 +127,7 @@ function chipTone(name: string): ChipTone {
 }
 const categoryChips = computed<Array<{ name: string; count: number; tone: ChipTone }>>(() => {
   const counts = new Map<string, number>()
-  for (const t of filteredAll.value) {
+  for (const t of cardRows.value) {
     counts.set(t.category, (counts.get(t.category) ?? 0) + 1)
   }
   return visibleCategoryNames.value
@@ -124,8 +138,8 @@ const categoryChips = computed<Array<{ name: string; count: number; tone: ChipTo
 
 // FiltersBar(전역) 위에 칩 필터를 한 번 더 적용한 결과
 const chipFiltered = computed<Transaction[]>(() => {
-  if (selectedCategories.value.size === 0) return filteredAll.value
-  return filteredAll.value.filter((t) => selectedCategories.value.has(t.category))
+  if (selectedCategories.value.size === 0) return cardRows.value
+  return cardRows.value.filter((t) => selectedCategories.value.has(t.category))
 })
 
 // ── 테이블 로컬 검색 ──
@@ -186,7 +200,7 @@ const advDateError = computed<string>(() =>
 /** 결제수단 칩 — 현재 조회 결과에 실제로 등장한 것만 (빈 항목은 노이즈) */
 const paymentChips = computed<Array<{ name: string; count: number }>>(() => {
   const counts = new Map<string, number>()
-  for (const t of filteredAll.value) counts.set(t.paymentMethod, (counts.get(t.paymentMethod) ?? 0) + 1)
+  for (const t of cardRows.value) counts.set(t.paymentMethod, (counts.get(t.paymentMethod) ?? 0) + 1)
   return visiblePaymentNames.value
     .filter((p) => counts.has(p))
     .map((p) => ({ name: p, count: counts.get(p) ?? 0 }))
@@ -406,6 +420,8 @@ watch(
   () => [filters.year, filters.month, filters.category, filters.payment, filters.costType, filters.search, activeMemberIds.value.join('|')],
   () => { page.value = 1 }
 )
+// 카드 필터 변경 시 1페이지로 리셋
+watch(cardFilter, () => { page.value = 1 })
 // 칩 필터 토글 시 1페이지로 리셋
 watch(selectedCategories, () => { page.value = 1 })
 // 정렬 변경 시 1페이지로 리셋
@@ -436,6 +452,7 @@ async function focusTx(t: Transaction) {
     clearTableSearch()
     clearCategoryChips()
     clearAdvanced()
+    clearCardFilter()
     // 필터 감시자가 page를 1로 되돌리므로 그 뒤에 페이지를 정한다
     await nextTick()
   }
@@ -449,8 +466,21 @@ async function focusTx(t: Transaction) {
   focusTimer = setTimeout(() => { focusedTxId.value = null }, 2400)
 }
 onBeforeUnmount(() => { if (focusTimer) clearTimeout(focusTimer) })
+/**
+ * 카드 관리 '사용내역 확인' → 이 카드의 거래만 보이게 한다 (pages/index.vue `?card=`).
+ * 카드 거래를 가릴 수 있는 표 단계 필터(검색·칩·고급)는 풀고, 표가 보이도록 스크롤한다.
+ */
+const rootEl = ref<HTMLElement | null>(null)
+async function showCard(card: { id: string; name: string }) {
+  clearTableSearch()
+  clearCategoryChips()
+  clearAdvanced()
+  cardFilter.value = { id: card.id, name: card.name }
+  await nextTick()
+  rootEl.value?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+}
 // 대시보드의 다른 카드(수입·지출·저축 구성 팝업의 상위 거래 등)에서도 거래 행으로 이동할 수 있게 연다
-defineExpose({ focusTx })
+defineExpose({ focusTx, showCard })
 
 // 표시할 페이지 번호 윈도우 (현재 페이지 기준 ±2, 최대 5개)
 const pageWindow = computed<number[]>(() => {
@@ -1091,7 +1121,7 @@ function saveMetaNote(v: string) {
 </script>
 
 <template>
-  <section class="card overflow-hidden tx-card" :style="tableSizeVars">
+  <section ref="rootEl" class="card overflow-hidden tx-card scroll-mt-4" :style="tableSizeVars">
     <!--
       헤더 영역 모바일 컴팩트화:
       - <sm: 제목/도움말 한 줄, 액션 영역(추가/저장/페이지크기)은 그 아래 한 줄로 묶음
@@ -1212,6 +1242,22 @@ function saveMetaNote(v: string) {
         <button type="button" class="px-2 py-0.5 rounded-md text-white/80 text-xs underline hover:text-white" @click="toast = null">괜찮아요</button>
       </div></div>
     </transition>
+
+    <!-- 카드 필터 (카드 관리 '사용내역 확인') -->
+    <div
+      v-if="cardFilter"
+      class="mb-3 flex items-start justify-between gap-3 rounded-lg border border-brand-200 bg-brand-50 px-3 py-2 text-sm text-brand-800"
+      data-test="card-filter"
+    >
+      <p class="leading-relaxed">
+        💳 <b>{{ cardFilter.name }}</b> 거래만 보는 중 · {{ cardRows.length.toLocaleString('ko-KR') }}건
+        <span class="block text-[11px] opacity-80">
+          카드 관리와 같은 기준(연결 결제수단 + 올린 사람 범위)으로 걸렀습니다. 아래 합계는 대시보드 기준이라
+          지역화폐 결제 등은 카드 실적과 다르게 계산될 수 있어요.
+        </span>
+      </p>
+      <button type="button" class="shrink-0 text-xs underline whitespace-nowrap" @click="clearCardFilter">✕ 카드 필터 해제</button>
+    </div>
 
     <!-- 거래 검색 -->
     <div class="mb-3 flex items-center gap-2 flex-wrap">

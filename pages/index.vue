@@ -3,6 +3,8 @@ import { computed, nextTick, ref, watch } from 'vue'
 import { useExpenses } from '~/composables/useExpenses'
 import { useFamily } from '~/composables/useFamily'
 import { useTaxonomies } from '~/composables/useTaxonomies'
+import { useCards } from '~/composables/useCards'
+import { inPeriod, inactiveUploads, periodToFilters } from '~/utils/cardLink'
 import type TransactionsTable from '~/components/TransactionsTable.vue'
 
 const { transactions, filteredAll, filters, warnings, reapplyDescriptionRules } = useExpenses()
@@ -22,7 +24,7 @@ function showTx(id: string) {
 // 새로고침 직후엔 거래가 아직 로드되지 않았을 수 있어, 거래·표가 준비될 때까지 기다렸다가 한 번만 처리한다.
 // Nuxt 기본 스크롤 동작은 다른 페이지에서 넘어오면 새 페이지 렌더가 끝난 뒤(page:finish) 창을 맨 위로 올려,
 // 아래 focusTx가 시작한 행 스크롤을 덮어 버린다. `?tx=`로 들어올 때만 맨 위 이동을 끈다 (뒤로/앞으로 복원은 그대로).
-definePageMeta({ scrollToTop: (to) => !to.query.tx })
+definePageMeta({ scrollToTop: (to) => !to.query.tx && !to.query.card })
 const route = useRoute()
 const router = useRouter()
 // 거래를 찾았지만 전역 필터로 풀 수 없는 이유(숨김 카테고리·체크 해제된 가족)로 보여 줄 수 없을 때의 안내
@@ -55,6 +57,50 @@ watch(
     filters.search = ''
     await nextTick()
     txTable.value?.focusTx(t)
+  },
+  { immediate: true }
+)
+
+// 카드 관리의 '사용내역 확인'(`/?card=<카드 ID>&period=<카드 페이지 기간>`) — 그 카드 거래만 거래내역 표에 보여 준다.
+// 기간은 카드 페이지와 맞추고 나머지 전역 필터는 푼다(`?tx=`와 같은 정책). 거르는 기준은 카드 관리와 같은
+// cardIdOfTx(결제수단 이름 + 올린 사람 범위)라 이름이 같은 다른 구성원 거래는 섞이지 않는다 (TransactionsTable 카드 필터).
+// 대시보드는 거래를 '올린 사람'이 사이드바에서 체크돼 있어야 보여 주므로(카드 페이지는 명의자 기준), 가려진 건수를 알린다.
+// 가족 선택은 사용자 설정이라 여기서 바꾸지 않는다.
+const cards = useCards()
+watch(
+  [() => route.query.card, () => transactions.value.length, txTable],
+  async ([q]) => {
+    const id = Array.isArray(q) ? q[0] : q
+    if (!id || !txTable.value || route.query.tx) return
+    // 새로고침 직후라 거래가 아직 비어 있으면 로드될 때까지 기다린다 (거래 수가 바뀌면 다시 불린다)
+    if (transactions.value.length === 0) return
+    const { card: _c, period: p, ...rest } = route.query
+    const period = Array.isArray(p) ? p[0] : p
+    router.replace({ query: rest })
+    txNotice.value = ''
+    const card = cards.state.value.cards.find((c) => c.id === id)
+    if (!card) {
+      txNotice.value = '카드를 찾을 수 없습니다 — 카드 관리에서 삭제되었을 수 있어요.'
+      return
+    }
+    const f = periodToFilters(period ?? null, new Date())
+    filters.year = f.year
+    filters.month = f.month
+    filters.category = 'all'
+    filters.payment = 'all'
+    filters.costType = 'all'
+    filters.search = ''
+    const mine = transactions.value.filter((t) =>
+      inPeriod(t, f) && !isHiddenCategory(t.category) && cards.cardIdOfTx(t) === card.id
+    )
+    const hidden = inactiveUploads(mine, isMemberActive)
+    if (hidden.length > 0) {
+      const total = hidden.reduce((s, h) => s + h.count, 0)
+      const who = hidden.map((h) => `${memberName(h.memberId ?? primaryMemberId.value) || '다른 가족'} ${h.count}건`).join(', ')
+      txNotice.value = `'${card.name}' 거래 중 ${total}건(${who})은 사이드바에서 체크되지 않은 가족이 올린 거래라 표시되지 않습니다. 왼쪽 사이드바에서 해당 가족을 체크하면 함께 볼 수 있습니다.`
+    }
+    await nextTick()
+    await txTable.value?.showCard({ id: card.id, name: card.name })
   },
   { immediate: true }
 )

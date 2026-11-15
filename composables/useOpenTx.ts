@@ -10,6 +10,16 @@ export function openDashboardTx(id: string | null | undefined): void {
   navigateTo({ path: '/', query: { tx: id } })
 }
 
+/**
+ * 대시보드 거래내역에서 이 카드의 거래만 연다 (`/?card=<카드 ID>&period=<카드 페이지 기간>`).
+ * 대시보드가 기간을 맞추고 카드 관리와 같은 기준(cardIdOfTx)으로 거른다 — pages/index.vue.
+ * URL엔 카드 ID·기간만 싣는다 (결제수단 이름은 대시보드가 최신 연결로 다시 읽는다).
+ */
+export function openDashboardCard(cardId: string | null | undefined, period?: string): void {
+  if (!cardId) return
+  navigateTo({ path: '/', query: { card: cardId, ...(period ? { period } : {}) } })
+}
+
 const INTERACTIVE = 'button, a, input, select, textarea, label, summary, [role="button"], [contenteditable="true"]'
 
 /** 이 클릭이 행 자체를 누른 것인지 (안의 컨트롤·글자 선택이 아닌지) */
