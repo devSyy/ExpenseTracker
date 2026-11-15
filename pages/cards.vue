@@ -36,6 +36,7 @@ const {
   achievedTiers: _all_achievedTiers,
   achievedValue: _all_achievedValue,
   cardDetails,
+  DORMANT_MONTHS,
   usageOf,
   ownerOf,
   ownerIssues,
@@ -265,9 +266,25 @@ const kindCounts = computed<Record<KindFilter, number>>(() => {
   for (const d of memberDetails.value) c[d.group]++
   return c
 })
-const filteredDetails = computed(() =>
+const kindDetails = computed(() =>
   kindFilter.value === 'all' ? memberDetails.value : memberDetails.value.filter((d) => d.group === kindFilter.value)
 )
+
+// ── 미사용 추정 (최근 N개월 사용 이력 없음, utils/cardDormancy.ts) — 칩을 누르면 그 카드만 ──
+const dormantOnly = ref(false)
+const dormantCount = computed(() => kindDetails.value.filter((d) => d.dormancy?.dormant).length)
+const filteredDetails = computed(() =>
+  dormantOnly.value && dormantCount.value > 0 ? kindDetails.value.filter((d) => d.dormancy?.dormant) : kindDetails.value
+)
+/** 미사용 추정 표시의 설명 — 무엇을 기준으로 판단했는지 */
+function dormantTitle(d: { dormancy: { lastUsedAt: Date | null; refDate: Date | null } | null }): string {
+  const x = d.dormancy
+  if (!x) return ''
+  const ref = x.refDate ? fmtDate(x.refDate) : '-'
+  return x.lastUsedAt
+    ? `마지막 사용 ${fmtDate(x.lastUsedAt)} · 기준일 ${ref}(이 카드 거래를 올린 가족의 마지막 거래일) 전 ${DORMANT_MONTHS}개월 동안 사용 이력이 없어요`
+    : `연결된 결제수단의 거래가 한 건도 없어요 · 기준일 ${ref}(가족의 마지막 거래일)`
+}
 
 /** 구성원별 합계 — 구성원 필터가 '전체'일 때만 (구분 필터는 반영) */
 const memberTotals = computed(() => {
@@ -668,6 +685,15 @@ function lightenColor(hex: string | undefined, amount = 30): string {
           <i v-if="k.value !== 'all'" class="kind-dot" :style="{ background: kindFilter === k.value ? '#fff' : k.color }"></i>
           {{ k.label }} <b class="tabular-nums">{{ kindCounts[k.value] }}</b>
         </button>
+        <button
+          v-if="dormantCount > 0"
+          type="button"
+          :class="['kind-chip ml-auto', dormantOnly ? 'kind-chip-on' : '']"
+          :style="dormantOnly ? { background: '#64748b', borderColor: '#64748b' } : undefined"
+          :aria-pressed="dormantOnly"
+          :title="`최근 ${DORMANT_MONTHS}개월 넘게 사용 이력이 없는 카드만 보기`"
+          @click="dormantOnly = !dormantOnly"
+        >💤 미사용 추정 <b class="tabular-nums">{{ dormantCount }}</b></button>
       </div>
 
       <!-- 구성원별 합계 (구성원 전체일 때) — 카드 명의 기준이라 대시보드(거래 올린 사람 기준)와 다를 수 있다 -->
@@ -867,6 +893,11 @@ function lightenColor(hex: string | undefined, amount = 30): string {
                   <span class="opacity-80 truncate">{{ d.card.issuer }}</span>
                 </div>
                 <div class="text-base font-bold mt-0.5">{{ d.card.name }}</div>
+                <span
+                  v-if="d.dormancy?.dormant"
+                  class="mt-1 inline-flex items-center gap-1 text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-slate-900/45 text-white"
+                  :title="dormantTitle(d)"
+                >💤 미사용 추정</span>
               </div>
               <span class="text-[10px] px-2 py-0.5 rounded-full bg-white/20 backdrop-blur-sm">{{ d.kind }}</span>
             </div>
@@ -928,6 +959,10 @@ function lightenColor(hex: string | undefined, amount = 30): string {
             <input v-model="showExcluded" type="checkbox" class="rounded border-slate-300" /> 제외 항목 표시
           </label>
         </div>
+      </div>
+
+      <div v-if="selected.dormancy?.dormant" class="mb-3 rounded-md bg-slate-100 border border-slate-200 px-3 py-2 text-xs text-slate-700">
+        💤 <b>미사용 추정</b> · {{ dormantTitle(selected) }}. 해지했거나 더 쓰지 않는 카드라면 정리해도 됩니다.
       </div>
 
       <!-- 연결 깨짐 / 추천 -->

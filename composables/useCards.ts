@@ -12,6 +12,7 @@ import { PAYMENT_KINDS, type PaymentKind, type Transaction } from '~/utils/types
 import { isLocalCurrencyTx } from '~/utils/localCurrency'
 import { localOnly } from '~/utils/syncEngine'
 import { resolveCardOwner, inferOwnerFromTxs, cardOwnerIssues, unsetCardIds, ownersFromUpload, type OwnerIssue } from '~/utils/cardOwner'
+import { buildDormancyIndex, dormancyOf, DORMANT_MONTHS, type Dormancy } from '~/utils/cardDormancy'
 
 export type { CardBenefitTier, CardItem, CardState }
 
@@ -214,7 +215,12 @@ export interface CardDetail {
   remainingToNext: number
   progressToNext: number
   achievedRatio: number
+  /** 미사용 추정 판정 (utils/cardDormancy.ts) — 결제수단 미연결 카드는 null */
+  dormancy: Dormancy | null
 }
+
+/** 미사용 추정 판정용 색인 — 거래 전체(기간·숨김 카테고리와 무관)를 한 번만 훑는다 */
+const dormancyIndex = computed(() => buildDormancyIndex(dashboardTxs.value))
 
 /** 설정에 등록된 결제수단 중 이 카드에 연결된 첫 번째 것 — 구분·색상의 소스 */
 function primaryPayment(card: CardItem): string | undefined {
@@ -267,7 +273,8 @@ const cardDetails = computed<CardDetail[]>(() =>
       nextTier,
       remainingToNext,
       progressToNext,
-      achievedRatio
+      achievedRatio,
+      dormancy: dormancyOf(card.linkedPaymentMethods, dormancyIndex.value)
     }
   })
 )
@@ -494,6 +501,7 @@ export function useCards() {
     achievedTiers,
     achievedValue,
     cardDetails,
+    DORMANT_MONTHS,
     usageOf,
     ownerOf,
     ownerIdOf,
