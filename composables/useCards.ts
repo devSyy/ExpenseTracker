@@ -11,7 +11,7 @@ import { useTaxonomies } from '~/composables/useTaxonomies'
 import { PAYMENT_KINDS, type PaymentKind, type Transaction } from '~/utils/types'
 import { isLocalCurrencyTx } from '~/utils/localCurrency'
 import { localOnly } from '~/utils/syncEngine'
-import { resolveCardOwner, inferOwnerFromTxs, cardOwnerIssues, unsetCardIds, type OwnerIssue } from '~/utils/cardOwner'
+import { resolveCardOwner, inferOwnerFromTxs, cardOwnerIssues, unsetCardIds, ownersFromUpload, type OwnerIssue } from '~/utils/cardOwner'
 
 export type { CardBenefitTier, CardItem, CardState }
 
@@ -49,6 +49,26 @@ const unsetOwnerCardIds = computed<string[]>(() => unsetCardIds(state.value.card
 function setCardOwner(cardId: string, memberId: string): boolean {
   if (!memberIdSet.value.has(memberId)) return false
   return updateCard(cardId, { memberId, ownerConfirmed: true })
+}
+
+/**
+ * 엑셀 업로드 저장 직후 — 그 파일의 결제수단에 연결된, 명의자 없는 카드의 명의자를 거래 올린 구성원으로 채운다
+ * (utils/cardOwner.ts ownersFromUpload). 사용자가 확인한 것은 아니므로 ownerConfirmed는 남기지 않는다.
+ * 반환: 지정한 카드 이름과 구성원 ID — 업로드 결과 안내용.
+ */
+function assignOwnersFromUpload(paymentMethods: Iterable<string>): { name: string; memberId: string }[] {
+  const picks = ownersFromUpload(state.value.cards, paymentMethods, dashboardTxs.value, memberIdSet.value)
+  if (!picks.length) return []
+  const byId = new Map(picks.map((p) => [p.cardId, p.memberId]))
+  const assigned: { name: string; memberId: string }[] = []
+  const next = state.value.cards.map((c) => {
+    const m = byId.get(c.id)
+    if (!m) return c
+    assigned.push({ name: c.name, memberId: m })
+    return { ...c, memberId: m }
+  })
+  state.value = { ...state.value, cards: next }
+  return assigned
 }
 
 // ── 기간 선택 ──
@@ -480,6 +500,7 @@ export function useCards() {
     ownerIssues,
     unsetOwnerCardIds,
     setCardOwner,
+    assignOwnersFromUpload,
     unlinkedPaymentMethods,
     brokenLinksOf,
     suggestLinksFor,

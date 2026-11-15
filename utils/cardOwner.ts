@@ -49,6 +49,32 @@ export function inferOwnerFromTxs(
   return share.top
 }
 
+/**
+ * 엑셀 업로드 저장 직후 명의자 자동 지정 — 이번 파일에 나온 결제수단에 연결된 카드 중
+ * 명의자가 비었거나(구버전·자동생성) 삭제된 구성원을 가리키는 카드에, 그 카드 결제수단 거래를 가장 많이 올린 구성원을 채운다.
+ *  - 파일에는 카드 사용자 열이 없으므로 "누구 슬롯에 올렸나"(tx.memberId)가 유일한 근거다.
+ *  - 이미 명의자가 있는 카드는 절대 바꾸지 않는다 — 다르면 데이터 점검의 '거래와 다름'이 알려 준다.
+ *  - 1위가 동률이거나 근거 거래가 없으면 건너뛴다 (기준 멤버로 계산되는 상태 그대로).
+ *  - 소속 없는 거래(tx.memberId 없음)는 근거로 세지 않는다.
+ */
+export function ownersFromUpload(
+  cards: readonly OwnerCard[],
+  paymentMethods: Iterable<string>,
+  txs: readonly OwnerTx[],
+  memberIds: ReadonlySet<string>
+): { cardId: string; memberId: string }[] {
+  const uploaded = new Set(paymentMethods)
+  const out: { cardId: string; memberId: string }[] = []
+  for (const card of cards) {
+    if (card.memberId && memberIds.has(card.memberId)) continue
+    const linked = card.linkedPaymentMethods ?? []
+    if (!linked.some((pm) => uploaded.has(pm))) continue
+    const share = ownerShare(linked, txs, memberIds, null)
+    if (share.top && !share.tied) out.push({ cardId: card.id, memberId: share.top })
+  }
+  return out
+}
+
 interface Share { top: string | null; topCount: number; total: number; tied: boolean }
 
 /** 삭제된 구성원이 올린 거래는 세지 않는다 — 1위·비율 모두 지금 있는 구성원 기준 */

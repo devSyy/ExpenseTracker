@@ -16,6 +16,7 @@ import { parseExpenseFile, isSupportedFileName, SUPPORTED_EXTENSIONS, ACCEPT_ATT
 import { applyAutoRules, applyPaymentMappings, useExpenses, type MemberSaveResult, type SaveMode } from '~/composables/useExpenses'
 import { useFamily } from '~/composables/useFamily'
 import { useTaxonomies } from '~/composables/useTaxonomies'
+import { useCards } from '~/composables/useCards'
 import type { ParseResult, Transaction } from '~/utils/types'
 
 export type UploadStatus = 'idle' | 'parsing' | 'ready' | 'error' | 'saved'
@@ -296,8 +297,23 @@ function save(memberId: string | null | undefined): MemberSaveResult {
   const parts = [`저장 완료 · ${r.count.toLocaleString('ko-KR')}건`]
   if (r.replaced > 0) parts.push(`기존 ${r.replaced.toLocaleString('ko-KR')}건 교체`)
   if (r.skipped > 0) parts.push(`중복 ${r.skipped.toLocaleString('ko-KR')}건 제외`)
+
+  // 보유 카드 명의자 자동 식별 — 이 파일의 결제수단에 연결된 카드 중 명의자가 비어 있는 것만 채운다.
+  // 실패해도 거래 저장은 이미 끝났으므로 저장 결과에는 영향을 주지 않는다.
+  try {
+    const owners = useCards().assignOwnersFromUpload(new Set(plainPaymentMethods(slot.transactions)))
+    if (owners.length > 0) {
+      const fam = useFamily()
+      const names = owners.slice(0, 3).map((o) => `${o.name}→${fam.memberName(o.memberId)}`).join(', ')
+      parts.push(`카드 명의자 자동 지정 ${owners.length}장 (${names}${owners.length > 3 ? ' 외' : ''})`)
+    }
+  } catch { /* 명의자 지정은 부가 기능 */ }
   slot.message = parts.join(' · ')
   return r
+}
+
+function plainPaymentMethods(txs: readonly Transaction[]): string[] {
+  return txs.map((t) => t.paymentMethod).filter((pm): pm is string => !!pm)
 }
 
 /**
