@@ -52,6 +52,8 @@ const {
   updateBenefit,
   removeBenefit,
   autoGenerateFromDashboard,
+  sampleCards,
+  removeSampleCards,
   setBaseDate
 } = useCards()
 
@@ -172,11 +174,23 @@ function onAutoGenerate() {
     notify('err', '대시보드에 거래 데이터가 없습니다. 먼저 엑셀을 업로드하세요.'); return
   }
   const r = autoGenerateFromDashboard()
+  const samples = r.removedSamples > 0 ? ` · 예시 카드 ${r.removedSamples}장 삭제` : ''
   if (r.added > 0) {
-    notify('ok', withBackupHint(`${r.added}개 카드가 자동 생성되었습니다${r.skipped > 0 ? ` · ${r.skipped}개는 이미 연결됨` : ''}`))
+    notify('ok', withBackupHint(`${r.added}개 카드가 자동 생성되었습니다${r.skipped > 0 ? ` · ${r.skipped}개는 이미 연결됨` : ''}${samples}`))
+  } else if (r.removedSamples > 0) {
+    notify('ok', withBackupHint(`이미 모든 결제수단(${r.skipped}개)이 카드에 연결되어 있습니다${samples}`))
   } else {
     notify('ok', `이미 모든 결제수단(${r.skipped}개)이 카드에 연결되어 있습니다`)
   }
+}
+
+/** 예시 카드(처음 실행 시 들어간 기본 카드)를 모두 지운다 */
+function onRemoveSamples() {
+  const n = sampleCards.value.length
+  if (n === 0) return
+  if (!window.confirm(`예시 카드 ${n}장(${sampleCards.value.map((c) => c.name).join(', ')})을 삭제할까요?`)) return
+  const removed = removeSampleCards()
+  if (removed > 0) notify('ok', withBackupHint(`예시 카드 ${removed}장을 삭제했습니다`))
 }
 
 // ── 혜택 추가 (선택된 카드별) ──
@@ -290,9 +304,9 @@ function dormantTitle(d: { dormancy: { lastUsedAt: Date | null; refDate: Date | 
 /** 구성원별 합계 — 구성원 필터가 '전체'일 때만 (구분 필터는 반영) */
 const memberTotals = computed(() => {
   if (!showMemberFilter.value || memberFilter.value !== 'all') return []
-  const total = filteredDetails.value.reduce((n, d) => n + d.spending, 0)
+  const total = countedDetails.value.reduce((n, d) => n + d.spending, 0)
   return fam.activeMembers.value.map((m) => {
-    const mine = filteredDetails.value.filter((d) => d.ownerId === m.id)
+    const mine = countedDetails.value.filter((d) => d.ownerId === m.id)
     const spending = mine.reduce((n, d) => n + d.spending, 0)
     return { member: m, cards: mine.length, spending, ratio: total > 0 ? spending / total : 0 }
   })
@@ -308,15 +322,17 @@ const kindChips = computed(() => [
 ])
 
 // ── 상단 요약: 필터에 맞춰 다시 계산 (전체일 때는 composable 합계와 동일) ──
-const cardCount = computed(() => filteredDetails.value.length)
-const linkedCardCount = computed(() => filteredDetails.value.filter((d) => d.linked).length)
-const totalSpending = computed(() => filteredDetails.value.reduce((n, d) => n + d.spending, 0))
-const totalBenefitTiers = computed(() => filteredDetails.value.reduce((n, d) => n + d.achievements.length, 0))
+// 예시 카드(처음 실행 시 들어간 기본 카드)는 실제 거래가 아닌 예시 금액이라 합계·구성원별 합계에서 뺀다
+const countedDetails = computed(() => filteredDetails.value.filter((d) => !d.sample))
+const cardCount = computed(() => countedDetails.value.length)
+const linkedCardCount = computed(() => countedDetails.value.filter((d) => d.linked).length)
+const totalSpending = computed(() => countedDetails.value.reduce((n, d) => n + d.spending, 0))
+const totalBenefitTiers = computed(() => countedDetails.value.reduce((n, d) => n + d.achievements.length, 0))
 const achievedTiers = computed(() =>
-  filteredDetails.value.reduce((n, d) => n + d.achievements.filter((a) => a.achieved).length, 0)
+  countedDetails.value.reduce((n, d) => n + d.achievements.filter((a) => a.achieved).length, 0)
 )
 const achievedValue = computed(() =>
-  filteredDetails.value.reduce((n, d) =>
+  countedDetails.value.reduce((n, d) =>
     n + d.achievements.reduce((m, a) => m + (a.achieved ? Number(a.tier.benefitValue) || 0 : 0), 0), 0)
 )
 
@@ -659,6 +675,21 @@ function lightenColor(hex: string | undefined, amount = 30): string {
         </div>
       </div>
 
+      <!-- 예시 카드 안내 (utils/sampleCards.ts) -->
+      <div
+        v-if="sampleCards.length > 0"
+        class="mb-3 flex items-start justify-between gap-3 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-600"
+        data-test="sample-notice"
+      >
+        <p class="leading-relaxed">
+          🧪 처음 실행 시 들어간 <b class="text-slate-800">예시 카드 {{ sampleCards.length }}장</b>이 남아 있어요
+          ({{ sampleCards.map((c) => c.name).join(', ') }}).
+          실제 거래가 아닌 예시 금액이라 합계에서 뺐습니다.
+          <b class="text-slate-800">⚡ 결제수단으로 자동생성</b>을 실행하면 함께 삭제됩니다.
+        </p>
+        <button type="button" class="btn-mini shrink-0" @click="onRemoveSamples">예시 카드 삭제</button>
+      </div>
+
       <!-- 구성원 필터: 이 페이지 안에서만 적용 (전역 활성 멤버 설정은 그대로) -->
       <div v-if="showMemberFilter" class="flex items-center gap-1.5 flex-wrap mb-2" role="group" aria-label="구성원 필터">
         <button
@@ -913,6 +944,12 @@ function lightenColor(hex: string | undefined, amount = 30): string {
                   class="mt-1 inline-flex items-center gap-1 text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-slate-900/45 text-white"
                   :title="dormantTitle(d)"
                 >💤 미사용 추정</span>
+                <span
+                  v-if="d.sample"
+                  class="mt-1 inline-flex items-center gap-1 text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-slate-900/45 text-white"
+                  title="처음 실행 시 들어간 예시 카드예요. 실제 거래가 아닌 예시 금액이라 합계에서 빠집니다. 이름·금액을 고치거나 결제수단을 연결하면 내 카드로 계산돼요."
+                  data-test="sample-badge"
+                >🧪 예시 카드</span>
               </div>
               <span class="text-[10px] px-2 py-0.5 rounded-full bg-white/20 backdrop-blur-sm">{{ d.kind }}</span>
             </div>
@@ -929,7 +966,8 @@ function lightenColor(hex: string | undefined, amount = 30): string {
             <div class="mt-3 pt-3 border-t border-white/30">
               <div class="text-[11px] opacity-80 flex items-center justify-between">
                 <span>{{ periodLabel }} 사용금액</span>
-                <span v-if="!d.linked" class="text-[10px] opacity-90 bg-white/20 rounded-full px-1.5 py-0.5">수동</span>
+                <span v-if="d.sample" class="text-[10px] opacity-90 bg-white/20 rounded-full px-1.5 py-0.5">예시 · 합계 제외</span>
+                <span v-else-if="!d.linked" class="text-[10px] opacity-90 bg-white/20 rounded-full px-1.5 py-0.5">수동</span>
               </div>
               <div class="text-lg font-bold tabular-nums">{{ fmtKRW(d.spending) }}원</div>
             </div>

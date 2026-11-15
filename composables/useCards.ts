@@ -16,6 +16,7 @@ import {
   planSplit, scopeOf, type OwnerIssue
 } from '~/utils/cardOwner'
 import { buildDormancyIndex, dormancyOf, DORMANT_MONTHS, type Dormancy } from '~/utils/cardDormancy'
+import { isSampleCard as isSampleCardOf, withoutSampleCards } from '~/utils/sampleCards'
 
 export type { CardBenefitTier, CardItem, CardState }
 
@@ -262,20 +263,36 @@ function isLinked(card: CardItem): boolean {
   return Array.isArray(card.linkedPaymentMethods) && card.linkedPaymentMethods.length > 0
 }
 
-// ── 합계·요약 ──
+// ── 예시 카드 (utils/sampleCards.ts) ──
+// 처음 실행 시 들어간 기본 카드를 손대지 않고 둔 것 — 실제 거래가 아니라 예시 수동 사용금액이라 합계에서 뺀다.
+const SAMPLE_DEFAULTS = defaultCardState().cards
+function isSampleCard(card: CardItem): boolean {
+  return isSampleCardOf(card, SAMPLE_DEFAULTS)
+}
+/** 활성 멤버 카드 중 예시 카드 */
+const sampleCards = computed<CardItem[]>(() => visibleCards.value.filter(isSampleCard))
+/** 예시 카드를 모두 지운다 — 지운 개수 */
+function removeSampleCards(): number {
+  const r = withoutSampleCards(state.value.cards, SAMPLE_DEFAULTS)
+  if (r.removed.length > 0) state.value = { ...state.value, cards: r.cards }
+  return r.removed.length
+}
 
-const cardCount = computed(() => visibleCards.value.length)
-const linkedCardCount = computed(() => visibleCards.value.filter((c) => isLinked(c)).length)
+// ── 합계·요약 ── (예시 카드 제외)
+
+const countedCards = computed<CardItem[]>(() => visibleCards.value.filter((c) => !isSampleCard(c)))
+const cardCount = computed(() => countedCards.value.length)
+const linkedCardCount = computed(() => countedCards.value.filter((c) => isLinked(c)).length)
 const totalSpending = computed(() =>
-  visibleCards.value.reduce((s, c) => s + effectiveSpendingFor(c), 0)
+  countedCards.value.reduce((s, c) => s + effectiveSpendingFor(c), 0)
 )
 const totalBenefitTiers = computed(() =>
-  visibleCards.value.reduce((s, c) => s + c.benefits.length, 0)
+  countedCards.value.reduce((s, c) => s + c.benefits.length, 0)
 )
 
 const achievedTiers = computed(() => {
   let n = 0
-  for (const c of visibleCards.value) {
+  for (const c of countedCards.value) {
     const spend = effectiveSpendingFor(c)
     n += c.benefits.filter((b) => spend >= b.threshold).length
   }
@@ -283,7 +300,7 @@ const achievedTiers = computed(() => {
 })
 const achievedValue = computed(() => {
   let v = 0
-  for (const c of visibleCards.value) {
+  for (const c of countedCards.value) {
     const spend = effectiveSpendingFor(c)
     for (const b of c.benefits) {
       if (spend >= b.threshold && Number.isFinite(b.benefitValue)) {
@@ -320,6 +337,8 @@ export interface CardDetail {
   achievedRatio: number
   /** 미사용 추정 판정 (utils/cardDormancy.ts) — 결제수단 미연결 카드는 null */
   dormancy: Dormancy | null
+  /** 처음 실행 시 들어간 예시 카드 그대로 — 합계에서 빼고 '예시'로 표시 (utils/sampleCards.ts) */
+  sample: boolean
 }
 
 /** 미사용 추정 판정용 색인 — 거래 전체(기간·숨김 카테고리와 무관)를 한 번만 훑는다 */
@@ -378,7 +397,8 @@ const cardDetails = computed<CardDetail[]>(() =>
       remainingToNext,
       progressToNext,
       achievedRatio,
-      dormancy: dormancyOf(isLinked(card) ? [card.id] : [], dormancyIndex.value)
+      dormancy: dormancyOf(isLinked(card) ? [card.id] : [], dormancyIndex.value),
+      sample: isSampleCard(card)
     }
   })
 )
@@ -513,9 +533,12 @@ function removeCard(id: string): boolean {
 /**
  * 대시보드의 paymentMethod별로 카드를 일괄 생성.
  * 이미 같은 paymentMethod에 연결된 카드가 있으면 건너뛴다.
+ * 실제 거래로 카드를 만드는 것이므로 손대지 않은 예시 카드(utils/sampleCards.ts)는 함께 지운다.
  * 색상은 결정적 해시 기반으로 분배해 시각적으로 구분.
  */
-function autoGenerateFromDashboard(): { added: number; skipped: number } {
+function autoGenerateFromDashboard(): { added: number; skipped: number; removedSamples: number } {
+  if (availablePaymentMethods.value.length === 0) return { added: 0, skipped: 0, removedSamples: 0 }
+  const removedSamples = removeSampleCards()
   const existingLinks = new Set<string>()
   for (const c of state.value.cards) {
     for (const pm of c.linkedPaymentMethods ?? []) existingLinks.add(pm)
@@ -549,7 +572,7 @@ function autoGenerateFromDashboard(): { added: number; skipped: number } {
   if (added > 0) {
     state.value = { ...state.value, cards: [...state.value.cards, ...newCards] }
   }
-  return { added, skipped }
+  return { added, skipped, removedSamples }
 }
 
 function simpleHash(s: string): number {
@@ -633,6 +656,8 @@ export function useCards() {
     updateBenefit,
     removeBenefit,
     autoGenerateFromDashboard,
+    sampleCards,
+    removeSampleCards,
     setBaseDate,
     resetToDefaults
   }
