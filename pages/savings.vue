@@ -276,7 +276,7 @@ function fmtDateTime(iso: string): string {
     <div class="flex items-center justify-between flex-wrap gap-3">
       <h1 class="text-2xl font-bold text-slate-900">예금/적금 관리</h1>
       <nav class="text-xs text-slate-400 flex items-center gap-1.5">
-        <NuxtLink to="/" class="hover:text-slate-700">홈</NuxtLink>
+        <NuxtLink to="/dashboard" class="hover:text-slate-700">홈</NuxtLink>
         <span>›</span>
         <span>자산</span>
         <span>›</span>

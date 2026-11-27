@@ -672,7 +672,7 @@ const consumptionPaymentCount = computed(() => payments.value.filter((p) => p.ta
         </p>
       </div>
       <div class="flex gap-2">
-        <NuxtLink to="/" class="btn-secondary">← 거래내역으로</NuxtLink>
+        <NuxtLink to="/dashboard" class="btn-secondary">← 거래내역으로</NuxtLink>
         <button type="button" class="btn-secondary" @click="onResetAll">기본값으로 초기화</button>
       </div>
     </div>

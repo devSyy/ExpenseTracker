@@ -31,7 +31,7 @@ function setTab(k: TabKey) {
     <div class="flex items-center justify-between flex-wrap gap-3">
       <h1 class="text-2xl font-bold text-slate-900">차량 구매</h1>
       <nav class="text-xs text-slate-400 flex items-center gap-1.5">
-        <NuxtLink to="/" class="hover:text-slate-700">홈</NuxtLink>
+        <NuxtLink to="/dashboard" class="hover:text-slate-700">홈</NuxtLink>
         <span>›</span>
         <span class="text-slate-700 font-medium">차량 구매</span>
       </nav>

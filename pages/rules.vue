@@ -465,7 +465,7 @@ const detail = computed(() => {
   const sorted = list.slice().sort((a, b) => (txById.value.get(b.id)?.date.getTime() ?? 0) - (txById.value.get(a.id)?.date.getTime() ?? 0))
   return { total: list.length, own, shadowed: list.length - own, items: sorted.slice(0, DETAIL_LIMIT) }
 })
-function openTx(id: string) { navigateTo({ path: '/', query: { tx: id } }) }
+function openTx(id: string) { navigateTo({ path: '/dashboard', query: { tx: id } }) }
 
 // ── 내보내기 · 가져오기 ──
 function onExport() {

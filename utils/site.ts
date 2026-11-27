@@ -1,0 +1,32 @@
+// 공개 사이트(소개·사용법·정책 페이지) 공통 값.
+// 이 모듈은 서버(빌드 시 prerender)에서도 불리므로 브라우저 API를 쓰지 않는다.
+
+/** 운영 도메인 (public/CNAME) */
+export const SITE_URL = 'https://myledger.kr'
+export const SITE_NAME = '가계부'
+
+/**
+ * 문의·개인정보 보호책임자 연락처. 개인정보처리방침과 문의 페이지에 그대로 공개된다.
+ * TODO: 공개해도 되는 문의용 이메일로 바꿀 것 — 비어 있으면 '준비 중'으로 표시된다.
+ */
+export const CONTACT_EMAIL = ''
+
+/** Google AdSense 게시자 ID (public/ads.txt 와 같아야 한다) */
+export const ADSENSE_CLIENT = 'ca-pub-8477369225432418'
+
+/** 앱을 한 번이라도 쓴 브라우저 표시 (localStorage). 소개 페이지가 이 값으로 대시보드로 바로 보낸다 */
+export const APP_USER_KEY = 'et:appUser'
+
+/** 개인정보처리방침 시행일 — 내용을 고치면 함께 바꾼다 */
+export const PRIVACY_EFFECTIVE_DATE = '2026-11-27'
+
+/**
+ * 공개 콘텐츠 경로 (layouts/content.vue). nuxt.config.ts 의 routeRules(prerender)와 public/sitemap.xml 도 같이 맞춘다.
+ * 이 경로들에서만 광고 스크립트를 불러온다.
+ */
+export const CONTENT_PATHS = ['/', '/guide', '/privacy', '/contact', '/articles'] as const
+
+export function isContentPath(path: string): boolean {
+  const p = path.replace(/\/+$/, '') || '/'
+  return (CONTENT_PATHS as readonly string[]).includes(p) || p.startsWith('/articles/')
+}

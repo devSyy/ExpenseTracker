@@ -21,6 +21,9 @@ useHead({
   <NuxtLayout>
     <NuxtPage />
   </NuxtLayout>
-  <SyncHeldNotice />
-  <StorageNotice />
+  <!-- 공개 콘텐츠 페이지는 서버(빌드)에서 미리 그려지므로, 브라우저 저장소·동기화 상태를 읽는 안내는 브라우저에서만 그린다 -->
+  <ClientOnly>
+    <SyncHeldNotice />
+    <StorageNotice />
+  </ClientOnly>
 </template>

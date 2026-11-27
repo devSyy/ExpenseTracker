@@ -184,7 +184,7 @@ const MONTH_NAMES = ['1월', '2월', '3월', '4월', '5월', '6월', '7월', '8�
         </p>
       </div>
       <div class="flex gap-2">
-        <NuxtLink to="/" class="btn-secondary">← 대시보드</NuxtLink>
+        <NuxtLink to="/dashboard" class="btn-secondary">← 대시보드</NuxtLink>
         <button type="button" class="btn-primary" @click="openCreate">+ 기념일 추가</button>
       </div>
     </div>

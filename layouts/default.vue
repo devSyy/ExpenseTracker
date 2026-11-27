@@ -12,6 +12,13 @@ import { withBackupHint } from '~/utils/backupHint'
 import { useRecurring } from '~/composables/useRecurring'
 import { useBackupAutomation } from '~/composables/useBackupAutomation'
 import { useMenuVisibility } from '~/composables/useMenuVisibility'
+import { APP_USER_KEY } from '~/utils/site'
+
+// 앱 화면은 방문자마다 내용이 다른(대개 처음엔 비어 있는) 도구 화면이라 검색 색인에서 뺀다.
+// 검색·광고 심사에는 공개 콘텐츠 페이지(소개·사용법 등, layouts/content.vue)만 보이게 한다.
+useHead({ meta: [{ name: 'robots', content: 'noindex, follow' }] })
+// 앱을 한 번이라도 쓴 브라우저 표시 — 소개 페이지('/')가 이 값을 보고 바로 대시보드로 보낸다 (pages/index.vue)
+onMounted(() => { try { localStorage.setItem(APP_USER_KEY, '1') } catch { /* 시크릿 모드 등 */ } })
 
 // 수입/지출 관리 ↔ 대시보드 미러링 감시자는 useIncomeExpense 모듈을 불러오는 시점에 등록된다.
 // 어느 페이지로 진입하든 미러링이 살아 있도록 레이아웃에서 한 번 호출해 둔다.
@@ -412,7 +419,7 @@ const navSub = 'block px-3 py-1.5 rounded-md text-xs text-slate-500 hover:text-s
 
       <!-- 메뉴 -->
       <nav class="px-3 flex-1 overflow-y-auto">
-        <NuxtLink to="/" :class="navItem" exact-active-class="bg-brand-50 text-brand-700 font-semibold" title="대시보드">
+        <NuxtLink to="/dashboard" :class="navItem" exact-active-class="bg-brand-50 text-brand-700 font-semibold" title="대시보드">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="flex-shrink-0"><path d="M3 9.5L12 3l9 6.5"/><path d="M5 10v10h14V10"/></svg>
           <span class="collapsible-text">대시보드</span>
         </NuxtLink>
@@ -575,7 +582,12 @@ const navSub = 'block px-3 py-1.5 rounded-md text-xs text-slate-500 hover:text-s
       </header>
       <slot />
       <footer class="px-fluid-6 pb-6 pt-2 text-xs text-slate-400 flex justify-between flex-wrap gap-2">
-        <span>© {{ new Date().getFullYear() }} 가계부</span>
+        <span>
+          © {{ new Date().getFullYear() }} 가계부 ·
+          <NuxtLink to="/?intro" class="hover:text-slate-600">소개</NuxtLink> ·
+          <NuxtLink to="/privacy" class="hover:text-slate-600">개인정보처리방침</NuxtLink> ·
+          <NuxtLink to="/contact" class="hover:text-slate-600">문의</NuxtLink>
+        </span>
         <span>파일은 브라우저에서만 처리되며 서버로 전송되지 않습니다.</span>
       </footer>
     </main>

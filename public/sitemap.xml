@@ -1,24 +1,15 @@
 <?xml version="1.0" encoding="UTF-8"?>
+<!-- 공개 콘텐츠 페이지만 싣는다 (utils/site.ts CONTENT_PATHS, utils/articles.ts). 앱 화면은 방문자 데이터 없이는 빈 화면이라 noindex다.
+     글을 추가하면 여기에도 넣는다 — tests/articles.test.ts 가 빠진 주소를 잡는다. -->
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
-  <url><loc>https://myledger.kr/</loc><lastmod>2026-11-14</lastmod><priority>1.0</priority></url>
-  <url><loc>https://myledger.kr/guide/</loc><lastmod>2026-11-14</lastmod><priority>0.8</priority></url>
-  <url><loc>https://myledger.kr/income-expense/</loc><lastmod>2026-11-14</lastmod><priority>0.5</priority></url>
-  <url><loc>https://myledger.kr/recurring/</loc><lastmod>2026-11-14</lastmod><priority>0.5</priority></url>
-  <url><loc>https://myledger.kr/rules/</loc><lastmod>2026-11-14</lastmod><priority>0.5</priority></url>
-  <url><loc>https://myledger.kr/data-check/</loc><lastmod>2026-11-14</lastmod><priority>0.5</priority></url>
-  <url><loc>https://myledger.kr/spending-goals/</loc><lastmod>2026-11-14</lastmod><priority>0.5</priority></url>
-  <url><loc>https://myledger.kr/assets/</loc><lastmod>2026-11-14</lastmod><priority>0.5</priority></url>
-  <url><loc>https://myledger.kr/savings/</loc><lastmod>2026-11-14</lastmod><priority>0.5</priority></url>
-  <url><loc>https://myledger.kr/housing/</loc><lastmod>2026-11-14</lastmod><priority>0.5</priority></url>
-  <url><loc>https://myledger.kr/loans/</loc><lastmod>2026-11-14</lastmod><priority>0.5</priority></url>
-  <url><loc>https://myledger.kr/savings-goals/</loc><lastmod>2026-11-14</lastmod><priority>0.5</priority></url>
-  <url><loc>https://myledger.kr/car-plan/</loc><lastmod>2026-11-14</lastmod><priority>0.5</priority></url>
-  <url><loc>https://myledger.kr/cards/</loc><lastmod>2026-11-14</lastmod><priority>0.5</priority></url>
-  <url><loc>https://myledger.kr/contracts/</loc><lastmod>2026-11-14</lastmod><priority>0.5</priority></url>
-  <url><loc>https://myledger.kr/anniversaries/</loc><lastmod>2026-11-14</lastmod><priority>0.5</priority></url>
-  <url><loc>https://myledger.kr/calendar/</loc><lastmod>2026-11-14</lastmod><priority>0.5</priority></url>
-  <url><loc>https://myledger.kr/report/</loc><lastmod>2026-11-14</lastmod><priority>0.5</priority></url>
-  <url><loc>https://myledger.kr/tags/</loc><lastmod>2026-11-14</lastmod><priority>0.5</priority></url>
-  <url><loc>https://myledger.kr/family/</loc><lastmod>2026-11-14</lastmod><priority>0.5</priority></url>
-  <url><loc>https://myledger.kr/settings/</loc><lastmod>2026-11-14</lastmod><priority>0.5</priority></url>
+  <url><loc>https://myledger.kr/</loc><lastmod>2026-11-27</lastmod><priority>1.0</priority></url>
+  <url><loc>https://myledger.kr/guide/</loc><lastmod>2026-11-27</lastmod><priority>0.8</priority></url>
+  <url><loc>https://myledger.kr/articles/</loc><lastmod>2026-11-27</lastmod><priority>0.8</priority></url>
+  <url><loc>https://myledger.kr/articles/card-deduction-basics/</loc><lastmod>2026-11-27</lastmod><priority>0.7</priority></url>
+  <url><loc>https://myledger.kr/articles/dual-income-card-deduction/</loc><lastmod>2026-11-27</lastmod><priority>0.7</priority></url>
+  <url><loc>https://myledger.kr/articles/fixed-vs-variable-costs/</loc><lastmod>2026-11-27</lastmod><priority>0.7</priority></url>
+  <url><loc>https://myledger.kr/articles/mortgage-prepayment/</loc><lastmod>2026-11-27</lastmod><priority>0.7</priority></url>
+  <url><loc>https://myledger.kr/articles/monthly-closing-routine/</loc><lastmod>2026-11-27</lastmod><priority>0.7</priority></url>
+  <url><loc>https://myledger.kr/privacy/</loc><lastmod>2026-11-27</lastmod><priority>0.3</priority></url>
+  <url><loc>https://myledger.kr/contact/</loc><lastmod>2026-11-27</lastmod><priority>0.3</priority></url>
 </urlset>

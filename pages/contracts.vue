@@ -215,7 +215,7 @@ function pct(v: ContractView): number {
         </p>
       </div>
       <div class="flex gap-2">
-        <NuxtLink to="/" class="btn-secondary">← 대시보드</NuxtLink>
+        <NuxtLink to="/dashboard" class="btn-secondary">← 대시보드</NuxtLink>
         <button type="button" class="btn-primary" @click="openCreate">
           <svg viewBox="0 0 24 24" class="ico" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
           계약 추가

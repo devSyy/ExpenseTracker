@@ -1,254 +1,246 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue'
-import { useExpenses } from '~/composables/useExpenses'
-import { useFamily } from '~/composables/useFamily'
-import { useTaxonomies } from '~/composables/useTaxonomies'
-import { useCards } from '~/composables/useCards'
-import { inPeriod, inactiveUploads, periodToFilters } from '~/utils/cardLink'
-import type TransactionsTable from '~/components/TransactionsTable.vue'
+// 소개(랜딩) 페이지 — 빌드 때 HTML로 미리 그려지는 공개 콘텐츠 (nuxt.config.ts routeRules).
+// 처음 온 방문자·검색엔진에게 서비스가 무엇인지 설명한다. 대시보드는 /dashboard 로 옮겼다.
+//
+// 앱을 이미 쓰는 브라우저는 여기서 바로 대시보드로 보낸다:
+//  1) 페이지를 처음 열 때 <head>의 짧은 스크립트가 localStorage 표시(APP_USER_KEY)를 보고 그리기 전에 이동한다.
+//  2) 표시가 없던 기존 사용자(이 변경 전부터 쓰던 브라우저)는 저장소에 거래가 있으면 표시를 남기고 이동한다.
+// 사이트 안에서 '소개'를 눌러 온 경우(클라이언트 이동)와 '/?intro' 로 연 경우는 이동하지 않는다.
+import { onMounted } from 'vue'
+import { APP_USER_KEY, SITE_URL } from '~/utils/site'
+import { storage } from '~/utils/storage'
+import { sortedArticles } from '~/utils/articles'
 
-const { transactions, filteredAll, filters, warnings, reapplyDescriptionRules } = useExpenses()
-const { hasActiveMember, activeMembers, isMemberActive, memberName, primaryMemberId } = useFamily()
-const { categories } = useTaxonomies()
-const isHiddenCategory = (name: string) => categories.value.some((c) => c.name === name && c.hidden)
+definePageMeta({ layout: 'content' })
 
-// 구성 팝업의 상위 거래를 누르면 아래 거래내역 표에서 그 행으로 이동해 강조한다
-const txTable = ref<InstanceType<typeof TransactionsTable> | null>(null)
-function showTx(id: string) {
-  const t = filteredAll.value.find((x) => x.id === id)
-  if (t) txTable.value?.focusTx(t)
-}
+const TITLE = '가계부 — 엑셀로 시작하는 무료 우리 집 가계부'
+const DESC = '카드·은행 엑셀을 올리면 지출을 자동으로 분류하고 수입이 어디로 갔는지 한눈에 보여 주는 무료 가계부입니다. 카드 소득공제 추정, 대출·주택·자산 관리까지 회원가입 없이 브라우저에서 바로 씁니다.'
 
-// 다른 화면(수입/지출의 카테고리 합산 등)에서 `/?tx=<거래 id>`로 넘어오면 거래내역 표에서 그 거래를 보여 준다.
-// 기간·카테고리 등 전역 필터에 가려 있을 수 있으므로 그 거래의 연·월로 맞추고 나머지 필터는 푼다.
-// 새로고침 직후엔 거래가 아직 로드되지 않았을 수 있어, 거래·표가 준비될 때까지 기다렸다가 한 번만 처리한다.
-// Nuxt 기본 스크롤 동작은 다른 페이지에서 넘어오면 새 페이지 렌더가 끝난 뒤(page:finish) 창을 맨 위로 올려,
-// 아래 focusTx가 시작한 행 스크롤을 덮어 버린다. `?tx=`로 들어올 때만 맨 위 이동을 끈다 (뒤로/앞으로 복원은 그대로).
-definePageMeta({ scrollToTop: (to) => !to.query.tx && !to.query.card })
-const route = useRoute()
-const router = useRouter()
-// 거래를 찾았지만 전역 필터로 풀 수 없는 이유(숨김 카테고리·체크 해제된 가족)로 보여 줄 수 없을 때의 안내
-const txNotice = ref('')
-watch(
-  [() => route.query.tx, () => transactions.value.length, txTable],
-  async ([q]) => {
-    const id = Array.isArray(q) ? q[0] : q
-    if (!id || !txTable.value) return
-    const t = transactions.value.find((x) => x.id === id)
-    if (!t) return
-    const { tx: _, ...rest } = route.query
-    router.replace({ query: rest })
-    txNotice.value = ''
-    // 기간·카테고리 필터와 달리 가족 선택·카테고리 숨김은 사용자 설정이라 여기서 바꾸지 않고 이유를 알린다
-    if (!isMemberActive(t.memberId)) {
-      const who = memberName(t.memberId ?? primaryMemberId.value) || '다른 가족'
-      txNotice.value = `'${t.description}' 거래는 ${who}의 가계부에 있어 표시되지 않습니다. 왼쪽 사이드바에서 ${who}을(를) 체크하면 볼 수 있습니다.`
-      return
+useHead({
+  title: TITLE,
+  meta: [
+    { name: 'description', content: DESC },
+    { property: 'og:title', content: TITLE },
+    { property: 'og:description', content: DESC }
+  ],
+  script: [
+    {
+      key: 'app-user-redirect',
+      tagPosition: 'head',
+      innerHTML: `try{if(!/[?&]intro\\b/.test(location.search)&&localStorage.getItem('${APP_USER_KEY}'))location.replace('/dashboard/'+location.search+location.hash)}catch(e){}`
+    },
+    {
+      key: 'ld-json',
+      type: 'application/ld+json',
+      innerHTML: JSON.stringify({
+        '@context': 'https://schema.org',
+        '@type': 'WebApplication',
+        name: '가계부',
+        url: SITE_URL + '/',
+        applicationCategory: 'FinanceApplication',
+        operatingSystem: 'Web',
+        inLanguage: 'ko',
+        description: DESC,
+        offers: { '@type': 'Offer', price: '0', priceCurrency: 'KRW' }
+      })
     }
-    if (isHiddenCategory(t.category)) {
-      txNotice.value = `'${t.description}' 거래는 숨긴 카테고리 '${t.category}'에 속해 표시되지 않습니다. 설정 > 카테고리에서 숨김을 풀면 볼 수 있습니다.`
-      return
-    }
-    filters.year = t.year
-    filters.month = t.month
-    filters.category = 'all'
-    filters.payment = 'all'
-    filters.costType = 'all'
-    filters.search = ''
-    await nextTick()
-    txTable.value?.focusTx(t)
-  },
-  { immediate: true }
-)
+  ]
+})
 
-// 카드 관리의 '사용내역 확인'(`/?card=<카드 ID>&period=<카드 페이지 기간>`) — 그 카드 거래만 거래내역 표에 보여 준다.
-// 기간은 카드 페이지와 맞추고 나머지 전역 필터는 푼다(`?tx=`와 같은 정책). 거르는 기준은 카드 관리와 같은
-// cardIdOfTx(결제수단 이름 + 올린 사람 범위)라 이름이 같은 다른 구성원 거래는 섞이지 않는다 (TransactionsTable 카드 필터).
-// 대시보드는 거래를 '올린 사람'이 사이드바에서 체크돼 있어야 보여 주므로(카드 페이지는 명의자 기준), 가려진 건수를 알린다.
-// 가족 선택은 사용자 설정이라 여기서 바꾸지 않는다.
-const cards = useCards()
-watch(
-  [() => route.query.card, () => transactions.value.length, txTable],
-  async ([q]) => {
-    const id = Array.isArray(q) ? q[0] : q
-    if (!id || !txTable.value || route.query.tx) return
-    // 새로고침 직후라 거래가 아직 비어 있으면 로드될 때까지 기다린다 (거래 수가 바뀌면 다시 불린다)
-    if (transactions.value.length === 0) return
-    const { card: _c, period: p, ...rest } = route.query
-    const period = Array.isArray(p) ? p[0] : p
-    router.replace({ query: rest })
-    txNotice.value = ''
-    const card = cards.state.value.cards.find((c) => c.id === id)
-    if (!card) {
-      txNotice.value = '카드를 찾을 수 없습니다 — 카드 관리에서 삭제되었을 수 있어요.'
-      return
+const firstLoad = import.meta.client && useNuxtApp().isHydrating
+onMounted(() => {
+  if (!firstLoad || 'intro' in useRoute().query) return
+  try {
+    // 거래 저장 형태: { v, savedAt, fileName, transactions: [...] } (repositories/transactionsRepository.ts)
+    const raw = storage.getRaw<{ transactions?: unknown[] }>('expense:transactions:v1')
+    if (Array.isArray(raw?.transactions) && raw.transactions.length > 0) {
+      localStorage.setItem(APP_USER_KEY, '1')
+      navigateTo('/dashboard', { replace: true })
     }
-    const f = periodToFilters(period ?? null, new Date())
-    filters.year = f.year
-    filters.month = f.month
-    filters.category = 'all'
-    filters.payment = 'all'
-    filters.costType = 'all'
-    filters.search = ''
-    const mine = transactions.value.filter((t) =>
-      inPeriod(t, f) && !isHiddenCategory(t.category) && cards.cardIdOfTx(t) === card.id
-    )
-    const hidden = inactiveUploads(mine, isMemberActive)
-    if (hidden.length > 0) {
-      const total = hidden.reduce((s, h) => s + h.count, 0)
-      const who = hidden.map((h) => `${memberName(h.memberId ?? primaryMemberId.value) || '다른 가족'} ${h.count}건`).join(', ')
-      txNotice.value = `'${card.name}' 거래 중 ${total}건(${who})은 사이드바에서 체크되지 않은 가족이 올린 거래라 표시되지 않습니다. 왼쪽 사이드바에서 해당 가족을 체크하면 함께 볼 수 있습니다.`
-    }
-    await nextTick()
-    await txTable.value?.showCard({ id: card.id, name: card.name })
-  },
-  { immediate: true }
-)
+  } catch { /* 저장소를 읽지 못하면 소개 페이지를 그대로 보여 준다 */ }
+})
 
-// 선택(체크)된 가족들의 거래 건수 — 필터와 무관하게 "합산 대상 데이터가 있는지"만 본다.
-const activeCount = computed(
-  () => transactions.value.filter((t) => isMemberActive(t.memberId)).length
-)
-const hasData = computed(() => hasActiveMember.value && activeCount.value > 0)
-const hasStoredButHidden = computed(() => !hasActiveMember.value && transactions.value.length > 0)
-const activeNames = computed(() => activeMembers.value.map((m) => m.name).join(' + '))
+const latest = sortedArticles().slice(0, 4)
 
-// 거래가 새로 로드될 때마다(파일 업로드/새로고침 후 localStorage 복원 등)
-// 내용 기반 분류 룰을 자동 적용한다. 예: "출금 내역" / "입금 내역" → "입출금".
-watch(
-  () => transactions.value.length,
-  (n, prev) => {
-    if (n > 0 && n !== prev) reapplyDescriptionRules()
-  },
-  { immediate: true }
-)
+const audiences = [
+  { icon: '👪', title: '맞벌이·가족 가계부가 필요한 분', body: '남편·아내·자녀처럼 구성원별로 가계부를 따로 저장하고, 필요한 사람만 골라 합산해 봅니다. 서로의 카드 사용을 한 화면에서 비교할 수 있습니다.' },
+  { icon: '📑', title: '은행·카드 내역을 엑셀로 모아 둔 분', body: '뱅크샐러드 내보내기 파일이나 직접 정리한 엑셀을 그대로 올리면 됩니다. 날짜와 금액 두 열만 있으면 나머지는 자동으로 읽습니다.' },
+  { icon: '🔒', title: '금융 데이터를 남의 서버에 맡기기 싫은 분', body: '회원가입이 없고, 가계부 데이터는 내 브라우저 안에만 저장됩니다. 은행 계정을 연결하거나 공인인증서를 요구하지 않습니다.' }
+]
+
+const features = [
+  { title: '지출 자동 분류', body: '가맹점 이름과 결제수단을 보고 식비·마트·공과금·통신·대출이자 같은 카테고리를 자동으로 붙입니다. "스타벅스가 들어가면 카페" 같은 분류 규칙을 직접 만들면 다음 달부터는 손댈 일이 거의 없습니다.' },
+  { title: '수입이 어디로 갔는지 한 장으로', body: '이번 달 수입이 고정비·변동비·저축·대출 상환으로 어떻게 흘러갔는지 흐름도(Sankey)로 보여 줍니다. 지난달·작년 같은 달과의 차이, 저축률도 함께 계산합니다.' },
+  { title: '환불·이체 자동 정리', body: '카드 취소나 환불은 원래 결제와 짝을 맞춰 지출에서 빼고, 내 계좌 사이의 이체는 지출로 잡지 않습니다. 가계부 합계가 실제보다 부풀려지는 가장 흔한 원인을 막아 줍니다.' },
+  { title: '카드 소득공제 추정', body: '가족 구성원별 총급여를 넣으면 연말정산에서 신용카드 등 소득공제를 얼마나 받을 수 있는지 추정합니다. 공제 문턱(총급여의 25%)을 넘었는지, 남은 기간에 어느 카드를 쓰는 게 유리한지도 알려 줍니다.' },
+  { title: '대출·주택 관리', body: '주택담보대출의 상환 일정, 금리 변동, 중도상환했을 때 줄어드는 이자, 집을 팔 때의 예상 손익까지 입력한 값으로 계산합니다. 원리금균등·원금균등 방식 모두 지원합니다.' },
+  { title: '자산 현황과 저축 목표', body: '예금·적금·투자·부동산·부채를 모아 순자산 추이를 봅니다. "3년 뒤 5천만 원" 같은 목표를 정하면 매달 얼마씩 모아야 하는지, 지금 속도로는 언제 도달하는지 계산합니다.' },
+  { title: '정기 거래와 일정', body: '월세·구독료·보험료처럼 반복되는 거래는 한 번 등록하면 자동으로 들어갑니다. 계약 만기, 기념일, 카드 결제일을 캘린더 하나에서 챙길 수 있습니다.' },
+  { title: '월 마감 리포트', body: '한 달을 마감하며 수입·지출·저축을 요약하고, 예산을 넘은 카테고리와 다음 달에 줄일 항목을 정리합니다. 지출 목표와 카테고리 예산을 세워 진행률을 확인할 수 있습니다.' }
+]
+
+const steps = [
+  { title: '내역 준비', body: '카드사·은행 앱이나 뱅크샐러드에서 거래내역을 엑셀로 내려받습니다. 엑셀이 없다면 거래를 한 건씩 직접 입력해도 됩니다. 샘플 데이터로 먼저 둘러볼 수도 있습니다.' },
+  { title: '파일 올리기', body: '대시보드에 파일을 끌어다 놓으면 브라우저가 바로 읽어 날짜·금액·내용·결제수단 열을 찾고 카테고리를 붙입니다. 파일은 어디에도 업로드되지 않습니다.' },
+  { title: '확인하고 저장', body: '거래내역 표에서 분류가 어색한 항목만 고치고 저장합니다. 같은 고침이 반복된다면 분류 규칙으로 만들어 두면 다음부터는 자동입니다.' }
+]
+
+const tips = [
+  { title: '고정비와 변동비부터 나누세요', body: '월세·관리비·통신비·보험료·대출이자처럼 매달 거의 같은 돈은 고정비, 식비·쇼핑·여가처럼 마음먹기에 따라 달라지는 돈은 변동비입니다. 지출을 줄이고 싶다면 변동비를 아끼기보다 고정비를 한 번 손보는 편이 효과가 오래갑니다. 통신 요금제나 보험 특약 하나를 정리하면 매달 저절로 아껴집니다.' },
+  { title: '"저축률"을 한 숫자로 보세요', body: '저축률은 저축(적금·투자·대출 원금 상환 포함)을 수입으로 나눈 값입니다. 지출 총액보다 저축률을 보는 편이 생활 수준의 변화와 관계없이 재무 상태를 비교하기 쉽습니다. 처음에는 지금 저축률을 그대로 기록하고, 다음 달에 1~2%p씩 올리는 것을 목표로 삼아 보세요.' },
+  { title: '카드 소득공제는 "25% 문턱"을 먼저 보세요', body: '신용카드 등 소득공제는 1년 동안 카드·현금영수증으로 쓴 금액 중 총급여의 25%를 넘는 부분에만 적용됩니다. 문턱을 넘기 전에는 혜택이 좋은 신용카드를 쓰고, 문턱을 넘은 뒤에는 공제율이 높은 체크카드·현금영수증(신용카드 15%, 체크카드·현금 30%)을 쓰는 것이 일반적인 전략입니다. 맞벌이라면 누구 명의로 쓰느냐에 따라 결과가 달라지니 구성원별로 따로 계산해 보는 것이 좋습니다.' },
+  { title: '월말 10분 마감 루틴을 만드세요', body: '가계부가 오래가지 않는 가장 큰 이유는 밀린 기록입니다. 매달 말일에 한 번, 카드·은행 내역을 내려받아 올리고 → 분류가 이상한 거래만 고치고 → 월 마감 리포트로 목표 대비 결과를 확인하는 세 단계만 반복해 보세요. 매일 영수증을 적지 않아도 한 달 흐름은 충분히 보입니다.' }
+]
+
+const faqs = [
+  { q: '정말 무료인가요?', a: '네. 모든 기능을 무료로 쓸 수 있고 회원가입도 필요 없습니다. 사이트 운영비는 공개 안내 페이지에 표시되는 광고로 충당합니다. 가계부 화면에는 광고를 넣지 않습니다.' },
+  { q: '내 금융 데이터가 서버로 전송되나요?', a: '아니요. 올린 엑셀 파일과 가계부 데이터는 브라우저 안에서만 처리·저장됩니다. 여러 기기에서 같이 쓰려고 기기 동기화를 직접 켠 경우에만, 브라우저에서 암호화한 사본이 동기화 서버에 보관됩니다. 운영자는 그 내용을 풀어 볼 수 없습니다.' },
+  { q: '브라우저 기록을 지우면 데이터도 사라지나요?', a: '사이트 데이터를 삭제하면 함께 지워집니다. 그래서 설정 화면에서 전체 데이터를 JSON 파일로 백업해 두기를 권합니다. 백업 파일로 언제든 같은 상태로 복원할 수 있고, 자동 백업 주기도 정할 수 있습니다.' },
+  { q: '어떤 엑셀 형식을 지원하나요?', a: '.xlsx, .xls, .csv를 읽습니다. 날짜와 금액 열은 꼭 있어야 하고, 내용·카테고리·결제수단·구분 열이 있으면 함께 읽습니다. 머리글은 한글과 영어를 모두 인식하며, 뱅크샐러드 입출금 내보내기 파일은 변환 없이 바로 올리면 됩니다.' },
+  { q: '휴대폰에서도 쓸 수 있나요?', a: '네. 화면이 작은 기기에서도 메뉴가 접히도록 만들어져 있어 휴대폰 브라우저에서 그대로 씁니다. 휴대폰과 PC에서 같은 데이터를 보려면 설정에서 기기 동기화를 켜면 됩니다.' },
+  { q: '계산 결과(소득공제·대출·차량 비용)를 그대로 믿어도 되나요?', a: '입력한 값과 일반적인 계산 방식으로 낸 추정치입니다. 실제 연말정산 결과나 금융기관의 상환 조건과 다를 수 있으므로, 중요한 결정 전에는 국세청 홈택스나 해당 금융기관에서 확인하세요.' }
+]
 </script>
 
 <template>
-  <!--
-    페이지 컨테이너:
-    - 모바일/태블릿: 화면 폭 그대로(좌우 패딩만)
-    - 노트북(1280+): 1360px
-    - QHD(1792+): 1700px
-    - 4K(2240+): 2000px / 울트라와이드(2880+): 2400px
-    .page-shell 정의는 assets/css/tailwind.css 참고
-   -->
-  <div class="page-shell section-gap">
-    <!-- 대시보드는 화면에 큰 제목이 없다 — 검색엔진·화면 낭독기용 페이지 제목만 숨겨서 둔다 -->
-    <h1 class="sr-only">가계부 대시보드 — 엑셀 업로드로 지출 자동 분류·시각화</h1>
-    <UploadCard />
-
-    <div v-if="txNotice" class="card border-amber-200 bg-amber-50 ring-amber-200 flex items-start justify-between gap-3">
-      <p class="text-sm text-amber-800">{{ txNotice }}</p>
-      <button type="button" class="text-xs text-amber-700 underline whitespace-nowrap" @click="txNotice = ''">닫기</button>
-    </div>
-
-    <div v-if="warnings.length > 0" class="card border-amber-200 bg-amber-50 ring-amber-200">
-      <h3 class="font-semibold text-amber-800">주의</h3>
-      <ul class="mt-2 list-disc list-inside text-sm text-amber-800 space-y-1">
-        <li v-for="w in warnings" :key="w">{{ w }}</li>
-      </ul>
-    </div>
-
-    <template v-if="hasData">
-      <div v-if="activeMembers.length > 1" class="px-1 text-xs text-slate-500">
-        합산 표시 중: <b class="text-slate-700">{{ activeNames }}</b>
-        · 총 {{ activeCount.toLocaleString('ko-KR') }}건
-        <span class="text-slate-400">(가족별 데이터는 각각 독립 저장됩니다)</span>
-      </div>
-
-      <FiltersBar />
-      <!-- 핵심 결과: 순수지 + 수입은 어디로 갔나 -->
-      <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        <NetBalanceHero />
-        <IncomeAllocationCard />
-      </div>
-
-      <KPICards />
-
-      <!-- 수입지출 Sankey 흐름 -->
-      <ChartsIncomeExpenseFlow @pick-tx="showTx" />
-
-      <!-- 저축 비율 (저축 ÷ 수입) -->
-      <ChartsSavingsRateCard />
-
-      <!--
-        차트 그리드:
-        - <md (모바일/좁은 태블릿): 1컬럼 세로 적층
-        - md~lg (태블릿): 메인 차트만 가로 풀폭, 보조 차트는 아래
-        - lg~3xl (일반 데스크톱): 메인 2/3 + 보조 1/3
-        - 3xl+ (1792+ FHD/QHD): 메인 3/4 + 보조 1/4 — 보조가 너무 커지지 않도록 비율 조정
-       -->
-      <!-- <div class="grid grid-cols-1 lg:grid-cols-3 3xl:grid-cols-4 gap-4">
-        <div class="lg:col-span-2 3xl:col-span-3">
-          <ChartsPeriodTrendChart />
-        </div>
-        <ChartsFixedVariableDonut />
-      </div> -->
-
-      <!-- <div class="grid grid-cols-1 lg:grid-cols-3 3xl:grid-cols-4 gap-4">
-        <div class="lg:col-span-2 3xl:col-span-3">
-          <ChartsCategoryStack />
-        </div>
-        <ChartsCategoryDonut />
-      </div> -->
-
-      <!-- <div class="grid grid-cols-1 lg:grid-cols-3 3xl:grid-cols-4 gap-4">
-        <div class="lg:col-span-2 3xl:col-span-3">
-          <ChartsPaymentBar />
-        </div>
-        <CategoryLeaderboard />
-      </div> -->
-    </template>
-
-    <section v-else class="card">
-      <div class="py-10 text-center">
-        <div class="text-4xl">{{ hasStoredButHidden ? '👥' : '📊' }}</div>
-        <h3 class="mt-3 text-lg font-semibold text-slate-900">
-          {{ hasStoredButHidden ? '표시할 가족이 선택되지 않았습니다' : '아직 불러온 가계부가 없습니다' }}
-        </h3>
-        <p class="mt-1 text-sm text-slate-500">
-          <template v-if="hasStoredButHidden">
-            왼쪽 사이드바에서 가족 구성원을 체크하면 해당 가족의 가계부가 합산되어 표시됩니다.
-          </template>
-          <template v-else>
-            위에서 엑셀 파일을 업로드하거나 샘플 데이터를 불러와 대시보드를 둘러보세요.
-            <br />엑셀 없이 시작하려면 아래 거래내역의 <b class="text-slate-700">+ 추가</b>로 직접 입력하면 됩니다.
-          </template>
+  <div>
+    <!-- 히어로 -->
+    <section class="bg-white border-b border-slate-200">
+      <div class="lp-wrap py-14 sm:py-20">
+        <p class="text-sm font-semibold text-brand-700">회원가입 없는 무료 가계부</p>
+        <h1 class="mt-2 text-3xl sm:text-4xl font-extrabold tracking-tight text-slate-900 leading-tight">
+          엑셀 한 번 올리면 정리되는<br class="hidden sm:block" /> 우리 집 가계부
+        </h1>
+        <p class="mt-4 max-w-2xl text-base sm:text-lg text-slate-600 leading-relaxed">
+          카드·은행 거래내역을 올리면 지출을 자동으로 분류하고, 이번 달 수입이 어디로 갔는지 한눈에 보여 줍니다.
+          가족 구성원별 가계부, 카드 소득공제 추정, 대출·주택·자산 관리까지 브라우저 하나로 끝납니다.
         </p>
+        <div class="mt-7 flex flex-wrap gap-3">
+          <NuxtLink to="/dashboard" class="x-btn-primary !min-h-[44px] !px-6 !text-base">가계부 시작하기</NuxtLink>
+          <NuxtLink to="/guide" class="lp-btn-ghost">사용법 보기</NuxtLink>
+        </div>
+        <p class="mt-4 text-xs text-slate-500">데이터는 내 브라우저에만 저장됩니다 · 은행 계정 연결 없음 · 광고 없는 가계부 화면</p>
+      </div>
+    </section>
 
-        <div class="mt-8 text-left max-w-2xl mx-auto grid sm:grid-cols-2 gap-4">
-          <div class="rounded-xl border border-slate-200 p-4">
-            <div class="text-xs font-semibold text-slate-500 uppercase">자동 분류</div>
-            <ul class="mt-2 text-sm text-slate-700 space-y-1">
-              <li>· 기간: 주/월/분기/반기/연도</li>
-              <li>· 구분: 고정비 / 변동비</li>
-              <li>· 카테고리: 식비·마트·공과금·통신·대출이자 등</li>
-              <li>· 결제수단: 롯데·삼성·지역화폐·신한체크·토스1/2</li>
-            </ul>
-          </div>
-          <div class="rounded-xl border border-slate-200 p-4">
-            <div class="text-xs font-semibold text-slate-500 uppercase">필요한 열</div>
-            <ul class="mt-2 text-sm text-slate-700 space-y-1">
-              <li>· <b>날짜</b> (필수) – 예: 2026-01-15</li>
-              <li>· <b>금액</b> (필수) – 예: 15,900</li>
-              <li>· 내용 · 카테고리 · 결제수단 · 구분</li>
-              <li>· 헤더명은 한/영 모두 자동 인식</li>
-            </ul>
-            <div class="mt-3 rounded-lg bg-brand-50 border border-brand-200 px-3 py-2 text-sm text-brand-800 leading-relaxed">
-              💡 <b class="font-semibold">뱅크샐러드</b> 입출금(가계부) 내역 엑셀은
-              변환 없이 그대로 올리면 됩니다.
-            </div>
-          </div>
+    <!-- 이런 분께 -->
+    <section class="lp-wrap py-12">
+      <h2 class="lp-h2">이런 분께 맞습니다</h2>
+      <div class="mt-6 grid gap-4 md:grid-cols-3">
+        <article v-for="a in audiences" :key="a.title" class="lp-card">
+          <div class="text-2xl" aria-hidden="true">{{ a.icon }}</div>
+          <h3 class="mt-2 font-bold text-slate-900">{{ a.title }}</h3>
+          <p class="mt-2 text-sm text-slate-600 leading-relaxed">{{ a.body }}</p>
+        </article>
+      </div>
+    </section>
+
+    <!-- 주요 기능 -->
+    <section class="bg-white border-y border-slate-200">
+      <div class="lp-wrap py-12">
+        <h2 class="lp-h2">주요 기능</h2>
+        <p class="mt-2 text-slate-600">기록은 자동으로, 판단은 한눈에. 가계부를 "쓰는" 시간보다 "보는" 시간이 길어지도록 만들었습니다.</p>
+        <div class="mt-6 grid gap-x-8 gap-y-6 md:grid-cols-2">
+          <article v-for="f in features" :key="f.title">
+            <h3 class="font-bold text-slate-900">{{ f.title }}</h3>
+            <p class="mt-1.5 text-sm text-slate-600 leading-relaxed">{{ f.body }}</p>
+          </article>
         </div>
       </div>
     </section>
 
-    <!--
-      거래내역은 데이터가 없어도 보여준다 — 엑셀 업로드 없이 '+ 추가'로 첫 거래를 입력할 수 있게.
-      두 분기 밖에 두어야 첫 거래가 추가되며 대시보드로 바뀔 때 다시 마운트되지 않는다(추가 완료 메시지 유지).
-      표시할 가족이 없으면 추가한 거래도 보이지 않으므로 숨긴다.
-     -->
-    <TransactionsTable v-if="hasActiveMember" ref="txTable" />
+    <!-- 시작 방법 -->
+    <section class="lp-wrap py-12">
+      <h2 class="lp-h2">3단계로 시작하기</h2>
+      <ol class="mt-6 grid gap-4 md:grid-cols-3">
+        <li v-for="(s, i) in steps" :key="s.title" class="lp-card">
+          <div class="w-8 h-8 rounded-full bg-brand-600 text-white grid place-items-center font-bold text-sm">{{ i + 1 }}</div>
+          <h3 class="mt-3 font-bold text-slate-900">{{ s.title }}</h3>
+          <p class="mt-2 text-sm text-slate-600 leading-relaxed">{{ s.body }}</p>
+        </li>
+      </ol>
+      <p class="mt-4 text-sm text-slate-600">
+        메뉴별 자세한 설명은 <NuxtLink to="/guide" class="text-brand-700 font-semibold underline underline-offset-2">사용법</NuxtLink>에 정리해 두었습니다.
+      </p>
+    </section>
+
+    <!-- 데이터 저장 방식 -->
+    <section class="bg-white border-y border-slate-200">
+      <div class="lp-wrap py-12">
+        <h2 class="lp-h2">내 데이터는 어디에 저장되나요?</h2>
+        <div class="mt-6 grid gap-6 md:grid-cols-3 text-sm text-slate-600 leading-relaxed">
+          <div>
+            <h3 class="font-bold text-slate-900">기본: 내 브라우저 안</h3>
+            <p class="mt-1.5">거래내역, 분류 규칙, 자산·대출 정보는 모두 사용 중인 브라우저의 저장소(IndexedDB)에 저장됩니다. 엑셀 파일도 브라우저 안에서 읽고 끝나며, 운영 서버로 보내지 않습니다.</p>
+          </div>
+          <div>
+            <h3 class="font-bold text-slate-900">선택: 암호화 동기화</h3>
+            <p class="mt-1.5">휴대폰과 PC에서 같이 쓰고 싶을 때만 기기 동기화를 켭니다. 데이터는 브라우저에서 먼저 암호화된 뒤 서버에 보관되고, 암호를 푸는 접속키는 내가 연결한 기기에만 있습니다.</p>
+          </div>
+          <div>
+            <h3 class="font-bold text-slate-900">백업은 파일로 직접</h3>
+            <p class="mt-1.5">브라우저 데이터는 기록 삭제나 기기 교체로 사라질 수 있습니다. 설정에서 전체 데이터를 JSON 파일로 내려받아 두면 언제든 그대로 복원할 수 있습니다.</p>
+          </div>
+        </div>
+        <p class="mt-6 text-sm text-slate-500">
+          방문 통계와 광고에 쓰이는 쿠키 등 자세한 내용은 <NuxtLink to="/privacy" class="text-brand-700 underline underline-offset-2">개인정보처리방침</NuxtLink>을 참고하세요.
+        </p>
+      </div>
+    </section>
+
+    <!-- 가계부 팁 -->
+    <section class="lp-wrap py-12">
+      <h2 class="lp-h2">가계부를 오래 쓰는 네 가지 방법</h2>
+      <div class="mt-6 grid gap-4 md:grid-cols-2">
+        <article v-for="t in tips" :key="t.title" class="lp-card">
+          <h3 class="font-bold text-slate-900">{{ t.title }}</h3>
+          <p class="mt-2 text-sm text-slate-600 leading-relaxed">{{ t.body }}</p>
+        </article>
+      </div>
+    </section>
+
+    <!-- 가계부 팁 (utils/articles.ts) -->
+    <section class="lp-wrap pb-12">
+      <div class="flex items-end justify-between gap-3">
+        <h2 class="lp-h2">가계부 팁</h2>
+        <NuxtLink to="/articles" class="text-sm font-semibold text-brand-700 hover:underline">전체 보기 →</NuxtLink>
+      </div>
+      <ul class="mt-6 grid gap-4 md:grid-cols-2">
+        <li v-for="a in latest" :key="a.slug">
+          <NuxtLink :to="`/articles/${a.slug}`" class="lp-card block h-full hover:border-brand-300">
+            <div class="text-xs font-semibold text-brand-700">{{ a.category }}</div>
+            <h3 class="mt-1 font-bold text-slate-900 leading-snug">{{ a.title }}</h3>
+            <p class="mt-2 text-sm text-slate-600 leading-relaxed line-clamp-2">{{ a.description }}</p>
+          </NuxtLink>
+        </li>
+      </ul>
+    </section>
+
+    <!-- FAQ -->
+    <section class="bg-white border-t border-slate-200">
+      <div class="lp-wrap py-12">
+        <h2 class="lp-h2">자주 묻는 질문</h2>
+        <dl class="mt-6 divide-y divide-slate-200">
+          <div v-for="f in faqs" :key="f.q" class="py-4">
+            <dt class="font-semibold text-slate-900">{{ f.q }}</dt>
+            <dd class="mt-1.5 text-sm text-slate-600 leading-relaxed">{{ f.a }}</dd>
+          </div>
+        </dl>
+        <div class="mt-8 flex flex-wrap gap-3">
+          <NuxtLink to="/dashboard" class="x-btn-primary !min-h-[44px] !px-6 !text-base">가계부 시작하기</NuxtLink>
+          <NuxtLink to="/contact" class="lp-btn-ghost">문의하기</NuxtLink>
+        </div>
+      </div>
+    </section>
   </div>
 </template>
+
+<style scoped>
+.lp-wrap { @apply w-full max-w-5xl mx-auto px-4 sm:px-6; }
+.lp-h2 { @apply text-xl sm:text-2xl font-bold text-slate-900; }
+.lp-card { @apply rounded-xl border border-slate-200 bg-white p-5; }
+.lp-btn-ghost {
+  @apply inline-flex items-center justify-center min-h-[44px] px-6 rounded-lg border border-slate-300 bg-white
+    text-base font-semibold text-slate-700 hover:bg-slate-50;
+}
+</style>

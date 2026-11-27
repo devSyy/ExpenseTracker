@@ -1,8 +1,35 @@
 // https://nuxt.com/docs/api/configuration/nuxt-config
+import { ARTICLES } from './utils/articles'
+
 export default defineNuxtConfig({
   devtools: { enabled: true },
   modules: ['@nuxtjs/tailwindcss'],
-  ssr: false, // 클라이언트에서만 파일 파싱하므로 SPA 모드가 간단합니다
+  /*
+   * 렌더링 방식은 경로마다 다르다 (routeRules).
+   *  - 앱 화면(대시보드·자산·설정 등): SPA(ssr:false). 데이터가 브라우저 저장소에만 있어 서버에서 그릴 것이 없다.
+   *  - 공개 콘텐츠(소개 '/', 사용법, 개인정보처리방침, 문의): 빌드 때 HTML로 미리 그린다(prerender).
+   *    검색엔진·애드센스 심사 봇이 JS 없이도 본문을 읽게 하기 위해서다. 이 페이지들은 layouts/content.vue를 쓰고
+   *    브라우저 저장소를 건드리지 않아야 한다(서버에서 그려지므로).
+   */
+  ssr: true,
+  routeRules: {
+    '/**': { ssr: false },
+    '/': { ssr: true, prerender: true },
+    '/guide': { ssr: true, prerender: true },
+    '/guide/**': { ssr: true, prerender: true },
+    '/privacy': { ssr: true, prerender: true },
+    '/privacy/**': { ssr: true, prerender: true },
+    '/contact': { ssr: true, prerender: true },
+    '/contact/**': { ssr: true, prerender: true },
+    '/articles': { ssr: true, prerender: true },
+    '/articles/**': { ssr: true, prerender: true }
+  },
+  nitro: {
+    prerender: {
+      // 글 본문 주소를 빠짐없이 미리 그린다 (링크 크롤링에만 기대지 않도록)
+      routes: ['/articles', ...ARTICLES.map((a) => `/articles/${a.slug}`)]
+    }
+  },
 
   /*
    * nitro preset을 여기 고정하지 않는다.
@@ -47,18 +74,14 @@ export default defineNuxtConfig({
 function gtag(){dataLayer.push(arguments);}
 gtag('js', new Date());
 gtag('config', 'G-MV0LGVBHMB');`
-        },
-        // Google AdSense
-        {
-          src: 'https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-8477369225432418',
-          async: true,
-          crossorigin: 'anonymous'
         }
+        // Google AdSense 스크립트는 여기 두지 않는다 — 공개 콘텐츠 페이지(layouts/content.vue)에서만 불러온다.
+        // 데이터가 없는 앱 화면에 광고가 붙으면 '게시자 콘텐츠가 없는 화면' 정책 위반이 된다.
       ],
       meta: [
         { charset: 'utf-8' },
         { name: 'viewport', content: 'width=device-width, initial-scale=1' },
-        { name: 'description', content: '엑셀 파일을 업로드하면 가계 지출을 자동 분류하고 시각화합니다.' },
+        { name: 'description', content: '엑셀 가계부를 올리면 지출을 자동 분류·시각화하고 카드 소득공제·대출·주택·자산까지 함께 관리하는 무료 가계부. 데이터는 내 브라우저에만 저장됩니다.' },
         // 공유 미리보기(카카오톡·SNS). 이 앱은 SPA라 스크립트를 실행하지 않는 크롤러는 이 정적 값만 본다.
         { property: 'og:type', content: 'website' },
         { property: 'og:site_name', content: '가계부' },

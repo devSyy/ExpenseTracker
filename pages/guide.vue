@@ -6,7 +6,18 @@
 // alt가 있는 단계(엑셀 업로드 A / 직접 입력 B)는 같은 번호를 나눠 쓰는 갈래다.
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 
-useHead({ title: '사용법 · 가계부' })
+// 빌드 때 HTML로 미리 그려지는 공개 콘텐츠다 (nuxt.config.ts routeRules) — 브라우저 저장소를 읽지 말 것.
+// 앱 사이드바 대신 공개 사이트 레이아웃을 쓴다 (layouts/content.vue).
+definePageMeta({ layout: 'content' })
+const GUIDE_DESC = '엑셀 업로드·직접 입력으로 가계부를 시작하는 방법부터 분류 규칙, 데이터 점검, 카드 소득공제 추정, 대출·주택·자산 관리, 백업과 기기 동기화까지 메뉴별 사용법을 정리했습니다.'
+useHead({
+  title: '사용법 · 가계부',
+  meta: [
+    { name: 'description', content: GUIDE_DESC },
+    { property: 'og:title', content: '사용법 · 가계부' },
+    { property: 'og:description', content: GUIDE_DESC }
+  ]
+})
 
 interface Step {
   id: string
@@ -61,7 +72,7 @@ const groups: Group[] = [
         ]
       },
       {
-        id: 'upload', alt: 'A', title: '엑셀로 시작', path: '대시보드 · 업로드 카드', to: '/',
+        id: 'upload', alt: 'A', title: '엑셀로 시작', path: '대시보드 · 업로드 카드', to: '/dashboard',
         lead: '가계부 엑셀을 올리면 브라우저 안에서 읽고 자동 분류합니다. 엑셀 파일 자체는 서버로 전송되지 않습니다.',
         points: [
           '필수 열: 날짜, 금액. 그 외 내용 · 카테고리 · 결제수단 · 구분(고정/변동) · 비고. 헤더는 한/영 모두 인식합니다.',
@@ -74,7 +85,7 @@ const groups: Group[] = [
         ]
       },
       {
-        id: 'manual', alt: 'B', title: '직접 입력으로 시작', path: '대시보드 거래내역 · + 추가 / 수입/지출', to: '/',
+        id: 'manual', alt: 'B', title: '직접 입력으로 시작', path: '대시보드 거래내역 · + 추가 / 수입/지출', to: '/dashboard',
         lead: '엑셀이 없어도 됩니다. 거래를 한 건씩 넣으면 업로드한 거래와 똑같이 집계됩니다.',
         points: [
           '대시보드: 거래내역 표의 [+ 추가]를 눌러 날짜 · 내용 · 금액 · 카테고리 · 결제수단 · 구분 · 비고를 넣습니다. 거래가 하나도 없을 때도 표가 보입니다.',
@@ -86,7 +97,7 @@ const groups: Group[] = [
         tip: '대시보드에서 추가한 거래는 [저장]을 누르거나 다른 메뉴로 이동해야 보관됩니다.'
       },
       {
-        id: 'transactions', title: '거래내역 확인 · 편집 · 저장', path: '대시보드 하단 거래내역 표', to: '/',
+        id: 'transactions', title: '거래내역 확인 · 편집 · 저장', path: '대시보드 하단 거래내역 표', to: '/dashboard',
         lead: '이 앱의 핵심 작업 화면입니다. 올리거나 입력한 거래를 확인하고 분류를 바로잡습니다.',
         points: [
           '카테고리 변경: 카테고리 셀을 눌러 해당 거래만(단건) 또는 같은 내용의 관련 거래를 일괄 변경합니다. 구분(고정/변동)도 새 카테고리에 맞춰집니다.',
@@ -167,7 +178,7 @@ const groups: Group[] = [
     id: 'analyze', title: '분석 · 계획', desc: '이번 달이 어땠는지 보고, 목표와 예산으로 다음 달을 계획합니다.',
     steps: [
       {
-        id: 'analysis', title: '대시보드 분석', path: '대시보드 중간 영역', to: '/',
+        id: 'analysis', title: '대시보드 분석', path: '대시보드 중간 영역', to: '/dashboard',
         lead: '수입이 어디로 갔는지, 이번 달이 지난달·작년과 어떻게 다른지 보는 영역입니다.',
         points: [
           '순수지 카드 + 수입 배분 카드: 수입이 어디로 갔는지 한눈에 봅니다.',

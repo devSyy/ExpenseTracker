@@ -7,7 +7,7 @@
 /** 대시보드 거래내역에서 이 거래를 연다 */
 export function openDashboardTx(id: string | null | undefined): void {
   if (!id) return
-  navigateTo({ path: '/', query: { tx: id } })
+  navigateTo({ path: '/dashboard', query: { tx: id } })
 }
 
 /**
@@ -17,7 +17,7 @@ export function openDashboardTx(id: string | null | undefined): void {
  */
 export function openDashboardCard(cardId: string | null | undefined, period?: string): void {
   if (!cardId) return
-  navigateTo({ path: '/', query: { card: cardId, ...(period ? { period } : {}) } })
+  navigateTo({ path: '/dashboard', query: { card: cardId, ...(period ? { period } : {}) } })
 }
 
 const INTERACTIVE = 'button, a, input, select, textarea, label, summary, [role="button"], [contenteditable="true"]'

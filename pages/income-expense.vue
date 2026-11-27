@@ -446,7 +446,7 @@ function showInDashboard(r: Pick<DetailRow, 'dashTxId'>) {
     notify('err', '대시보드 거래내역에서 이 거래를 찾지 못했습니다')
     return
   }
-  navigateTo({ path: '/', query: { tx: r.dashTxId } })
+  navigateTo({ path: '/dashboard', query: { tx: r.dashTxId } })
 }
 /** 목록의 항목 행 클릭 — 수정·삭제 버튼을 누른 것은 제외. 합산 항목은 한 거래가 아니라 이동하지 않는다 */
 function onEntryRow(e: Event, t: IncomeExpenseTx) {
@@ -585,7 +585,7 @@ function fmtNet(n: number): string {
     <div class="flex items-end justify-between flex-wrap gap-3">
       <div>
         <nav class="text-xs text-slate-400 flex items-center gap-1.5 mb-1">
-          <NuxtLink to="/" class="hover:text-slate-700">홈</NuxtLink>
+          <NuxtLink to="/dashboard" class="hover:text-slate-700">홈</NuxtLink>
           <span>›</span>
           <span class="text-slate-700 font-medium">수입/지출 관리</span>
         </nav>
