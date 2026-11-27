@@ -1,0 +1,1 @@
+const c="https://myledger.kr",n="가계부",E="",e="ca-pub-8477369225432418",o="et:appUser",r="2026-11-27",a=["/","/guide","/privacy","/contact","/articles"];function T(s){const t=s.replace(/\/+$/,"")||"/";return a.includes(t)||t.startsWith("/articles/")}export{o as A,E as C,r as P,n as S,c as a,e as b,T as i};
