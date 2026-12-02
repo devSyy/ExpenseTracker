@@ -1,5 +1,6 @@
 // https://nuxt.com/docs/api/configuration/nuxt-config
 import { ARTICLES } from './utils/articles'
+import { NAVER_SITE_VERIFICATION, OG_IMAGE, SITE_URL } from './utils/site'
 
 export default defineNuxtConfig({
   devtools: { enabled: true },
@@ -26,8 +27,9 @@ export default defineNuxtConfig({
   },
   nitro: {
     prerender: {
-      // 글 본문 주소를 빠짐없이 미리 그린다 (링크 크롤링에만 기대지 않도록)
-      routes: ['/articles', ...ARTICLES.map((a) => `/articles/${a.slug}`)]
+      // 글 본문 주소를 빠짐없이 미리 그린다 (링크 크롤링에만 기대지 않도록).
+      // sitemap.xml·rss.xml 은 server/routes 가 글 목록으로 만들고, 여기서 정적 파일로 떨어진다.
+      routes: ['/articles', '/sitemap.xml', '/rss.xml', ...ARTICLES.map((a) => `/articles/${a.slug}`)]
     }
   },
 
@@ -88,8 +90,15 @@ gtag('config', 'G-MV0LGVBHMB');`
         { property: 'og:locale', content: 'ko_KR' },
         { property: 'og:title', content: '가계부 · Household Expense Tracker' },
         { property: 'og:description', content: '엑셀 파일을 업로드하면 가계 지출을 자동 분류하고 시각화합니다.' },
-        { name: 'twitter:card', content: 'summary' },
-        { name: 'theme-color', content: '#2f7bff' }
+        // 대표 이미지 — 네이버·카카오톡은 SVG를 못 쓰므로 PNG, 주소는 절대 경로여야 한다
+        { property: 'og:image', content: SITE_URL + OG_IMAGE.path },
+        { property: 'og:image:width', content: String(OG_IMAGE.width) },
+        { property: 'og:image:height', content: String(OG_IMAGE.height) },
+        { property: 'og:image:alt', content: '가계부 — 엑셀로 시작하는 무료 우리 집 가계부' },
+        { name: 'twitter:card', content: 'summary_large_image' },
+        { name: 'theme-color', content: '#2f7bff' },
+        // 네이버 서치어드바이저 소유 확인 (utils/site.ts 에 값을 넣으면 실린다)
+        ...(NAVER_SITE_VERIFICATION ? [{ name: 'naver-site-verification', content: NAVER_SITE_VERIFICATION }] : [])
       ]
     }
   },

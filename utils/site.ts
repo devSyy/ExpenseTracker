@@ -20,6 +20,18 @@ export const APP_USER_KEY = 'et:appUser'
 /** 개인정보처리방침 시행일 — 내용을 고치면 함께 바꾼다 */
 export const PRIVACY_EFFECTIVE_DATE = '2026-11-27'
 
+/** 소개·사용법·문의 페이지 내용을 마지막으로 고친 날 — sitemap.xml lastmod 로 나간다 */
+export const CONTENT_UPDATED = '2026-11-27'
+
+/**
+ * 네이버 서치어드바이저 소유 확인 값 (사이트 등록 → 소유 확인 → HTML 태그의 content 값).
+ * 비어 있으면 메타 태그를 싣지 않는다. 값을 넣고 배포한 뒤 서치어드바이저에서 '소유 확인'을 누른다.
+ */
+export const NAVER_SITE_VERIFICATION = ''
+
+/** 공유 미리보기·검색 결과 썸네일용 대표 이미지 (public/og-default.png, 1200×630 PNG) */
+export const OG_IMAGE = { path: '/og-default.png', width: 1200, height: 630 }
+
 /**
  * 공개 콘텐츠 경로 (layouts/content.vue). nuxt.config.ts 의 routeRules(prerender)와 public/sitemap.xml 도 같이 맞춘다.
  * 이 경로들에서만 광고 스크립트를 불러온다.

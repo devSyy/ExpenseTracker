@@ -80,7 +80,7 @@ useHead({
     <h2>7. 개인정보 보호책임자 및 문의</h2>
     <ul>
       <li>책임자: {{ SITE_NAME }} 운영자</li>
-      <li>연락처: <a v-if="CONTACT_EMAIL" :href="`mailto:${CONTACT_EMAIL}`">{{ CONTACT_EMAIL }}</a><span v-else>준비 중</span> (<NuxtLink to="/contact">문의 페이지</NuxtLink>)</li>
+      <li>연락처: <a v-if="CONTACT_EMAIL" :href="`mailto:${CONTACT_EMAIL}`">{{ CONTACT_EMAIL }}</a><span v-else>준비 중</span> (<NuxtLink to="/contact/">문의 페이지</NuxtLink>)</li>
     </ul>
     <p>개인정보 침해에 대한 신고나 상담은 개인정보침해신고센터(privacy.kisa.or.kr, 국번 없이 118), 개인정보분쟁조정위원회(kopico.go.kr, 1833-6972)에 문의할 수 있습니다.</p>
 

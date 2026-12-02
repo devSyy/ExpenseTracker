@@ -40,8 +40,8 @@ useHead({
 
     <h2>자주 찾는 안내</h2>
     <ul>
-      <li><NuxtLink to="/guide">사용법</NuxtLink> — 메뉴별 기능 설명과 자주 묻는 질문</li>
-      <li><NuxtLink to="/privacy">개인정보처리방침</NuxtLink> — 데이터 저장 위치, 쿠키, 광고에 관한 안내</li>
+      <li><NuxtLink to="/guide/">사용법</NuxtLink> — 메뉴별 기능 설명과 자주 묻는 질문</li>
+      <li><NuxtLink to="/privacy/">개인정보처리방침</NuxtLink> — 데이터 저장 위치, 쿠키, 광고에 관한 안내</li>
     </ul>
   </article>
 </template>

@@ -44,7 +44,7 @@ useHead({
 <template>
   <article v-if="article" class="w-full max-w-3xl mx-auto px-4 sm:px-6 py-10">
     <nav class="text-sm text-slate-500">
-      <NuxtLink to="/articles" class="hover:text-slate-800">가계부 팁</NuxtLink>
+      <NuxtLink to="/articles/" class="hover:text-slate-800">가계부 팁</NuxtLink>
       <span class="mx-1.5">›</span>
       <span>{{ article.category }}</span>
     </nav>
@@ -53,6 +53,14 @@ useHead({
       게시 {{ article.published }}<template v-if="article.reviewed !== article.published"> · 내용 확인 {{ article.reviewed }}</template>
       · 약 {{ article.minutes }}분
     </p>
+
+    <!-- 결론부터 보여 주는 요약 — 바쁜 독자와 검색 AI 요약(네이버 AI 브리핑 등)이 이 부분을 먼저 읽는다 -->
+    <section class="mt-6 rounded-xl border border-slate-200 bg-white p-5" aria-labelledby="summary-title">
+      <h2 id="summary-title" class="text-sm font-bold text-brand-700">핵심 요약</h2>
+      <ul class="mt-2 list-disc pl-5 space-y-1.5 text-[15px] leading-relaxed text-slate-700">
+        <li v-for="(s, i) in article.summary" :key="i">{{ s }}</li>
+      </ul>
+    </section>
 
     <!-- eslint-disable-next-line vue/no-v-html -- 운영자가 쓴 정적 본문(utils/articles.ts) -->
     <div class="article-body mt-8" v-html="article.body" />
@@ -71,7 +79,7 @@ useHead({
       <h2 class="text-lg font-bold text-slate-900">다른 글</h2>
       <ul class="mt-4 space-y-3">
         <li v-for="o in others" :key="o.slug">
-          <NuxtLink :to="`/articles/${o.slug}`" class="text-brand-700 hover:underline">{{ o.title }}</NuxtLink>
+          <NuxtLink :to="`/articles/${o.slug}/`" class="text-brand-700 hover:underline">{{ o.title }}</NuxtLink>
         </li>
       </ul>
     </section>

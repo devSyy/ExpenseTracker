@@ -117,7 +117,7 @@ const faqs = [
         </p>
         <div class="mt-7 flex flex-wrap gap-3">
           <NuxtLink to="/dashboard" class="x-btn-primary !min-h-[44px] !px-6 !text-base">가계부 시작하기</NuxtLink>
-          <NuxtLink to="/guide" class="lp-btn-ghost">사용법 보기</NuxtLink>
+          <NuxtLink to="/guide/" class="lp-btn-ghost">사용법 보기</NuxtLink>
         </div>
         <p class="mt-4 text-xs text-slate-500">데이터는 내 브라우저에만 저장됩니다 · 은행 계정 연결 없음 · 광고 없는 가계부 화면</p>
       </div>
@@ -160,7 +160,7 @@ const faqs = [
         </li>
       </ol>
       <p class="mt-4 text-sm text-slate-600">
-        메뉴별 자세한 설명은 <NuxtLink to="/guide" class="text-brand-700 font-semibold underline underline-offset-2">사용법</NuxtLink>에 정리해 두었습니다.
+        메뉴별 자세한 설명은 <NuxtLink to="/guide/" class="text-brand-700 font-semibold underline underline-offset-2">사용법</NuxtLink>에 정리해 두었습니다.
       </p>
     </section>
 
@@ -183,7 +183,7 @@ const faqs = [
           </div>
         </div>
         <p class="mt-6 text-sm text-slate-500">
-          방문 통계와 광고에 쓰이는 쿠키 등 자세한 내용은 <NuxtLink to="/privacy" class="text-brand-700 underline underline-offset-2">개인정보처리방침</NuxtLink>을 참고하세요.
+          방문 통계와 광고에 쓰이는 쿠키 등 자세한 내용은 <NuxtLink to="/privacy/" class="text-brand-700 underline underline-offset-2">개인정보처리방침</NuxtLink>을 참고하세요.
         </p>
       </div>
     </section>
@@ -203,11 +203,11 @@ const faqs = [
     <section class="lp-wrap pb-12">
       <div class="flex items-end justify-between gap-3">
         <h2 class="lp-h2">가계부 팁</h2>
-        <NuxtLink to="/articles" class="text-sm font-semibold text-brand-700 hover:underline">전체 보기 →</NuxtLink>
+        <NuxtLink to="/articles/" class="text-sm font-semibold text-brand-700 hover:underline">전체 보기 →</NuxtLink>
       </div>
       <ul class="mt-6 grid gap-4 md:grid-cols-2">
         <li v-for="a in latest" :key="a.slug">
-          <NuxtLink :to="`/articles/${a.slug}`" class="lp-card block h-full hover:border-brand-300">
+          <NuxtLink :to="`/articles/${a.slug}/`" class="lp-card block h-full hover:border-brand-300">
             <div class="text-xs font-semibold text-brand-700">{{ a.category }}</div>
             <h3 class="mt-1 font-bold text-slate-900 leading-snug">{{ a.title }}</h3>
             <p class="mt-2 text-sm text-slate-600 leading-relaxed line-clamp-2">{{ a.description }}</p>
@@ -228,7 +228,7 @@ const faqs = [
         </dl>
         <div class="mt-8 flex flex-wrap gap-3">
           <NuxtLink to="/dashboard" class="x-btn-primary !min-h-[44px] !px-6 !text-base">가계부 시작하기</NuxtLink>
-          <NuxtLink to="/contact" class="lp-btn-ghost">문의하기</NuxtLink>
+          <NuxtLink to="/contact/" class="lp-btn-ghost">문의하기</NuxtLink>
         </div>
       </div>
     </section>

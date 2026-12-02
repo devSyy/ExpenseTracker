@@ -1,10 +1,11 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
 import { ARTICLES } from '../utils/articles.ts'
 import { isContentPath } from '../utils/site.ts'
+import { buildRss, buildSitemap } from '../utils/feeds.ts'
 
-const sitemap = readFileSync(new URL('../public/sitemap.xml', import.meta.url), 'utf8')
+const sitemap = buildSitemap()
+const rss = buildRss()
 
 test('글 slug는 겹치지 않고 주소에 쓸 수 있는 형태다', () => {
   const slugs = ARTICLES.map((a) => a.slug)
@@ -16,6 +17,24 @@ test('모든 글이 sitemap.xml 에 있다', () => {
   for (const a of ARTICLES) {
     assert.ok(sitemap.includes(`https://myledger.kr/articles/${a.slug}/`), `sitemap에 ${a.slug} 없음`)
   }
+})
+
+test('sitemap.xml: 공개 페이지는 모두 끝 슬래시 주소, 앱 화면은 없다', () => {
+  for (const p of ['/', '/guide/', '/articles/', '/privacy/', '/contact/']) {
+    assert.ok(sitemap.includes(`<loc>https://myledger.kr${p}</loc>`), `sitemap에 ${p} 없음`)
+  }
+  assert.ok(!sitemap.includes('/dashboard'))
+  assert.equal((sitemap.match(/<url>/g) || []).length, 5 + ARTICLES.length)
+})
+
+test('rss.xml: 모든 글이 최신순으로 실리고 XML 특수문자가 이스케이프된다', () => {
+  const links = [...rss.matchAll(/<item>\s*<title>[^<]*<\/title>\s*<link>([^<]+)<\/link>/g)].map((m) => m[1])
+  assert.equal(links.length, ARTICLES.length)
+  for (const a of ARTICLES) assert.ok(links.includes(`https://myledger.kr/articles/${a.slug}/`), `RSS에 ${a.slug} 없음`)
+  assert.match(rss, /<language>ko<\/language>/)
+  // 제목·요약의 & < > 가 그대로 나가면 네이버 RSS 제출이 실패한다
+  const text = rss.replace(/<[^>]+>/g, '')
+  assert.ok(!/&(?!amp;|lt;|gt;)/.test(text), '이스케이프 안 된 & 가 있음')
 })
 
 test('글 필수 정보: 날짜 형식·요약 길이·본문 분량', () => {

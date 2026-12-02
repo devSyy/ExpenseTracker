@@ -6,9 +6,11 @@
 // 광고(AdSense)는 이 레이아웃에서만 불러온다. 앱 화면은 방문자 데이터가 없으면 빈 화면이라
 // 광고가 붙으면 '게시자 콘텐츠가 없는 화면' 정책에 걸린다. 한 번 불러온 광고 스크립트는 SPA 이동으로는
 // 내려가지 않으므로, 여기서 앱 화면으로 갈 때는 페이지를 새로 불러 스크립트 없이 시작하게 한다.
-import { ADSENSE_CLIENT, SITE_NAME, isContentPath } from '~/utils/site'
+import { ADSENSE_CLIENT, SITE_NAME, SITE_URL, isContentPath } from '~/utils/site'
 
 useHead({
+  // 새 글 알림용 RSS (server/routes/rss.xml.ts) — 네이버 서치어드바이저에도 제출한다
+  link: [{ rel: 'alternate', type: 'application/rss+xml', title: `${SITE_NAME} · 가계부 팁`, href: `${SITE_URL}/rss.xml` }],
   script: [
     {
       src: `https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=${ADSENSE_CLIENT}`,
@@ -31,8 +33,8 @@ if (import.meta.client) {
 const year = new Date().getFullYear()
 const nav = [
   { to: '/', label: '소개' },
-  { to: '/guide', label: '사용법' },
-  { to: '/articles', label: '가계부 팁' }
+  { to: '/guide/', label: '사용법' },
+  { to: '/articles/', label: '가계부 팁' }
 ]
 </script>
 
@@ -50,8 +52,8 @@ const nav = [
             :key="n.to"
             :to="n.to"
             class="px-2 sm:px-2.5 py-1.5 rounded-md whitespace-nowrap text-slate-600 hover:bg-slate-100 hover:text-slate-900"
-            :exact-active-class="n.to === '/articles' ? undefined : '!text-brand-700 font-semibold'"
-            :active-class="n.to === '/articles' ? '!text-brand-700 font-semibold' : undefined"
+            :exact-active-class="n.to === '/articles/' ? undefined : '!text-brand-700 font-semibold'"
+            :active-class="n.to === '/articles/' ? '!text-brand-700 font-semibold' : undefined"
           >{{ n.label }}</NuxtLink>
         </nav>
         <NuxtLink to="/dashboard" class="ml-auto flex-none x-btn-primary !px-3 sm:!px-4">가계부 열기</NuxtLink>
@@ -66,10 +68,10 @@ const nav = [
       <div class="content-wrap py-8 text-sm text-slate-500 space-y-3">
         <nav class="flex flex-wrap gap-x-4 gap-y-1">
           <NuxtLink to="/" class="hover:text-slate-800">소개</NuxtLink>
-          <NuxtLink to="/guide" class="hover:text-slate-800">사용법</NuxtLink>
-          <NuxtLink to="/articles" class="hover:text-slate-800">가계부 팁</NuxtLink>
-          <NuxtLink to="/privacy" class="hover:text-slate-800 font-semibold text-slate-700">개인정보처리방침</NuxtLink>
-          <NuxtLink to="/contact" class="hover:text-slate-800">문의</NuxtLink>
+          <NuxtLink to="/guide/" class="hover:text-slate-800">사용법</NuxtLink>
+          <NuxtLink to="/articles/" class="hover:text-slate-800">가계부 팁</NuxtLink>
+          <NuxtLink to="/privacy/" class="hover:text-slate-800 font-semibold text-slate-700">개인정보처리방침</NuxtLink>
+          <NuxtLink to="/contact/" class="hover:text-slate-800">문의</NuxtLink>
         </nav>
         <p>가계부 데이터는 사용자의 브라우저에만 저장되며, 운영자는 그 내용을 볼 수 없습니다. 기기 동기화를 켠 경우에만 암호화된 사본이 서버에 보관됩니다.</p>
         <p>© {{ year }} {{ SITE_NAME }} · myledger.kr</p>

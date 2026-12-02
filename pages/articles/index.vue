@@ -25,7 +25,7 @@ const list = sortedArticles()
 
     <ul class="mt-8 space-y-4">
       <li v-for="a in list" :key="a.slug">
-        <NuxtLink :to="`/articles/${a.slug}`" class="block rounded-xl border border-slate-200 bg-white p-5 hover:border-brand-300 hover:shadow-sm transition">
+        <NuxtLink :to="`/articles/${a.slug}/`" class="block rounded-xl border border-slate-200 bg-white p-5 hover:border-brand-300 hover:shadow-sm transition">
           <div class="text-xs font-semibold text-brand-700">{{ a.category }}</div>
           <h2 class="mt-1 text-lg font-bold text-slate-900 leading-snug">{{ a.title }}</h2>
           <p class="mt-2 text-sm text-slate-600 leading-relaxed">{{ a.description }}</p>

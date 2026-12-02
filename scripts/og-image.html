@@ -1,0 +1,40 @@
+<!doctype html>
+<!--
+  대표 이미지(public/og-default.png, 1200×630) 원본. 문구를 바꾸면 다시 찍는다:
+  (Edge 헤드리스는 창 높이만큼 잘려 찍히므로 Chrome을 쓴다)
+  "C:\Program Files\Google\Chrome\Application\chrome.exe" --headless=new --disable-gpu --hide-scrollbars --force-device-scale-factor=1 --window-size=1200,630 --screenshot="%CD%\public\og-default.png" "file:///%CD:\=/%/scripts/og-image.html"
+-->
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<style>
+  * { margin: 0; box-sizing: border-box; }
+  html, body { width: 1200px; height: 630px; overflow: hidden; }
+  body {
+    font-family: 'Malgun Gothic', 'Apple SD Gothic Neo', 'Noto Sans KR', sans-serif;
+    background: linear-gradient(135deg, #f5f9ff 0%, #e6efff 100%);
+    color: #0f172a;
+    padding: 72px 88px;
+    display: flex; flex-direction: column;
+  }
+  .brand { display: flex; align-items: center; gap: 20px; font-size: 34px; font-weight: 700; color: #1e3a8a; }
+  .brand svg { width: 72px; height: 72px; }
+  h1 { margin-top: 64px; font-size: 68px; font-weight: 800; line-height: 1.2; letter-spacing: -1.5px; }
+  h1 em { font-style: normal; color: #2563eb; }
+  p { margin-top: 28px; font-size: 30px; color: #475569; line-height: 1.5; }
+  .chips { margin-top: auto; display: flex; gap: 14px; }
+  .chips span { background: #fff; border: 2px solid #c7d9ff; color: #1d4ed8; font-size: 24px; font-weight: 700; padding: 10px 22px; border-radius: 999px; }
+  .url { position: absolute; right: 88px; bottom: 80px; font-size: 26px; font-weight: 700; color: #64748b; }
+</style>
+</head>
+<body>
+  <div class="brand">
+    <svg viewBox="0 0 32 32"><rect width="32" height="32" rx="7" fill="#2563eb"/><g transform="translate(4 4)"><path fill="#fff" fill-rule="evenodd" d="M12 2 L23 9.6 L20.8 9.6 L12 3.5 L3.2 9.6 L1 9.6 Z M3.6 10.8 H20.4 V21.6 H3.6 Z M6.6 16 h3 v3.4 h-3 Z M10.5 14.2 h3 v5.2 h-3 Z M14.4 12.4 h3 v7 h-3 Z"/></g></svg>
+    가계부
+  </div>
+  <h1>엑셀 한 번 올리면<br><em>우리 집 돈 흐름</em>이 정리됩니다</h1>
+  <p>지출 자동 분류 · 카드 소득공제 추정 · 대출·자산 관리</p>
+  <div class="chips"><span>무료</span><span>회원가입 없음</span><span>데이터는 내 브라우저에만</span></div>
+  <div class="url">myledger.kr</div>
+</body>
+</html>
