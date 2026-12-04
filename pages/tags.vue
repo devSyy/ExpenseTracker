@@ -174,6 +174,6 @@ function doPrune() {
       </section>
     </div>
 
-    <TxDetailDrawer v-if="target" v-model="drawerOpen" :tx-id="target.id" :title="target.description" :subtitle="`${formatDate(target.date)} · ${target.category} · ${fmt(target.amount)}원`" :note="target.note" note-editable @save-note="saveNote" />
+    <TxDetailDrawer v-if="target" v-model="drawerOpen" :tx-id="target.id" :title="target.description" :subtitle="`${formatDate(target.date)} · ${target.category} · ${fmt(target.amount)}원`" :note="target.note" note-editable note-saved-message="메모를 반영했습니다 (거래내역에서 저장 필요)" @save-note="saveNote" />
   </div>
 </template>

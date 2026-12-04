@@ -13,6 +13,11 @@ const props = defineProps<{
   note?: string
   /** 메모를 이 서랍에서 편집할 수 있는지 */
   noteEditable?: boolean
+  /**
+   * 메모 저장 후 안내 문구. 메모를 어디에 쓰는지는 부모가 정하므로(대시보드 거래는 명시 저장, 수입/지출 항목은 즉시 저장)
+   * 실제 동작에 맞는 문구를 부모가 넘긴다. 생략하면 즉시 저장으로 본다.
+   */
+  noteSavedMessage?: string
 }>()
 const emit = defineEmits<{ (e: 'update:modelValue', v: boolean): void; (e: 'save-note', v: string): void }>()
 
@@ -51,7 +56,7 @@ function toggleOneOff(on: boolean) {
 }
 
 const close = () => emit('update:modelValue', false)
-function saveNote() { emit('save-note', noteText.value.trim()) ; message.value = { kind: 'ok', text: '메모를 저장했습니다' } }
+function saveNote() { emit('save-note', noteText.value.trim()) ; message.value = { kind: 'ok', text: props.noteSavedMessage ?? '메모를 저장했습니다' } }
 </script>
 
 <template>

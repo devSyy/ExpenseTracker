@@ -149,13 +149,16 @@ const chipFiltered = computed<Transaction[]>(() => {
 
 // ── 테이블 로컬 검색 ──
 // FiltersBar의 전역 검색과 별도로, 거래내역 테이블에서만 빠르게 좁혀볼 수 있는 검색.
-// 내용/카테고리/소분류/결제수단/메모 모두 부분 일치(공백 구분 다중 토큰 지원, AND).
+// 내용(가맹점)/카테고리/결제수단/구분/메모/금액 모두 부분 일치(공백 구분 다중 토큰 지원, AND).
+// 금액은 '15,900'처럼 콤마를 넣어 검색해도 찾도록, 숫자와 콤마로만 된 검색어는 콤마를 빼고 비교한다.
 const tableSearch = ref<string>('')
 
 function clearTableSearch() { tableSearch.value = '' }
 
 const searchTokens = computed<string[]>(() =>
-  tableSearch.value.trim().toLowerCase().split(/\s+/).filter((t) => t.length > 0)
+  tableSearch.value.trim().toLowerCase().split(/\s+/)
+    .map((t) => (/^[\d,]+$/.test(t) ? t.replace(/,/g, '') : t))
+    .filter((t) => t.length > 0)
 )
 
 function matchesSearch(t: Transaction): boolean {
@@ -1313,7 +1316,7 @@ function saveMetaNote(v: string) {
         <input
           v-model="tableSearch"
           type="text"
-          placeholder="거래 검색 — 내용·가맹점·카테고리·결제수단·메모·금액"
+          placeholder="거래 검색 — 내용(가맹점)·카테고리·결제수단·메모·금액"
           class="search-input"
         />
         <button
@@ -1644,7 +1647,7 @@ function saveMetaNote(v: string) {
                 type="button"
                 :class="['sort-th sort-th-right', sortKey === 'amount' ? 'sort-th-active' : '']"
                 @click="setSort('amount')"
-                :title="sortKey === 'amount' ? `금액 ${sortDir === 'asc' ? '오름차순' : '내림차순'}` : '금액으로 정렬'"
+                :title="sortKey === 'amount' ? `금액 ${sortDir === 'asc' ? '오름차순' : '내림차순'} (부호 무시 — 환불·음수도 금액 크기로 정렬)` : '금액으로 정렬 (부호 무시)'"
               >
                 <span class="sort-arrow">{{ sortIndicator('amount') }}</span> 금액
               </button>
@@ -1652,7 +1655,7 @@ function saveMetaNote(v: string) {
             <th v-if="showCol('exclude')" class="py-2 pr-3 text-center whitespace-nowrap align-middle">
               <!--
                 헤더 전체가 하나의 클릭 영역이다 (label로 감쌌으므로 "지출 제외" 글자를 눌러도 동작).
-                대상은 현재 조회된 거래 목록 전체 — 다음 페이지에 있는 행까지 포함한다.
+                대상은 **현재 페이지의 지출 거래만**이다 — 다른 페이지의 행과 수입·이체·저축 행은 바뀌지 않는다 (togglableRows).
               -->
               <label
                 :class="['exclude-all-label', togglableRows.length === 0 ? 'is-disabled' : '']"
@@ -1806,7 +1809,9 @@ function saveMetaNote(v: string) {
 
             <!-- 결제수단: 인라인 select -->
             <td v-if="showCol('paymentMethod')" class="py-2 pr-3">
+              <!-- :key에 selectRev를 섞는다 — 변경이 실패하면 selectRev++로 select를 다시 만들어 고른 값이 화면에 남지 않게 (카테고리·구분과 같은 방식) -->
               <select
+                :key="`${t.id}:pm:${selectRev}`"
                 class="cell-select bg-white text-slate-700"
                 :value="t.paymentMethod"
                 @change="onChangePayment(t.id, ($event.target as HTMLSelectElement).value)"
@@ -2025,6 +2030,7 @@ function saveMetaNote(v: string) {
       :subtitle="`${formatDate(metaTarget.date)} · ${metaTarget.category} · ${Number(metaTarget.amount).toLocaleString('ko-KR')}원`"
       :note="metaTarget.note"
       note-editable
+      note-saved-message="메모를 반영했습니다 (거래내역에서 저장 필요)"
       @save-note="saveMetaNote"
     />
   </section>
