@@ -270,7 +270,11 @@ export type CoreEditResult =
  * - 날짜를 바꾸면 연·월 등 파생 필드를 다시 계산하고 날짜 순서 자리로 옮긴다.
  * - 빈 내용은 수기 추가와 같은 '(내용 없음)'으로 둔다.
  */
-export function applyCoreEdit(list: readonly Transaction[], id: string, edit: CoreEdit): CoreEditResult {
+export function applyCoreEdit(
+  list: readonly Transaction[], id: string, edit: CoreEdit,
+  /** 금액을 바꿀 수 없는 이유 (예: 대출 상환 분할이 걸린 거래) — 없으면 null */
+  amountLock?: (t: Transaction) => string | null
+): CoreEditResult {
   const idx = list.findIndex((t) => t.id === id)
   if (idx === -1) return { ok: false, reason: '거래를 찾지 못했습니다' }
   const t = list[idx]!
@@ -294,6 +298,8 @@ export function applyCoreEdit(list: readonly Transaction[], id: string, edit: Co
       if (t.category === REFUND_CATEGORY || t.refund === true || !!t.refundPair) {
         return { ok: false, reason: '환불·환불 짝 거래는 금액을 바꿀 수 없습니다 (짝 판정이 금액에 묶여 있습니다)' }
       }
+      const locked = amountLock?.(t)
+      if (locked) return { ok: false, reason: locked }
       next.amount = a
       changed = true
     }

@@ -503,7 +503,7 @@ function goPage(p: number) {
 // 가려진 거래일 수 있다 — 그때는 표 단계 필터만 풀고 찾는다 (전역 기간·멤버 필터는 그대로).
 const focusedTxId = ref<string | null>(null)
 let focusTimer: ReturnType<typeof setTimeout> | null = null
-async function focusTx(t: Transaction) {
+async function focusTx(t: Transaction, opts: { scroll?: boolean } = {}) {
   if (!tableFiltered.value.some((x) => x.id === t.id)) {
     if (!filteredAll.value.some((x) => x.id === t.id)) return
     clearTableSearch()
@@ -518,7 +518,7 @@ async function focusTx(t: Transaction) {
   page.value = Math.floor(idx / pageSize.value) + 1
   focusedTxId.value = t.id
   await nextTick()
-  document.querySelector(`[data-tx-id="${CSS.escape(t.id)}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+  if (opts.scroll !== false) document.querySelector(`[data-tx-id="${CSS.escape(t.id)}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'center' })
   if (focusTimer) clearTimeout(focusTimer)
   focusTimer = setTimeout(() => { focusedTxId.value = null }, 2400)
 }
@@ -923,6 +923,9 @@ function onChangePayment(id: string, value: string) {
     // 카테고리 select의 DOM 값을 새 카테고리와 다시 맞춘다
     selectRev.value++
     flashMsg(withBackupHint(`결제수단 '${value}' 매핑 적용 · 카테고리 → ${r.category}`))
+  } else {
+    // 알림이 없으면 followEdited의 "필터에서 빠졌습니다"가 이전의 다른 알림에 붙거나 아예 안 보인다
+    flashMsg(withBackupHint(`결제수단 변경 · ${value} (1건)`))
   }
   void followEdited(id)
 }
@@ -1233,6 +1236,18 @@ function onSubmitAdd() {
 const keepAdding = ref(false)
 
 /**
+ * 추가 폼의 Enter. 한글 입력 중(IME 조합 중) Enter는 글자 확정용이라 추가하지 않는다 —
+ * 이때 v-model에는 마지막 글자가 아직 들어오지 않아 '광장시'처럼 잘린 내용으로 추가된다.
+ */
+function onAddFormEnter(e: KeyboardEvent) {
+  if (e.isComposing || e.keyCode === 229) return
+  const el = e.target as HTMLInputElement
+  if (el.tagName !== 'INPUT' || el.type === 'checkbox') return
+  e.preventDefault()
+  onSubmitAdd()
+}
+
+/**
  * 방금 추가한 거래를 보여 준다.
  * 상단 기간·카테고리 등 전역 필터에 가리면 "추가됨"인데 표에서 보이지 않으므로, 이유를 알리고 그 달로 이동할 수 있게 한다.
  * 표 단계 필터(검색·칩·고급)에만 가린 경우는 focusTx가 그 필터를 풀고 행을 보여 준다.
@@ -1242,7 +1257,8 @@ async function revealAdded(tx: Transaction) {
   const base = '거래 추가됨 · 1건 (저장 누름 시 영구 보관)'
   if (filteredAll.value.some((t) => t.id === tx.id)) {
     flashMsg(withBackupHint(base))
-    await focusTx(tx)
+    // 계속 입력 중에는 화면을 표 쪽으로 옮기지 않는다 — 폼이 화면 밖으로 밀려나 다음 입력이 불편해진다
+    await focusTx(tx, { scroll: !keepAdding.value })
     return
   }
   const label = `${tx.year}년 ${tx.month}월`
@@ -1685,8 +1701,8 @@ function saveMetaCore(v: { date: Date; amount: number; description: string }): {
       class="mb-3 p-3 rounded-lg border border-slate-200 bg-slate-50/60"
     >
       <div class="text-xs font-semibold text-slate-700 mb-2">새 거래 추가</div>
-      <!-- 입력칸에서 Enter = 추가 (계속 입력과 함께 쓰면 키보드만으로 여러 건을 넣을 수 있다) -->
-      <div class="grid grid-cols-1 md:grid-cols-6 gap-2 text-sm" @keydown.enter="(e) => { if ((e.target as HTMLElement).tagName === 'INPUT' && (e.target as HTMLInputElement).type !== 'checkbox') { e.preventDefault(); onSubmitAdd() } }">
+      <!-- 입력칸에서 Enter = 추가 (계속 입력과 함께 쓰면 키보드만으로 여러 건을 넣을 수 있다) — onAddFormEnter -->
+      <div class="grid grid-cols-1 md:grid-cols-6 gap-2 text-sm" @keydown.enter="onAddFormEnter">
         <div class="md:col-span-1">
           <label class="kpi-label">날짜</label>
           <input v-model="draft.date" type="date" class="mt-1 w-full rounded-md border-slate-300 text-sm" />

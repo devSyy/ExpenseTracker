@@ -55,3 +55,12 @@ test('미러 행·환불 금액·잘못된 값은 거부하고 원본을 건드�
   assert.equal(applyCoreEdit(l, 'zz', {}).ok, false)
   assert.equal(l[0]!.description, 'm')
 })
+
+test('금액 잠금(대출 상환 분할 등)이 있으면 금액만 거부하고 날짜·내용은 고칠 수 있다', () => {
+  const lock = (t: Transaction) => (t.id === 'b' ? '분할이 걸린 거래' : null)
+  const r1 = applyCoreEdit(list(), 'b', { amount: 999 }, lock)
+  assert.equal(r1.ok, false)
+  if (!r1.ok) assert.equal(r1.reason, '분할이 걸린 거래')
+  assert.equal(applyCoreEdit(list(), 'b', { amount: 1000, description: '새 내용' }, lock).ok, true)   // 금액 그대로면 통과
+  assert.equal(applyCoreEdit(list(), 'a', { amount: 999 }, lock).ok, true)
+})

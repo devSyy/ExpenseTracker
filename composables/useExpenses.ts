@@ -34,7 +34,7 @@ import type {
 import { localOnly } from '~/utils/syncEngine'
 import { storage } from '~/utils/storage'
 import { housingRepo } from '~/repositories/housingRepository'
-import { applyLoanSplits } from '~/utils/housingLedger'
+import { applyLoanSplits, splitKey } from '~/utils/housingLedger'
 
 interface Filters {
   year: 'all' | number
@@ -994,7 +994,11 @@ function updateTransactions(patches: ReadonlyMap<string, EditablePatch>): string
  * 다른 편집처럼 메모리만 바꾸고 저장은 명시 저장이 맡는다. 미러 행은 거부한다.
  */
 function editTransactionCore(id: string, edit: CoreEdit): { ok: boolean; changed: boolean; reason?: string } {
-  const r = applyCoreEdit(transactions.value, id, edit)
+  // 대출 상환 분할(원금·이자)은 거래 금액을 나눈 값이라, 금액만 바뀌면 집계가 옛 분할 금액을 그대로 쓴다
+  const splits = housingRepo.state.value.txSplits
+  const r = applyCoreEdit(transactions.value, id, edit, (t) =>
+    splits[splitKey(t.id)] ? '대출 상환 분할(원금·이자)이 걸린 거래입니다 — 아래 주택 칸에서 분할을 먼저 풀고 금액을 고쳐 주세요' : null
+  )
   if (!r.ok) return { ok: false, changed: false, reason: r.reason }
   if (r.changed) transactions.value = r.list
   return { ok: true, changed: r.changed }

@@ -112,7 +112,7 @@ function saveNote() { emit('save-note', noteText.value.trim()) ; message.value =
               <div class="grid grid-cols-2 gap-2">
                 <input v-model="coreDate" type="date" class="x-input" aria-label="날짜" />
                 <CommaInput v-model="coreAmount" class="x-input text-right tabular-nums" aria-label="금액" placeholder="금액" />
-                <input v-model="coreDesc" type="text" class="x-input col-span-2" aria-label="내용" placeholder="내용(가맹점)" @keydown.enter="coreDirty && onSaveCore()" />
+                <input v-model="coreDesc" type="text" class="x-input col-span-2" aria-label="내용" placeholder="내용(가맹점)" @keydown.enter="(e) => { if (!e.isComposing && e.keyCode !== 229 && coreDirty) onSaveCore() }" />
               </div>
               <div class="flex justify-end gap-1.5 mt-2">
                 <button v-if="coreDirty" type="button" class="x-btn-sm" @click="resetCore">되돌리기</button>
