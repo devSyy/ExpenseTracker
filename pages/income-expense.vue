@@ -531,6 +531,9 @@ function commitEdit() {
   if (!editingId.value) return
   const amt = Number(editDraft.amount)
   if (!editDraft.date || !Number.isFinite(amt) || amt <= 0) { notify('err', '날짜와 금액을 확인하세요'); return }
+  // 추가 폼과 같은 날짜 검사 — '0099'가 99년 거래로 저장되지 않게. 날짜를 바꾸지 않은 옛 항목은 그대로 둔다
+  const prevDate = transactions.value.find((x) => x.id === editingId.value)?.date
+  if (editDraft.date !== prevDate && !parseInputDate(editDraft.date)) { notify('err', '날짜가 올바르지 않습니다 (1900~2999년)'); return }
   update(editingId.value, {
     date: editDraft.date,
     kind: editDraft.kind,
