@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { formatDate as ymd, formatGrouped as fmtKRW } from '~/utils/format'
+import { formatDate as ymd, formatGrouped as fmtKRW, parseInputDate } from '~/utils/format'
 // 수입/지출 관리 페이지: 연동 카드 + 입력 폼 + 필터(실시간) + KPI + 카테고리 합산/거래별 상세.
 import { computed, reactive, ref, watch } from 'vue'
 import {
@@ -259,7 +259,7 @@ function onAmountInput(e: Event) {
 
 function validate(): boolean {
   errors.amount = !form.amount || form.amount <= 0 ? '금액을 1원 이상 입력하세요' : ''
-  errors.date = !form.date ? '날짜를 선택하세요' : ''
+  errors.date = !form.date ? '날짜를 선택하세요' : !parseInputDate(form.date) ? '날짜가 올바르지 않습니다 (1900~2999년)' : ''
   return !errors.amount && !errors.date
 }
 

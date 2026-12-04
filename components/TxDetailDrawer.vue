@@ -4,7 +4,7 @@
 import { computed, nextTick, ref, watch } from 'vue'
 import { useTxMeta, normalizeTag } from '~/composables/useTxMeta'
 import { useExpenses } from '~/composables/useExpenses'
-import { formatDate, parseYmd } from '~/utils/format'
+import { formatDate, parseInputDate } from '~/utils/format'
 
 const props = defineProps<{
   modelValue: boolean
@@ -50,7 +50,7 @@ const coreDirty = computed(() => !!props.core && (
 ))
 function onSaveCore() {
   if (!props.saveCore) return
-  const date = parseYmd(coreDate.value)
+  const date = parseInputDate(coreDate.value)
   if (!date) { message.value = { kind: 'err', text: coreDate.value ? '날짜가 올바르지 않습니다 (1900~2999년)' : '날짜를 입력하세요' }; return }
   const r = props.saveCore({ date, amount: Number(coreAmount.value) || 0, description: coreDesc.value })
   message.value = { kind: r.ok ? 'ok' : 'err', text: r.text }
