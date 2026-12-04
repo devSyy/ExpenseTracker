@@ -1,5 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { ARTICLES } from '../utils/articles.ts'
 import { isContentPath } from '../utils/site.ts'
 import { buildRss, buildSitemap } from '../utils/feeds.ts'
@@ -41,9 +42,20 @@ test('글 필수 정보: 날짜 형식·요약 길이·본문 분량', () => {
   for (const a of ARTICLES) {
     assert.match(a.published, /^\d{4}-\d{2}-\d{2}$/)
     assert.match(a.reviewed, /^\d{4}-\d{2}-\d{2}$/)
-    assert.ok(a.description.length >= 50 && a.description.length <= 160, `${a.slug} 요약 길이 ${a.description.length}`)
+    // 네이버 서치어드바이저 '웹 페이지 최적화'가 80자 이내를 권한다
+    assert.ok(a.description.length >= 50 && a.description.length <= 80, `${a.slug} 요약 길이 ${a.description.length}`)
     const text = a.body.replace(/<[^>]+>/g, '').replace(/\s+/g, '')
     assert.ok(text.length >= 1200, `${a.slug} 본문이 짧음 (공백 제외 ${text.length}자)`)
+  }
+})
+
+test('공개 페이지 설명문(meta description)은 80자 이내다 (네이버 권장)', () => {
+  const files = ['../pages/index.vue', '../pages/guide.vue', '../pages/privacy.vue', '../pages/contact.vue', '../pages/articles/index.vue', '../nuxt.config.ts']
+  for (const f of files) {
+    const src = readFileSync(new URL(f, import.meta.url), 'utf8')
+    const m = src.match(/(?:const (?:GUIDE_)?DESC = |name: 'description', content: )'([^']+)'/)
+    assert.ok(m, `${f} 에서 설명문을 찾지 못함`)
+    assert.ok(m[1].length <= 80, `${f} 설명문 ${m[1].length}자`)
   }
 })
 

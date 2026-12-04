@@ -6,7 +6,7 @@ import { CONTACT_EMAIL, PRIVACY_EFFECTIVE_DATE, SITE_NAME } from '~/utils/site'
 definePageMeta({ layout: 'content' })
 
 const TITLE = `개인정보처리방침 · ${SITE_NAME}`
-const DESC = '가계부(myledger.kr)가 처리하는 정보와 브라우저 저장, 기기 동기화, Google Analytics·AdSense 쿠키 사용에 관한 안내입니다.'
+const DESC = '가계부(myledger.kr)의 정보 처리, 브라우저 저장, 기기 동기화, 분석·광고 쿠키 사용에 관한 안내입니다.'
 useHead({
   title: TITLE,
   meta: [

@@ -83,7 +83,7 @@ gtag('config', 'G-MV0LGVBHMB');`
       meta: [
         { charset: 'utf-8' },
         { name: 'viewport', content: 'width=device-width, initial-scale=1' },
-        { name: 'description', content: '엑셀 가계부를 올리면 지출을 자동 분류·시각화하고 카드 소득공제·대출·주택·자산까지 함께 관리하는 무료 가계부. 데이터는 내 브라우저에만 저장됩니다.' },
+        { name: 'description', content: '엑셀을 올리면 지출을 자동 분류하고 카드 소득공제·대출·자산까지 관리하는 무료 가계부. 데이터는 내 브라우저에만 저장됩니다.' },
         // 공유 미리보기(카카오톡·SNS). 이 앱은 SPA라 스크립트를 실행하지 않는 크롤러는 이 정적 값만 본다.
         { property: 'og:type', content: 'website' },
         { property: 'og:site_name', content: '가계부' },

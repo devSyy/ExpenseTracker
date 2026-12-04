@@ -33,7 +33,7 @@ export const ARTICLES: Article[] = [
   {
     slug: 'card-deduction-basics',
     title: '신용카드 소득공제, 25% 문턱부터 이해하기 — 계산 예시로 보는 연말정산',
-    description: '카드 소득공제는 총급여의 25%를 넘게 쓴 금액에만 적용됩니다. 문턱을 차감하는 순서, 결제수단별 공제율, 실제로 줄어드는 세금까지 예시로 계산해 봅니다.',
+    description: '카드 소득공제는 총급여의 25%를 넘게 쓴 금액에만 붙습니다. 차감 순서와 결제수단별 공제율, 줄어드는 세금을 예시로 계산합니다.',
     category: '연말정산',
     published: '2026-11-27',
     reviewed: '2026-11-27',
@@ -100,7 +100,7 @@ export const ARTICLES: Article[] = [
   {
     slug: 'dual-income-card-deduction',
     title: '맞벌이 부부 카드 소득공제, 누구 카드로 몰아 써야 유리할까',
-    description: '맞벌이라면 카드 사용을 한 사람에게 몰아주는 것만으로 연말정산 결과가 달라집니다. 공제 대상자 규칙, 문턱과 세율의 득실, 몰아주기 전에 확인할 점을 정리했습니다.',
+    description: '맞벌이 부부는 누구 카드로 쓰느냐에 따라 연말정산 결과가 달라집니다. 문턱과 세율로 몰아주기 유불리를 판단하는 법을 정리했습니다.',
     category: '연말정산',
     published: '2026-11-27',
     reviewed: '2026-11-27',
@@ -155,7 +155,7 @@ export const ARTICLES: Article[] = [
   {
     slug: 'fixed-vs-variable-costs',
     title: '고정비와 변동비, 어디서부터 줄여야 효과가 클까',
-    description: '지출을 줄이려면 먼저 고정비와 변동비를 나눠야 합니다. 두 비용의 차이, 고정비를 먼저 점검해야 하는 이유, 항목별 점검 순서와 체크리스트를 정리했습니다.',
+    description: '고정비와 변동비를 나누는 기준, 고정비를 먼저 줄여야 하는 이유, 항목별 점검 순서와 체크리스트를 정리했습니다.',
     category: '가계부 쓰는 법',
     published: '2026-11-27',
     reviewed: '2026-11-27',
@@ -219,7 +219,7 @@ export const ARTICLES: Article[] = [
   {
     slug: 'mortgage-prepayment',
     title: '주택담보대출 중도상환, 할까 말까 — 이자 절감액 계산법',
-    description: '여윳돈이 생겼을 때 대출을 먼저 갚을지, 예금·투자에 둘지 판단하는 방법입니다. 월 상환액을 줄이는 방식과 기간을 줄이는 방식의 차이를 계산 예시로 비교합니다.',
+    description: '여윳돈으로 대출을 먼저 갚을지 판단하는 법. 월 상환액 감소와 기간 단축 방식의 이자 절감액을 예시로 비교합니다.',
     category: '대출·자산',
     published: '2026-11-27',
     reviewed: '2026-11-27',
@@ -275,7 +275,7 @@ export const ARTICLES: Article[] = [
   {
     slug: 'monthly-closing-routine',
     title: '매일 안 써도 되는 가계부 — 월말 10분 마감 루틴',
-    description: '가계부가 작심삼일로 끝나는 가장 큰 이유는 밀린 기록입니다. 매일 적는 대신 한 달에 한 번, 10분 안에 끝내는 마감 루틴과 매달 확인할 숫자 세 가지를 소개합니다.',
+    description: '가계부가 작심삼일로 끝나는 건 밀린 기록 때문입니다. 한 달에 한 번 10분 마감 루틴과 매달 볼 숫자 세 가지를 소개합니다.',
     category: '가계부 쓰는 법',
     published: '2026-11-27',
     reviewed: '2026-11-27',

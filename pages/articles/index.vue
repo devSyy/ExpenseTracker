@@ -5,7 +5,7 @@ import { sortedArticles } from '~/utils/articles'
 definePageMeta({ layout: 'content' })
 
 const TITLE = '가계부 팁 · 가계부'
-const DESC = '연말정산 카드 소득공제, 맞벌이 공제 전략, 고정비 줄이기, 대출 중도상환, 월말 가계부 마감 루틴까지 — 생활 속 돈 관리에 바로 쓰는 글을 모았습니다.'
+const DESC = '연말정산 카드 소득공제, 맞벌이 공제 전략, 고정비 줄이기, 대출 중도상환 등 생활 속 돈 관리 팁을 모았습니다.'
 useHead({
   title: TITLE,
   meta: [

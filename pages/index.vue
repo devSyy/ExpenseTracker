@@ -14,7 +14,7 @@ import { sortedArticles } from '~/utils/articles'
 definePageMeta({ layout: 'content' })
 
 const TITLE = '가계부 — 엑셀로 시작하는 무료 우리 집 가계부'
-const DESC = '카드·은행 엑셀을 올리면 지출을 자동으로 분류하고 수입이 어디로 갔는지 한눈에 보여 주는 무료 가계부입니다. 카드 소득공제 추정, 대출·주택·자산 관리까지 회원가입 없이 브라우저에서 바로 씁니다.'
+const DESC = '카드·은행 엑셀을 올리면 지출을 자동 분류해 주는 무료 가계부. 카드 소득공제 추정, 대출·자산 관리까지 가입 없이 바로 씁니다.'
 
 useHead({
   title: TITLE,

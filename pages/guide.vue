@@ -9,7 +9,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 // 빌드 때 HTML로 미리 그려지는 공개 콘텐츠다 (nuxt.config.ts routeRules) — 브라우저 저장소를 읽지 말 것.
 // 앱 사이드바 대신 공개 사이트 레이아웃을 쓴다 (layouts/content.vue).
 definePageMeta({ layout: 'content' })
-const GUIDE_DESC = '엑셀 업로드·직접 입력으로 가계부를 시작하는 방법부터 분류 규칙, 데이터 점검, 카드 소득공제 추정, 대출·주택·자산 관리, 백업과 기기 동기화까지 메뉴별 사용법을 정리했습니다.'
+const GUIDE_DESC = '엑셀 업로드부터 분류 규칙, 카드 소득공제 추정, 대출·자산 관리, 백업·동기화까지 가계부 메뉴별 사용법을 정리했습니다.'
 useHead({
   title: '사용법 · 가계부',
   meta: [
