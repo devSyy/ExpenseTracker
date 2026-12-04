@@ -526,6 +526,15 @@ function startEditFromGroup(t: IncomeExpenseTx) {
   if (idx >= 0) page.value = Math.floor(idx / pageSize.value) + 1
   viewMode.value = 'transaction'
 }
+/**
+ * 행 편집에서 구분(수입/지출)을 바꾸면 카테고리도 그 구분의 것으로 맞춘다 (입력 폼과 같은 규칙).
+ * 그대로 두면 '지출 · 급여'처럼 저장돼 이 화면은 지출로, 대시보드는 급여(수입)로 세어 서로 어긋난다.
+ * 사용자가 select를 바꿀 때만 돈다 — startEdit에서 구분을 채울 때는 옛 카테고리를 그대로 보여 준다.
+ */
+function onEditKindChange() {
+  const base = editDraft.kind === '수입' ? incomeCategoryOptions.value : expenseCategoryOptions.value
+  if (!base.includes(editDraft.category)) editDraft.category = base[0] ?? ''
+}
 function cancelEdit() { editingId.value = null }
 function commitEdit() {
   if (!editingId.value) return
@@ -1109,7 +1118,7 @@ function fmtNet(n: number): string {
               >
                 <td class="py-2 px-3"><input type="date" v-model="editDraft.date" class="form-input-sm" /></td>
                 <td class="py-2 px-3">
-                  <select v-model="editDraft.kind" class="form-input-sm">
+                  <select v-model="editDraft.kind" class="form-input-sm" @change="onEditKindChange">
                     <option value="수입">수입</option>
                     <option value="지출">지출</option>
                   </select>
