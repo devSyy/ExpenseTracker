@@ -1,1 +1,0 @@
-import{$ as e}from"./B4b_y89B.js";import{C as t,D as r,E as o,G as s,H as l,I as c}from"./BO5fnsnV.js";const u=e({key:r,default:t,migrate:a=>a&&typeof a=="object"&&!Array.isArray(a)?o(a):null}),y=e({key:l,default:s,migrate:a=>a&&typeof a=="object"&&!Array.isArray(a)?c(a):null});export{u as a,y as c};
