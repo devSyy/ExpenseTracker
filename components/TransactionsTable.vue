@@ -26,13 +26,14 @@ import {
   parseAmountInput,
   inAmountRange,
   inDateRange,
+  isBulkProtected,
   type SortKey,
   type SortDir,
   type ColumnKey,
   type StatusFilter
 } from '~/utils/txTable'
 import { parseCategoryOption, withdrawOptionValue } from '~/utils/savingsWithdrawal'
-import { txTableViewRepo, housingRepo, VISIBLE_ROW_OPTIONS, type VisibleRows } from '~/repositories'
+import { txTableViewRepo, housingRepo, VISIBLE_ROW_OPTIONS, PAGE_SIZE_OPTIONS, type VisibleRows } from '~/repositories'
 import { applyLoanSplits } from '~/utils/housingLedger'
 
 const {
@@ -58,6 +59,8 @@ const {
   mappedCategoryOf,
   relatedPlanOf,
   updateCategoryScoped,
+  updateCategoryMany,
+  editTransactionCore,
   setSavingsWithdrawal,
   isSavingsWithdrawal,
   addTransaction,
@@ -163,9 +166,10 @@ const searchTokens = computed<string[]>(() =>
 
 function matchesSearch(t: Transaction): boolean {
   if (searchTokens.value.length === 0) return true
+  // 날짜는 '2026-11-15' 형식으로 넣는다 — '11-15'(그날), '2026-11'(그달)로도 찾을 수 있다
   const haystack = [
     t.description, t.category, t.paymentMethod, t.costType,
-    t.note ?? '', String(t.amount)
+    t.note ?? '', String(t.amount), formatDate(t.date)
   ].join(' ').toLowerCase()
   // 모든 토큰이 포함되어야 매치 (AND)
   return searchTokens.value.every((tok) => haystack.includes(tok))
@@ -204,6 +208,35 @@ const advDateError = computed<string>(() =>
     ? '시작일이 종료일보다 늦습니다'
     : ''
 )
+
+/**
+ * 날짜 범위가 상단 기간 필터(연·월) 밖으로 나가는지.
+ * 고급 필터의 날짜 범위는 상단 기간 위에 한 번 더 걸리므로, '이번 달'인 채 11/25~12/5를 넣으면 범위의 절반이 조용히 빠진다.
+ * 그때 상단 기간을 범위에 맞게 넓히는 버튼을 보여 준다 (대시보드 KPI도 함께 바뀌므로 자동으로 바꾸지는 않는다).
+ */
+const pad2 = (n: number) => String(n).padStart(2, '0')
+const periodBounds = computed<{ from: string; to: string } | null>(() => {
+  const y = filters.year, m = filters.month
+  if (y === 'all') return null
+  if (m === 'all') return { from: `${y}-01-01`, to: `${y}-12-31` }
+  const last = new Date(y, m, 0).getDate()
+  return { from: `${y}-${pad2(m)}-01`, to: `${y}-${pad2(m)}-${pad2(last)}` }
+})
+const dateRangeOutsidePeriod = computed<boolean>(() => {
+  const b = periodBounds.value
+  if (!b || advDateError.value) return false
+  return (!!advDateFrom.value && advDateFrom.value < b.from) || (!!advDateTo.value && advDateTo.value > b.to)
+})
+/**
+ * 상단 기간을 날짜 범위가 들어가도록 넓힌다.
+ * 시작·끝이 모두 있고 같은 해면 그 연도 전체, 그 밖(해를 넘거나 한쪽이 열린 범위)은 전체 기간.
+ */
+function widenPeriodToDateRange() {
+  const from = advDateFrom.value, to = advDateTo.value
+  const y = from && to && from.slice(0, 4) === to.slice(0, 4) ? Number(from.slice(0, 4)) : null
+  filters.year = y ?? 'all'
+  filters.month = 'all'
+}
 
 /** 결제수단 칩 — 현재 조회 결과에 실제로 등장한 것만 (빈 항목은 노이즈) */
 const paymentChips = computed<Array<{ name: string; count: number }>>(() => {
@@ -276,8 +309,15 @@ const advFiltered = computed<Transaction[]>(() => {
 // ── 정렬 ──
 // 컬럼 헤더 클릭으로 토글. 같은 키 재클릭 시 방향 전환, 다른 키면 문자는 asc(가나다)·날짜/금액은 desc로 시작.
 // 비교기는 utils/txTable.ts의 compareBy — 한글은 Intl.Collator로 정렬한다.
-const sortKey = ref<SortKey>('date')
-const sortDir = ref<SortDir>('desc')
+// 정렬은 보기 설정(txTableViewRepo)에 저장한다 — 메뉴를 옮기거나 새로고침해도 고른 정렬이 유지된다.
+const sortKey = computed<SortKey>({
+  get: () => txTableViewRepo.state.value.sortKey,
+  set: (v) => { txTableViewRepo.state.value = { ...txTableViewRepo.state.value, sortKey: v } }
+})
+const sortDir = computed<SortDir>({
+  get: () => txTableViewRepo.state.value.sortDir,
+  set: (v) => { txTableViewRepo.state.value = { ...txTableViewRepo.state.value, sortDir: v } }
+})
 
 function setSort(key: SortKey) {
   if (sortKey.value === key) {
@@ -404,8 +444,16 @@ async function onExportXlsx() {
 // ── 페이지네이션 ──
 // 기존엔 상위 N건만 잘라 보여줘서 500건 이후 거래에 접근할 수 없었다.
 // 이제 페이지네이션으로 전체 데이터를 순회 가능.
-const PAGE_SIZES = [20, 50, 100, 500] as const
-const pageSize = ref<number>(20)
+const PAGE_SIZES = PAGE_SIZE_OPTIONS
+
+// 페이지당 행 수도 보기 설정에 저장한다 (정렬과 같은 이유)
+const pageSize = computed<number>({
+  get: () => txTableViewRepo.state.value.pageSize,
+  set: (v) => {
+    const n = PAGE_SIZE_OPTIONS.find((x) => x === Number(v))
+    if (n) txTableViewRepo.state.value = { ...txTableViewRepo.state.value, pageSize: n }
+  }
+})
 const page = ref<number>(1)
 
 const total = computed(() => tableFiltered.value.length)
@@ -475,6 +523,29 @@ async function focusTx(t: Transaction) {
   focusTimer = setTimeout(() => { focusedTxId.value = null }, 2400)
 }
 onBeforeUnmount(() => { if (focusTimer) clearTimeout(focusTimer) })
+
+/**
+ * 셀에서 값을 바꾼 뒤 그 행을 따라간다.
+ * 카테고리·결제수단·구분으로 정렬 중이면 바꾼 행이 다른 위치·페이지로 옮겨 가 "어디 갔지?"가 된다.
+ * focusTx와 달리 표 단계 필터는 풀지 않는다 — 필터에 맞지 않게 바뀐 행은 목록에서 빠지는 게 맞으므로 그 사실만 알린다.
+ * 행이 이미 화면에 보이면 스크롤하지 않는다(block:'nearest').
+ */
+async function followEdited(id: string) {
+  await nextTick()
+  const idx = tableFiltered.value.findIndex((x) => x.id === id)
+  if (idx < 0) {
+    if (toast.value && !toast.value.action) {
+      toast.value = { ...toast.value, text: `${toast.value.text}\n현재 필터에 맞지 않아 목록에서 빠졌습니다` }
+    }
+    return
+  }
+  page.value = Math.floor(idx / pageSize.value) + 1
+  focusedTxId.value = id
+  await nextTick()
+  document.querySelector(`[data-tx-id="${CSS.escape(id)}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+  if (focusTimer) clearTimeout(focusTimer)
+  focusTimer = setTimeout(() => { focusedTxId.value = null }, 2400)
+}
 /**
  * 카드 관리 '사용내역 확인' → 이 카드의 거래만 보이게 한다 (pages/index.vue `?card=`).
  * 카드 거래를 가릴 수 있는 표 단계 필터(검색·칩·고급)는 풀고, 표가 보이도록 스크롤한다.
@@ -722,6 +793,7 @@ function applyWithdrawal(id: string, category: string, on: boolean) {
   flashMsg(withBackupHint(on
     ? `저축 인출로 지정 · ${category} (1건) — 저축 합계에서 뺍니다`
     : `저축 인출 해제 · ${category} (1건)`))
+  void followEdited(id)
 }
 
 function onChangeCategory(id: string, rawValue: string) {
@@ -796,9 +868,10 @@ function applyCategory(id: string, value: string, scope: UpdateScope) {
       label: '규칙 만들기',
       run: () => createSuggestedRule(s)
     })
-    return
+  } else {
+    flashMsg(withBackupHint(done))
   }
-  flashMsg(withBackupHint(done))
+  void followEdited(id)
 }
 
 // ── 손으로 고친 분류 → 규칙 제안 ──
@@ -851,6 +924,7 @@ function onChangePayment(id: string, value: string) {
     selectRev.value++
     flashMsg(withBackupHint(`결제수단 '${value}' 매핑 적용 · 카테고리 → ${r.category}`))
   }
+  void followEdited(id)
 }
 // ───────── 지역화폐 사용 ─────────
 //
@@ -912,13 +986,17 @@ function applyCostType(id: string, value: CostType, scope: UpdateScope) {
   const tx = transactions.value.find((t) => t.id === id)
   if (!tx) { flashMsg('거래를 찾을 수 없습니다.'); return }
   if (scope === 'single') {
-    if (updateTransaction(id, { costType: value })) flashMsg(withBackupHint(`이 거래만 변경 · ${value} (1건)`))
+    if (updateTransaction(id, { costType: value })) {
+      flashMsg(withBackupHint(`이 거래만 변경 · ${value} (1건)`))
+      void followEdited(id)
+    }
     return
   }
   // 카테고리 일괄 변경과 같은 대상(같은 가족 · 환불·인출 제외)만 바꾼다
   const ids = relatedPlanOf(id)?.ids ?? [id]
   const n = updateTransactions(new Map(ids.map((x) => [x, { costType: value }]))).length
   flashMsg(withBackupHint(`관련 거래 일괄 변경 · '${tx.description}' ${n.toLocaleString('ko-KR')}건 → ${value}`))
+  void followEdited(id)
 }
 
 // ───────── 삭제 모드 ─────────
@@ -966,6 +1044,35 @@ const allPageSelected = computed(
 const somePageSelected = computed(
   () => pageSelectedCount.value > 0 && pageSelectedCount.value < visible.value.length
 )
+
+// ── 선택한 거래 카테고리 일괄 변경 ──
+// 삭제 모드의 선택을 그대로 쓴다(선택 모드가 하나라 헷갈리지 않게). 환불·환불 짝·저축 인출 행은
+// 짝 판정·인출 표시가 카테고리에 묶여 있어 일괄 변경에서 빼고 건수만 알린다 — 한 건씩 고치면 된다.
+const bulkCategory = ref('')
+const bulkCategoryGroups = computed(() =>
+  draftCategoryGroups.value
+    .map((g) => ({ ...g, names: g.names.filter((c) => c !== REFUND_CATEGORY) }))
+    .filter((g) => g.names.length > 0)
+)
+function onBulkCategory() {
+  const category = bulkCategory.value
+  const ids = Array.from(selectedForDelete.value)
+  if (!category || ids.length === 0) return
+  const selected = new Set(ids)
+  const rows = transactions.value.filter((t) => selected.has(t.id))
+  const targets = rows.filter((t) => !isBulkProtected(t)).map((t) => t.id)
+  const skipped = rows.length - targets.length
+  const skipNote = skipped > 0 ? ` (환불·저축 인출 ${skipped.toLocaleString('ko-KR')}건은 제외)` : ''
+  const n = updateCategoryMany(targets, category)
+  bulkCategory.value = ''
+  if (n === 0) {
+    flashMsg(`바꿀 거래가 없습니다 — 이미 '${category}'이거나 제외 대상입니다${skipNote}`, 'err')
+    return
+  }
+  selectedForDelete.value = new Set()
+  deleteMode.value = false
+  flashMsg(`${n.toLocaleString('ko-KR')}건을 '${category}'(으)로 바꿨습니다${skipNote} — 저장 버튼으로 반영하세요`)
+}
 
 function onDeleteSelected() {
   const ids = Array.from(selectedForDelete.value)
@@ -1112,10 +1219,48 @@ function onSubmitAdd() {
     note: draft.value.note
   })
   if (!tx) { addError.value = '추가에 실패했습니다'; return }
-  flashMsg(withBackupHint(`거래 추가됨 · 1건 (저장 누름 시 영구 보관)`))
-  // 폼 초기화 후 닫기 (연속 입력 시엔 다시 열 수 있도록)
-  draft.value = emptyDraft()
-  showAddForm.value = false
+  if (keepAdding.value) {
+    // 계속 입력 — 날짜·카테고리·결제수단·구분은 그대로 두고 내용·금액·메모만 비운다 (같은 날 여러 건 입력용)
+    draft.value = { ...draft.value, description: '', amount: 0, note: '' }
+  } else {
+    draft.value = emptyDraft()
+    showAddForm.value = false
+  }
+  void revealAdded(tx)
+}
+
+/** '추가 후 계속 입력' — 폼을 닫지 않는다 */
+const keepAdding = ref(false)
+
+/**
+ * 방금 추가한 거래를 보여 준다.
+ * 상단 기간·카테고리 등 전역 필터에 가리면 "추가됨"인데 표에서 보이지 않으므로, 이유를 알리고 그 달로 이동할 수 있게 한다.
+ * 표 단계 필터(검색·칩·고급)에만 가린 경우는 focusTx가 그 필터를 풀고 행을 보여 준다.
+ */
+async function revealAdded(tx: Transaction) {
+  await nextTick()
+  const base = '거래 추가됨 · 1건 (저장 누름 시 영구 보관)'
+  if (filteredAll.value.some((t) => t.id === tx.id)) {
+    flashMsg(withBackupHint(base))
+    await focusTx(tx)
+    return
+  }
+  const label = `${tx.year}년 ${tx.month}월`
+  flashMsg(`${base}\n지금 필터(기간·카테고리 등)에 가려 표에 보이지 않습니다.`, 'ok', {
+    label: `${label}로 이동`,
+    run: async () => {
+      filters.year = tx.year
+      filters.month = tx.month
+      filters.category = 'all'
+      filters.payment = 'all'
+      filters.costType = 'all'
+      filters.search = ''
+      await nextTick()
+      const t = filteredAll.value.find((x) => x.id === tx.id)
+      if (t) await focusTx(t)
+      else flashMsg('추가한 거래를 찾지 못했습니다 — 숨긴 카테고리이거나 사이드바에서 체크 해제된 가족일 수 있습니다.', 'err')
+    }
+  })
 }
 
 /**
@@ -1168,6 +1313,24 @@ function saveMetaNote(v: string) {
   if (!t) return
   if (updateTransaction(t.id, { note: v || undefined })) metaTarget.value = { ...t, note: v || undefined }
 }
+/** 서랍의 기본 정보(날짜·금액·내용) 편집 — 미러 행은 서랍에 편집칸 자체를 내지 않는다 */
+const metaCore = computed(() => {
+  const t = metaTarget.value
+  return t && !t.ieSourceId ? { date: t.date, amount: t.amount, description: t.description } : undefined
+})
+function saveMetaCore(v: { date: Date; amount: number; description: string }): { ok: boolean; text: string } {
+  const t = metaTarget.value
+  if (!t) return { ok: false, text: '거래를 찾지 못했습니다' }
+  const r = editTransactionCore(t.id, v)
+  if (!r.ok) return { ok: false, text: r.reason ?? '고치지 못했습니다' }
+  if (!r.changed) return { ok: true, text: '바뀐 내용이 없습니다' }
+  const fresh = transactions.value.find((x) => x.id === t.id)
+  if (fresh) metaTarget.value = fresh
+  // 날짜가 바뀌면 다른 달로 옮겨 필터에서 빠질 수 있다 — 표 쪽 알림이 그 사실을 알려 준다
+  flashMsg('거래를 고쳤습니다 — 저장 버튼으로 반영하세요')
+  void followEdited(t.id)
+  return { ok: true, text: '반영했습니다 (거래내역에서 저장 필요)' }
+}
 </script>
 
 <template>
@@ -1211,7 +1374,7 @@ function saveMetaNote(v: string) {
           type="button"
           :class="['btn-action', deleteMode ? 'btn-action-delete-on' : 'btn-action-delete']"
           :disabled="txCount === 0 && !deleteMode"
-          :title="deleteMode ? '삭제 모드를 끕니다 (선택은 모두 해제됩니다)' : '삭제할 거래를 선택합니다'"
+          :title="deleteMode ? '삭제 모드를 끕니다 (선택은 모두 해제됩니다)' : '삭제하거나 카테고리를 한 번에 바꿀 거래를 선택합니다'"
           @click="toggleDeleteMode"
         >
           {{ deleteMode ? '× 삭제 취소' : '삭제' }}
@@ -1228,6 +1391,21 @@ function saveMetaNote(v: string) {
         >
           선택 삭제{{ selectedForDelete.size > 0 ? ` (${selectedForDelete.size})` : '' }}
         </button>
+        <!-- 같은 선택으로 카테고리를 한 번에 바꾼다 — 고르는 즉시 적용(저장은 따로) -->
+        <select
+          v-if="deleteMode"
+          v-model="bulkCategory"
+          class="rounded-md border-slate-300 text-sm h-9"
+          :disabled="selectedForDelete.size === 0"
+          :title="selectedForDelete.size === 0 ? '카테고리를 바꿀 거래를 먼저 선택하세요' : `선택한 ${selectedForDelete.size}건의 카테고리를 바꿉니다`"
+          data-test="bulk-category"
+          @change="onBulkCategory"
+        >
+          <option value="" disabled>선택 카테고리 변경…</option>
+          <optgroup v-for="g in bulkCategoryGroups" :key="g.label" :label="g.label">
+            <option v-for="c in g.names" :key="`b-${g.label}-${c}`" :value="c">{{ catLabel(c) }}</option>
+          </optgroup>
+        </select>
         <button
           type="button"
           class="btn-action btn-action-export"
@@ -1316,7 +1494,7 @@ function saveMetaNote(v: string) {
         <input
           v-model="tableSearch"
           type="text"
-          placeholder="거래 검색 — 내용(가맹점)·카테고리·결제수단·메모·금액"
+          placeholder="거래 검색 — 내용·카테고리·결제수단·메모·금액·날짜(11-15)"
           class="search-input"
         />
         <button
@@ -1329,6 +1507,11 @@ function saveMetaNote(v: string) {
       </div>
       <span v-if="tableSearch.trim()" class="text-[11px] text-slate-500 tabular-nums">
         {{ total.toLocaleString('ko-KR') }}건 일치
+      </span>
+      <!-- 상단 필터바의 검색도 이 표에 걸려 있다 — 검색창이 둘이라 어느 쪽 때문에 줄었는지 헷갈리지 않게 표시한다 -->
+      <span v-if="filters.search.trim()" class="text-[11px] text-amber-700 whitespace-nowrap" data-test="global-search-note">
+        상단 검색 '{{ filters.search.trim() }}' 적용 중
+        <button type="button" class="underline ml-0.5" @click="filters.search = ''">지우기</button>
       </span>
 
       <div class="ml-auto flex items-center gap-1.5">
@@ -1403,7 +1586,11 @@ function saveMetaNote(v: string) {
             <span class="adv-tilde">~</span>
             <input v-model="advDateTo" type="date" class="adv-input" />
           </div>
-          <p class="adv-hint">상단 기간 필터 위에 한 번 더 적용됩니다</p>
+          <p v-if="!dateRangeOutsidePeriod" class="adv-hint">상단 기간 필터 위에 한 번 더 적용됩니다</p>
+          <p v-else class="adv-hint text-amber-700">
+            범위 일부가 상단 기간 필터 밖이라 빠집니다.
+            <button type="button" class="underline font-semibold" @click="widenPeriodToDateRange">상단 기간 넓히기</button>
+          </p>
         </div>
 
         <div class="adv-field">
@@ -1498,7 +1685,8 @@ function saveMetaNote(v: string) {
       class="mb-3 p-3 rounded-lg border border-slate-200 bg-slate-50/60"
     >
       <div class="text-xs font-semibold text-slate-700 mb-2">새 거래 추가</div>
-      <div class="grid grid-cols-1 md:grid-cols-6 gap-2 text-sm">
+      <!-- 입력칸에서 Enter = 추가 (계속 입력과 함께 쓰면 키보드만으로 여러 건을 넣을 수 있다) -->
+      <div class="grid grid-cols-1 md:grid-cols-6 gap-2 text-sm" @keydown.enter="(e) => { if ((e.target as HTMLElement).tagName === 'INPUT' && (e.target as HTMLInputElement).type !== 'checkbox') { e.preventDefault(); onSubmitAdd() } }">
         <div class="md:col-span-1">
           <label class="kpi-label">날짜</label>
           <input v-model="draft.date" type="date" class="mt-1 w-full rounded-md border-slate-300 text-sm" />
@@ -1537,9 +1725,13 @@ function saveMetaNote(v: string) {
           <label class="kpi-label">메모(선택)</label>
           <input v-model="draft.note" type="text" class="mt-1 w-full rounded-md border-slate-300 text-sm" />
         </div>
-        <div class="md:col-span-2 flex items-end gap-2">
+        <div class="md:col-span-2 flex items-end gap-2 flex-wrap">
+          <label class="flex items-center gap-1.5 text-xs text-slate-600 whitespace-nowrap" title="추가한 뒤에도 폼을 닫지 않고 날짜·카테고리·결제수단을 그대로 둡니다">
+            <input v-model="keepAdding" type="checkbox" />
+            계속 입력
+          </label>
           <button type="button" class="btn-action btn-action-add flex-1" @click="onSubmitAdd">추가</button>
-          <button type="button" class="btn-action" @click="toggleAddForm">취소</button>
+          <button type="button" class="btn-action" @click="toggleAddForm">{{ keepAdding ? '닫기' : '취소' }}</button>
         </div>
       </div>
       <div v-if="addError" class="mt-2 text-xs text-rose-600">{{ addError }}</div>
@@ -2031,6 +2223,8 @@ function saveMetaNote(v: string) {
       :note="metaTarget.note"
       note-editable
       note-saved-message="메모를 반영했습니다 (거래내역에서 저장 필요)"
+      :core="metaCore"
+      :save-core="saveMetaCore"
       @save-note="saveMetaNote"
     />
   </section>

@@ -4,6 +4,7 @@
 // 비교기·술어를 computed 안에서 쓰기만 한다. 덕분에 정렬·필터 규칙을
 // 컴포넌트를 띄우지 않고도 검증할 수 있다.
 import { REFUND_CATEGORY, type Transaction } from './types'
+import { deriveFields } from './classify'
 
 // ─────────────────────────────────────────
 // 정렬
@@ -251,4 +252,62 @@ export function inDateRange(t: Transaction, from: string, to: string): boolean {
   if (from && ymd < from) return false
   if (to && ymd > to) return false
   return true
+}
+
+// ─────────────────────────────────────────
+// 기존 거래의 날짜·금액·내용 편집
+// ─────────────────────────────────────────
+
+export interface CoreEdit { date?: Date; amount?: number; description?: string }
+export type CoreEditResult =
+  | { ok: true; list: Transaction[]; changed: boolean }
+  | { ok: false; reason: string }
+
+/**
+ * 거래 한 건의 날짜·금액·내용을 고친 새 배열을 만든다 (원본 배열은 건드리지 않는다).
+ * - 수입/지출 관리에서 넘어온 미러 행(ieSourceId)은 원본에서 다시 만들어지므로 여기서 고치지 않는다.
+ * - 금액은 크기만 바꾼다(부호 = 결제 취소 여부는 유지). 환불·환불 짝은 금액이 짝 판정의 근거라 금액을 못 바꾼다.
+ * - 날짜를 바꾸면 연·월 등 파생 필드를 다시 계산하고 날짜 순서 자리로 옮긴다.
+ * - 빈 내용은 수기 추가와 같은 '(내용 없음)'으로 둔다.
+ */
+export function applyCoreEdit(list: readonly Transaction[], id: string, edit: CoreEdit): CoreEditResult {
+  const idx = list.findIndex((t) => t.id === id)
+  if (idx === -1) return { ok: false, reason: '거래를 찾지 못했습니다' }
+  const t = list[idx]!
+  if (t.ieSourceId) return { ok: false, reason: '수입/지출 관리에서 입력한 거래는 그 화면에서 고쳐 주세요' }
+
+  const next: Transaction = { ...t }
+  let changed = false
+  let moved = false
+
+  if (edit.date !== undefined) {
+    if (!(edit.date instanceof Date) || isNaN(edit.date.getTime())) return { ok: false, reason: '날짜가 올바르지 않습니다' }
+    if (edit.date.getTime() !== t.date.getTime()) {
+      Object.assign(next, { date: edit.date, ...deriveFields(edit.date) })
+      changed = moved = true
+    }
+  }
+  if (edit.amount !== undefined) {
+    const a = Math.abs(Number(edit.amount))
+    if (!Number.isFinite(a) || a <= 0) return { ok: false, reason: '금액은 0보다 커야 합니다' }
+    if (a !== t.amount) {
+      if (t.category === REFUND_CATEGORY || t.refund === true || !!t.refundPair) {
+        return { ok: false, reason: '환불·환불 짝 거래는 금액을 바꿀 수 없습니다 (짝 판정이 금액에 묶여 있습니다)' }
+      }
+      next.amount = a
+      changed = true
+    }
+  }
+  if (edit.description !== undefined) {
+    const d = edit.description.trim() || NO_DESCRIPTION
+    if (d !== t.description) { next.description = d; changed = true }
+  }
+  if (!changed) return { ok: true, list: list as Transaction[], changed: false }
+
+  const rest = list.filter((_, i) => i !== idx)
+  if (!moved) return { ok: true, list: [...list.slice(0, idx), next, ...list.slice(idx + 1)], changed: true }
+  // 같은 날짜끼리는 기존 행 뒤에 둔다 (수기 추가와 같은 규칙)
+  let at = rest.length
+  while (at > 0 && rest[at - 1]!.date.getTime() > next.date.getTime()) at--
+  return { ok: true, list: [...rest.slice(0, at), next, ...rest.slice(at)], changed: true }
 }

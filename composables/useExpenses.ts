@@ -19,7 +19,7 @@ import { useTaxonomies } from '~/composables/useTaxonomies'
 import { useFamily } from '~/composables/useFamily'
 import { useAutoRules } from '~/composables/useAutoRules'
 import { useTxMeta } from '~/composables/useTxMeta'
-import { autoExcludeTargets, mergeUndoDelete, planRelated, type RelatedPlan } from '~/utils/txTable'
+import { applyCoreEdit, autoExcludeTargets, mergeUndoDelete, planRelated, type CoreEdit, type RelatedPlan } from '~/utils/txTable'
 import { progressCutoff, withinCutoff, cutoffSuffix, type DayCutoff } from '~/utils/periodCompare'
 import { mirroredInflowIds, signedSavingsAmount } from '~/utils/savingsWithdrawal'
 import { linkLegacyRefundPeers, negativeConventionInflowIds, reclassifyRefunds, unlinkStaleRefunds, type ReclassifyResult } from '~/utils/refund'
@@ -989,6 +989,17 @@ function updateTransactions(patches: ReadonlyMap<string, EditablePatch>): string
   return applied
 }
 
+/**
+ * 거래의 날짜·금액·내용을 고친다 (규칙은 utils/txTable.ts applyCoreEdit).
+ * 다른 편집처럼 메모리만 바꾸고 저장은 명시 저장이 맡는다. 미러 행은 거부한다.
+ */
+function editTransactionCore(id: string, edit: CoreEdit): { ok: boolean; changed: boolean; reason?: string } {
+  const r = applyCoreEdit(transactions.value, id, edit)
+  if (!r.ok) return { ok: false, changed: false, reason: r.reason }
+  if (r.changed) transactions.value = r.list
+  return { ok: true, changed: r.changed }
+}
+
 function updateByDescription(description: string, patch: EditablePatch): number {
   if (!description) return 0
   let count = 0
@@ -1952,6 +1963,7 @@ export function useExpenses() {
     isSavingsWithdrawal,
     savingsAmountOf,
     updateCategoryMany,
+    editTransactionCore,
     remapCategory,
     remapPayment,
     reapplyDescriptionRules,

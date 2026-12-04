@@ -1,9 +1,10 @@
 <script setup lang="ts">
 // 거래 상세 서랍 — 태그, 메모를 한 곳에서 편집한다.
 // 태그는 거래 id로 따로 저장되고(useTxMeta), 메모는 거래의 note 필드이므로 부모가 저장을 맡는다.
-import { computed, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { useTxMeta, normalizeTag } from '~/composables/useTxMeta'
 import { useExpenses } from '~/composables/useExpenses'
+import { formatDate } from '~/utils/format'
 
 const props = defineProps<{
   modelValue: boolean
@@ -18,6 +19,12 @@ const props = defineProps<{
    * 실제 동작에 맞는 문구를 부모가 넘긴다. 생략하면 즉시 저장으로 본다.
    */
   noteSavedMessage?: string
+  /**
+   * 날짜·금액·내용 편집 — core와 saveCore를 함께 넘긴 부모(거래내역 표)에서만 보인다.
+   * 저장 규칙(미러 행 거부·환불 금액 고정 등)은 부모가 정하고, 결과 문구를 돌려받아 서랍에 보여 준다.
+   */
+  core?: { date: Date; amount: number; description: string }
+  saveCore?: (v: { date: Date; amount: number; description: string }) => { ok: boolean; text: string }
 }>()
 const emit = defineEmits<{ (e: 'update:modelValue', v: boolean): void; (e: 'save-note', v: string): void }>()
 
@@ -27,7 +34,31 @@ const input = ref('')
 const noteText = ref('')
 const message = ref<{ kind: 'ok' | 'err'; text: string } | null>(null)
 
-watch(() => [props.modelValue, props.txId], () => { noteText.value = props.note ?? ''; input.value = ''; message.value = null }, { immediate: true })
+// 기본 정보(날짜·금액·내용) 편집 상태
+const coreDate = ref('')
+const coreAmount = ref<number | null>(0)
+const coreDesc = ref('')
+function resetCore() {
+  coreDate.value = props.core ? formatDate(props.core.date) : ''
+  coreAmount.value = props.core?.amount ?? 0
+  coreDesc.value = props.core?.description ?? ''
+}
+const coreDirty = computed(() => !!props.core && (
+  coreDate.value !== formatDate(props.core.date) ||
+  Number(coreAmount.value) !== props.core.amount ||
+  coreDesc.value.trim() !== props.core.description
+))
+function onSaveCore() {
+  if (!props.saveCore) return
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(coreDate.value)
+  if (!m) { message.value = { kind: 'err', text: '날짜를 입력하세요' }; return }
+  const r = props.saveCore({ date: new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])), amount: Number(coreAmount.value) || 0, description: coreDesc.value })
+  message.value = { kind: r.ok ? 'ok' : 'err', text: r.text }
+  // 빈 내용이 '(내용 없음)'으로 바뀌는 것처럼 저장 규칙이 값을 다듬으므로, 반영된 값으로 입력칸을 다시 맞춘다
+  if (r.ok) void nextTick(resetCore)
+}
+
+watch(() => [props.modelValue, props.txId], () => { noteText.value = props.note ?? ''; input.value = ''; message.value = null; resetCore() }, { immediate: true })
 
 const suggestions = computed(() => {
   const q = normalizeTag(input.value).toLowerCase()
@@ -75,6 +106,20 @@ function saveNote() { emit('save-note', noteText.value.trim()) ; message.value =
           </header>
 
           <div class="flex-1 overflow-y-auto px-5 py-4 space-y-6">
+            <!-- 기본 정보 — 날짜·금액·내용 고치기 -->
+            <section v-if="core && saveCore" data-test="core-edit">
+              <div class="x-label mb-1.5">기본 정보 <span class="font-medium text-slate-400">· 날짜·금액·내용 고치기</span></div>
+              <div class="grid grid-cols-2 gap-2">
+                <input v-model="coreDate" type="date" class="x-input" aria-label="날짜" />
+                <CommaInput v-model="coreAmount" class="x-input text-right tabular-nums" aria-label="금액" placeholder="금액" />
+                <input v-model="coreDesc" type="text" class="x-input col-span-2" aria-label="내용" placeholder="내용(가맹점)" @keydown.enter="coreDirty && onSaveCore()" />
+              </div>
+              <div class="flex justify-end gap-1.5 mt-2">
+                <button v-if="coreDirty" type="button" class="x-btn-sm" @click="resetCore">되돌리기</button>
+                <button type="button" class="x-btn-sm" :disabled="!coreDirty" @click="onSaveCore">기본 정보 반영</button>
+              </div>
+            </section>
+
             <!-- 태그 -->
             <section>
               <div class="x-label mb-1.5">태그 <span class="font-medium text-slate-400">· 카테고리와 별개로 묶어 보기 (예: #여행 #경조사 #환불)</span></div>
