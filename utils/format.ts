@@ -37,6 +37,20 @@ export function formatPercent(n: number, digits = 1): string {
   return `${n.toFixed(digits)}%`
 }
 
+/**
+ * 날짜 입력칸의 'YYYY-MM-DD'를 현지 자정 Date로 읽는다. 형식이 아니거나 없는 날짜(2월 30일)·
+ * 가계부에 맞지 않는 연도(1900년 전, 3000년 이후)면 null.
+ * `new Date(y, m, d)`는 0~99년을 1900년대로 바꾸므로('0099' → 1999년) 연도를 먼저 걸러야 한다.
+ */
+export function parseYmd(s: string): Date | null {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s.trim())
+  if (!m) return null
+  const y = Number(m[1]), mo = Number(m[2]), d = Number(m[3])
+  if (y < 1900 || y > 2999) return null
+  const dt = new Date(y, mo - 1, d)
+  return dt.getFullYear() === y && dt.getMonth() === mo - 1 && dt.getDate() === d ? dt : null
+}
+
 /** 로컬 타임존 기준 오늘 'YYYY-MM-DD' (toISOString은 UTC라 KST에서 하루 밀림) */
 export function todayYmd(): string {
   return formatDate(new Date())

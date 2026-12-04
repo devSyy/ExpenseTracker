@@ -10,7 +10,7 @@ import { useLocalCurrency } from '~/composables/useLocalCurrency'
 import { useFamily } from '~/composables/useFamily'
 import { useCards } from '~/composables/useCards'
 import { isLocalCurrencyTx } from '~/utils/localCurrency'
-import { formatDate, formatKRW } from '~/utils/format'
+import { formatDate, formatKRW, parseYmd } from '~/utils/format'
 import { downloadTransactionsXlsx } from '~/utils/exportTransactions'
 import { REFUND_CATEGORY, type CostType, type Transaction } from '~/utils/types'
 import { withBackupHint } from '~/utils/backupHint'
@@ -1211,6 +1211,8 @@ function onSubmitAdd() {
   addError.value = ''
   const amt = Number(draft.value.amount)
   if (!draft.value.date) { addError.value = '날짜를 입력하세요'; return }
+  // '0099-01-01'이 1999년으로 바뀌어 들어가지 않도록 연도·없는 날짜를 거른다
+  if (!parseYmd(draft.value.date)) { addError.value = '날짜가 올바르지 않습니다 (1900~2999년)'; return }
   if (!Number.isFinite(amt) || amt <= 0) { addError.value = '금액은 양수여야 합니다'; return }
   const tx = addTransaction({
     date: draft.value.date,

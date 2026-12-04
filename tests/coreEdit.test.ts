@@ -64,3 +64,21 @@ test('금액 잠금(대출 상환 분할 등)이 있으면 금액만 거부하�
   assert.equal(applyCoreEdit(list(), 'b', { amount: 1000, description: '새 내용' }, lock).ok, true)   // 금액 그대로면 통과
   assert.equal(applyCoreEdit(list(), 'a', { amount: 999 }, lock).ok, true)
 })
+
+// 날짜 입력칸 해석 — 0~99년이 1900년대로 바뀌거나 없는 날짜가 다음 달로 넘어가지 않게 거른다
+import { parseYmd } from '../utils/format.ts'
+
+test('parseYmd: 정상 날짜는 현지 자정', () => {
+  const d = parseYmd('2026-11-30')!
+  assert.equal(d.getFullYear(), 2026); assert.equal(d.getMonth(), 10); assert.equal(d.getDate(), 30)
+  assert.equal(d.getHours(), 0)
+})
+test('parseYmd: 범위 밖 연도·없는 날짜·형식 오류는 null', () => {
+  assert.equal(parseYmd('0099-01-01'), null)
+  assert.equal(parseYmd('1899-12-31'), null)
+  assert.equal(parseYmd('3000-01-01'), null)
+  assert.equal(parseYmd('2026-02-30'), null)
+  assert.equal(parseYmd('2026-13-01'), null)
+  assert.equal(parseYmd(''), null)
+  assert.equal(parseYmd('2026-1-5'), null)
+})

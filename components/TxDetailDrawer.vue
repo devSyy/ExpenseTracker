@@ -4,7 +4,7 @@
 import { computed, nextTick, ref, watch } from 'vue'
 import { useTxMeta, normalizeTag } from '~/composables/useTxMeta'
 import { useExpenses } from '~/composables/useExpenses'
-import { formatDate } from '~/utils/format'
+import { formatDate, parseYmd } from '~/utils/format'
 
 const props = defineProps<{
   modelValue: boolean
@@ -50,9 +50,9 @@ const coreDirty = computed(() => !!props.core && (
 ))
 function onSaveCore() {
   if (!props.saveCore) return
-  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(coreDate.value)
-  if (!m) { message.value = { kind: 'err', text: '날짜를 입력하세요' }; return }
-  const r = props.saveCore({ date: new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])), amount: Number(coreAmount.value) || 0, description: coreDesc.value })
+  const date = parseYmd(coreDate.value)
+  if (!date) { message.value = { kind: 'err', text: coreDate.value ? '날짜가 올바르지 않습니다 (1900~2999년)' : '날짜를 입력하세요' }; return }
+  const r = props.saveCore({ date, amount: Number(coreAmount.value) || 0, description: coreDesc.value })
   message.value = { kind: r.ok ? 'ok' : 'err', text: r.text }
   // 빈 내용이 '(내용 없음)'으로 바뀌는 것처럼 저장 규칙이 값을 다듬으므로, 반영된 값으로 입력칸을 다시 맞춘다
   if (r.ok) void nextTick(resetCore)
@@ -86,7 +86,13 @@ function toggleOneOff(on: boolean) {
   else message.value = { kind: 'err', text: '거래를 찾지 못했습니다' }
 }
 
-const close = () => emit('update:modelValue', false)
+/** 반영·저장하지 않은 입력 — 닫으면 사라지므로 닫기 전에 묻는다 */
+const noteDirty = computed(() => !!props.noteEditable && noteText.value.trim() !== (props.note ?? '').trim())
+function close() {
+  const pending = [coreDirty.value && '기본 정보', noteDirty.value && '메모'].filter(Boolean).join('·')
+  if (pending && !window.confirm(`반영하지 않은 ${pending} 수정이 있습니다. 닫으면 사라집니다. 닫을까요?`)) return
+  emit('update:modelValue', false)
+}
 function saveNote() { emit('save-note', noteText.value.trim()) ; message.value = { kind: 'ok', text: props.noteSavedMessage ?? '메모를 저장했습니다' } }
 </script>
 
@@ -151,7 +157,7 @@ function saveNote() { emit('save-note', noteText.value.trim()) ; message.value =
               <div class="x-label mb-1.5">메모</div>
               <template v-if="noteEditable">
                 <textarea v-model="noteText" rows="3" class="x-input" placeholder="거래에 대한 메모"></textarea>
-                <div class="flex justify-end mt-2"><button type="button" class="x-btn-sm" :disabled="noteText.trim() === (note ?? '').trim()" @click="saveNote">메모 저장</button></div>
+                <div class="flex justify-end mt-2"><button type="button" class="x-btn-sm" :disabled="!noteDirty" @click="saveNote">메모 저장</button></div>
               </template>
               <p v-else class="text-sm text-slate-600 whitespace-pre-line rounded-lg bg-slate-50 px-3 py-2">{{ note || '메모 없음' }}</p>
             </section>
