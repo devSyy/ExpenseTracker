@@ -19,7 +19,7 @@ import { useTaxonomies } from '~/composables/useTaxonomies'
 import { useFamily } from '~/composables/useFamily'
 import { useAutoRules } from '~/composables/useAutoRules'
 import { useTxMeta } from '~/composables/useTxMeta'
-import { autoExcludeTargets } from '~/utils/txTable'
+import { autoExcludeTargets, planRelated, type RelatedPlan } from '~/utils/txTable'
 import { progressCutoff, withinCutoff, cutoffSuffix, type DayCutoff } from '~/utils/periodCompare'
 import { mirroredInflowIds, signedSavingsAmount } from '~/utils/savingsWithdrawal'
 import { linkLegacyRefundPeers, negativeConventionInflowIds, reclassifyRefunds, unlinkStaleRefunds, type ReclassifyResult } from '~/utils/refund'
@@ -963,7 +963,8 @@ function updateTransaction(id: string, patch: EditablePatch): boolean {
   if (idx === -1) return false
   const next = transactions.value.slice()
   const { category, ...rest } = patch
-  next[idx] = { ...(category && category !== next[idx].category ? withCategory(next[idx], category) : next[idx]), ...rest }
+  // 사용자가 직접 고른 카테고리 — 내용 기반 재분류가 덮어쓰지 않도록 표시한다
+  next[idx] = { ...(category && category !== next[idx].category ? { ...withCategory(next[idx], category), categoryManual: true } : next[idx]), ...rest }
   propagateToIncomeExpense(transactions.value, next)
   transactions.value = next
   return true
@@ -1334,10 +1335,65 @@ export interface RemoveResult {
   /** 함께 지워진 수입/지출 관리 원본 항목 수 */
   removedFromIncomeExpense: number
   reason?: string
+  /**
+   * 방금 지운 거래(와 미러 원본)를 되살린다 — 삭제 직후 '되돌리기'용.
+   * 삭제 뒤에 한 다른 편집은 그대로 두고 지운 행만 다시 넣은 뒤 저장한다.
+   */
+  undo?: () => { ok: boolean; restored: number; reason?: string }
+}
+
+type IncomeExpenseItem = (typeof incomeExpenseRepo.state.value)[number]
+
+/** 지운 행을 되살린다. 순서는 삭제 전 순서를 따르고, 그 뒤에 생긴 행은 뒤에 붙인다 */
+function restoreRemoved(
+  doomed: Transaction[],
+  doomedIe: IncomeExpenseItem[],
+  ieSnapshot: IncomeExpenseItem[]
+): { ok: boolean; restored: number; reason?: string } {
+  const prevTx = transactions.value
+  const prevIe = incomeExpenseRepo.state.value
+  try {
+    // 1) 미러 원본을 먼저 되살린다 — 미러 동기화가 대시보드 행을 새로 만든다
+    if (doomedIe.length > 0) {
+      const back = new Map(doomedIe.map((e) => [e.id, e]))
+      const cur = new Map(prevIe.map((e) => [e.id, e]))
+      const ordered = ieSnapshot
+        .filter((e) => cur.has(e.id) || back.has(e.id))
+        .map((e) => cur.get(e.id) ?? back.get(e.id)!)
+      const known = new Set(ieSnapshot.map((e) => e.id))
+      incomeExpenseRepo.state.value = [...ordered, ...prevIe.filter((e) => !known.has(e.id))]
+    }
+    // 2) 대시보드 행 — 동기화가 새로 만든 미러 행은 지우기 전 행(지출 제외·태그 등 이어받은 필드 포함)으로 바꾼다
+    const byId = new Map(doomed.map((t) => [t.id, t]))
+    const now = transactions.value
+    const present = new Set(now.map((t) => t.id))
+    transactions.value = [
+      ...now.map((t) => byId.get(t.id) ?? t),
+      ...doomed.filter((t) => !present.has(t.id))
+    ].sort((a, b) => a.date.getTime() - b.date.getTime())
+
+    const saved = saveToStorage()
+    if (!saved.ok) {
+      transactions.value = prevTx
+      incomeExpenseRepo.state.value = prevIe
+      return { ok: false, restored: 0, reason: saved.reason ?? '저장에 실패했습니다.' }
+    }
+    return { ok: true, restored: doomed.length }
+  } catch (e) {
+    transactions.value = prevTx
+    incomeExpenseRepo.state.value = prevIe
+    return { ok: false, restored: 0, reason: (e as Error).message }
+  }
+}
+
+/** 지울 거래 중 수입/지출 관리에서 미러링된 거래 수 — 삭제 확인창에서 원본도 지워진다고 미리 알린다 */
+function countMirrored(ids: readonly string[]): number {
+  const set = new Set(ids)
+  return transactions.value.reduce((n, t) => n + (set.has(t.id) && t.ieSourceId ? 1 : 0), 0)
 }
 
 /**
- * 거래를 영구 삭제한다. (되돌릴 수 없다)
+ * 거래를 영구 삭제한다. 삭제 직후에만 결과의 undo()로 되살릴 수 있다 (화면을 떠나면 방법이 없다).
  *
  * 두 가지를 함께 처리한다:
  *  1) 수입/지출 관리에서 미러링된 거래(ieSourceId 보유)는 **원본 항목까지** 지운다.
@@ -1359,6 +1415,7 @@ function removeTransactions(ids: string[]): RemoveResult {
     // 1) 미러 거래의 원본부터 제거 (동기화가 되살리지 못하게 먼저)
     const ieIds = new Set(doomed.map((t) => t.ieSourceId).filter((x): x is string => Boolean(x)))
     let removedFromIncomeExpense = 0
+    const doomedIe = ieSnapshot.filter((t) => ieIds.has(t.id))
     if (ieIds.size > 0) {
       const nextIe = ieSnapshot.filter((t) => !ieIds.has(t.id))
       removedFromIncomeExpense = ieSnapshot.length - nextIe.length
@@ -1376,7 +1433,14 @@ function removeTransactions(ids: string[]): RemoveResult {
       return { ok: false, removed: 0, removedFromIncomeExpense: 0, reason: saved.reason ?? '저장에 실패했습니다.' }
     }
 
-    return { ok: true, removed: doomed.length, removedFromIncomeExpense }
+    let undone = false
+    const undo = () => {
+      if (undone) return { ok: true, restored: 0 }
+      const r = restoreRemoved(doomed, doomedIe, ieSnapshot)
+      if (r.ok) undone = true
+      return r
+    }
+    return { ok: true, removed: doomed.length, removedFromIncomeExpense, undo }
   } catch (e) {
     transactions.value = snapshot
     incomeExpenseRepo.state.value = ieSnapshot
@@ -1386,26 +1450,28 @@ function removeTransactions(ids: string[]): RemoveResult {
 
 // ── 카테고리 변경: 단건 / 관련 거래 일괄 ──
 //
-// "관련 거래"의 판정 기준은 기존과 동일하게 **내용(description) 완전 일치**다.
-// 기준을 바꾸지 않기 위해 아래 isRelated() 한 곳에만 정의하고, UI와 갱신 로직이 함께 사용한다.
+// "관련 거래"의 판정은 utils/txTable.ts의 planRelated() 한 곳에만 있고, UI(건수)와 갱신(대상)이 같은 결과를 쓴다:
+//  내용이 같고 · 같은 가족 소유이며 · 환불·환불 짝·저축 인출이 아닌 거래.
+//  (예전에는 내용만 봐서 같은 가맹점의 환불 행까지 바뀌어 환불 짝이 풀리고 지출이 이중 집계됐고,
+//   사이드바에서 체크 해제한 다른 가족의 거래까지 바뀌었다)
 // 단건/일괄은 서로 다른 함수가 아니라 scope 인자로 명시적으로 구분하며,
 // scope='single'은 오직 id로만 대상을 고르므로 내용·결제수단이 같아도 다른 행을 건드릴 수 없다.
 
-/** 두 거래가 "관련 거래"인지 — 기존 updateByDescription과 동일한 기준 */
-function isRelated(a: Transaction, b: Transaction): boolean {
-  return a.description === b.description
+/** 특정 거래의 일괄 변경 계획 (대상 id + 뺀 건수). 거래가 없으면 null */
+function relatedPlanOf(id: string): RelatedPlan | null {
+  const target = transactions.value.find((t) => t.id === id)
+  return target ? planRelated(transactions.value, target, ownerOf) : null
 }
 
 /** 특정 거래와 관련된(= 일괄 변경 대상이 되는) 거래 목록 */
 function relatedTransactions(id: string): Transaction[] {
-  const target = transactions.value.find((t) => t.id === id)
-  if (!target) return []
-  return transactions.value.filter((t) => isRelated(t, target))
+  const ids = new Set(relatedPlanOf(id)?.ids ?? [])
+  return transactions.value.filter((t) => ids.has(t.id))
 }
 
 /** 관련 거래 건수 (자기 자신 포함). 1이면 일괄 변경해도 단건과 동일하다. */
 function countRelated(id: string): number {
-  return relatedTransactions(id).length
+  return relatedPlanOf(id)?.ids.length ?? 0
 }
 
 /** 카테고리 변경 범위 */
@@ -1425,7 +1491,7 @@ export interface CategoryUpdateResult {
 /**
  * 카테고리를 지정한 범위로만 변경한다.
  * - scope 'single' : 해당 id 거래 1건만. 내용/결제수단이 같은 다른 거래는 절대 바뀌지 않는다.
- * - scope 'related': isRelated() 기준에 해당하는 모든 거래.
+ * - scope 'related': planRelated() 기준의 관련 거래 (같은 가족 · 환불·인출 제외).
  * 실패 시 상태를 원복해 UI가 잘못 갱신되지 않게 한다.
  */
 function updateCategoryScoped(id: string, category: Category, scope: UpdateScope): CategoryUpdateResult {
@@ -1439,13 +1505,13 @@ function updateCategoryScoped(id: string, category: Category, scope: UpdateScope
   if (!target) return fail('거래를 찾을 수 없습니다. 목록을 새로고침해 주세요.')
 
   const snapshot = transactions.value
+  const scopeIds = new Set(scope === 'single' ? [id] : planRelated(snapshot, target, ownerOf).ids)
   try {
     let updated = 0
     const next = snapshot.map((t) => {
-      const inScope = scope === 'single' ? t.id === id : isRelated(t, target)
-      if (!inScope || t.category === name) return t
+      if (!scopeIds.has(t.id) || t.category === name) return t
       updated++
-      return withCategory(t, name)
+      return { ...withCategory(t, name), categoryManual: true }
     })
     if (updated > 0) { propagateToIncomeExpense(snapshot, next); transactions.value = next }
     return { ok: true, scope, updated, category: name, description: target.description }
@@ -1496,7 +1562,7 @@ function updateCategoryMany(ids: readonly string[], category: Category): number 
   const next = transactions.value.map((t) => {
     if (!targets.has(t.id) || t.category === name) return t
     count++
-    return withCategory(t, name)
+    return { ...withCategory(t, name), categoryManual: true }
   })
   if (count > 0) { propagateToIncomeExpense(transactions.value, next); transactions.value = next }
   return count
@@ -1545,6 +1611,8 @@ function reapplyDescriptionRules(): number {
     // 카테고리까지 덮어쓰면 안 된다. (예전에는 대시보드 화면에 들어올 때마다 실행되어
     // "출금 내역"/"입금 내역" 거래의 카테고리를 바꿔 저장해도 '입출금'으로 되돌아갔다)
     if (t.category !== '기타') return t
+    // 사용자가 일부러 '기타'로 고른 거래는 건드리지 않는다 (거래를 추가·삭제할 때마다 규칙 카테고리로 되돌아가던 문제)
+    if (t.categoryManual) return t
     const newCat = classifyCategory(t.category, t.description)
     if (newCat !== t.category) { changed++; return withCategory(t, newCat) }
     return t
@@ -1853,6 +1921,7 @@ export function useExpenses() {
     setOneOff,
     setLocalCurrency,
     removeTransactions,
+    countMirrored,
     warnings,
     detectedColumns,
     fileName,
@@ -1877,7 +1946,7 @@ export function useExpenses() {
     mappedCategoryOf,
     applyPaymentMappingToExisting,
     applyPaymentMappings,
-    isRelated,
+    relatedPlanOf,
     relatedTransactions,
     countRelated,
     updateCategoryScoped,

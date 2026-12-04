@@ -32,7 +32,8 @@ import {
   type StatusFilter
 } from '~/utils/txTable'
 import { parseCategoryOption, withdrawOptionValue } from '~/utils/savingsWithdrawal'
-import { txTableViewRepo, VISIBLE_ROW_OPTIONS, type VisibleRows } from '~/repositories'
+import { txTableViewRepo, housingRepo, VISIBLE_ROW_OPTIONS, type VisibleRows } from '~/repositories'
+import { applyLoanSplits } from '~/utils/housingLedger'
 
 const {
   filtered,
@@ -51,10 +52,11 @@ const {
   setExcluded,
   setExcludedMany,
   removeTransactions,
-  updateByDescription,
+  countMirrored,
+  updateTransactions,
   updatePaymentMethod,
   mappedCategoryOf,
-  countRelated,
+  relatedPlanOf,
   updateCategoryScoped,
   setSavingsWithdrawal,
   isSavingsWithdrawal,
@@ -130,8 +132,11 @@ const categoryChips = computed<Array<{ name: string; count: number; tone: ChipTo
   for (const t of cardRows.value) {
     counts.set(t.category, (counts.get(t.category) ?? 0) + 1)
   }
+  // 선택된 칩은 지금 결과에 거래가 없어도(기간을 바꿨을 때 등) 0건으로 남겨 둔다 —
+  // 목록에서 사라지면 필터는 걸린 채 칩이 안 보여 "표시할 거래가 없습니다"의 이유를 알 수도, 풀 수도 없다.
+  const sel = selectedCategories.value
   return visibleCategoryNames.value
-    .filter((c) => counts.has(c))
+    .filter((c) => counts.has(c) || sel.has(c))
     .map((c) => ({ name: c, count: counts.get(c) ?? 0, tone: chipTone(c) }))
     .sort((a, b) => b.count - a.count)
 })
@@ -201,8 +206,9 @@ const advDateError = computed<string>(() =>
 const paymentChips = computed<Array<{ name: string; count: number }>>(() => {
   const counts = new Map<string, number>()
   for (const t of cardRows.value) counts.set(t.paymentMethod, (counts.get(t.paymentMethod) ?? 0) + 1)
+  // 선택된 결제수단은 0건이어도 남긴다 (카테고리 칩과 같은 이유)
   return visiblePaymentNames.value
-    .filter((p) => counts.has(p))
+    .filter((p) => counts.has(p) || advPayments.value.has(p))
     .map((p) => ({ name: p, count: counts.get(p) ?? 0 }))
     .sort((a, b) => b.count - a.count)
 })
@@ -535,10 +541,15 @@ function footBucket(t: Transaction): FootBucket | null {
   return 'expense'
 }
 
-/** 타일별 거래 목록 (호버 팝오버용) */
+/**
+ * 타일별 거래 목록 (호버 팝오버용).
+ * KPI(useExpenses.filteredAllCalc)와 같게 **주택 원리금 분할을 반영한 목록**으로 센다 — 분할한 상환 거래는
+ * 이자 행(원래 id 그대로, 지출)과 원금 행(이체, 합계 밖)으로 나뉘므로 원금이 지출 합계에 들어가지 않는다.
+ * 행 목록은 원본(분할 전) 그대로 보여 준다.
+ */
 const footItems = computed<Record<FootBucket, Transaction[]>>(() => {
   const out: Record<FootBucket, Transaction[]> = { expense: [], income: [], excluded: [], offset: [] }
-  for (const t of tableFiltered.value) {
+  for (const t of applyLoanSplits(tableFiltered.value, housingRepo.state.value.txSplits)) {
     const b = footBucket(t)
     if (b) out[b].push(t)
   }
@@ -659,6 +670,25 @@ interface PendingCategoryEdit {
   description: string
   /** 관련 거래 건수 (자기 자신 포함) */
   relatedCount: number
+  /** 관련 거래 중 지금 표(필터 결과)에 보이는 건수 — 나머지는 다른 기간·필터 밖이다 */
+  onScreenCount: number
+  /** 내용은 같지만 환불·인출이라 일괄 대상에서 뺀 건수 */
+  protectedCount: number
+  /** 내용은 같지만 다른 가족의 거래라 뺀 건수 */
+  otherOwnerCount: number
+}
+
+/** 범위 선택 UI에 쓸 관련 거래 요약. 관련 거래가 자기 자신뿐이면 null (바로 단건 적용) */
+function relatedSummary(id: string): Pick<PendingCategoryEdit, 'relatedCount' | 'onScreenCount' | 'protectedCount' | 'otherOwnerCount'> | null {
+  const plan = relatedPlanOf(id)
+  if (!plan || plan.ids.length <= 1) return null
+  const shown = new Set(tableFiltered.value.map((t) => t.id))
+  return {
+    relatedCount: plan.ids.length,
+    onScreenCount: plan.ids.filter((x) => shown.has(x)).length,
+    protectedCount: plan.protectedCount,
+    otherOwnerCount: plan.otherOwnerCount
+  }
 }
 
 const pendingCategory = ref<PendingCategoryEdit | null>(null)
@@ -714,9 +744,9 @@ function onChangeCategory(id: string, rawValue: string) {
     return
   }
 
-  const relatedCount = countRelated(id)
+  const rel = relatedSummary(id)
   // 관련 거래가 자기 자신뿐이면 선택할 범위가 없으므로 바로 단건 적용
-  if (relatedCount <= 1) {
+  if (!rel) {
     applyCategory(id, value, 'single')
     return
   }
@@ -727,7 +757,7 @@ function onChangeCategory(id: string, rawValue: string) {
     value,
     current: tx.category,
     description: tx.description,
-    relatedCount
+    ...rel
   }
 }
 
@@ -868,9 +898,9 @@ function onChangeCostType(id: string, value: string) {
   const tx = transactions.value.find((t) => t.id === id)
   if (!tx) { selectRev.value++; flashMsg('거래를 찾을 수 없습니다.'); return }
   if (value === tx.costType) { pendingCategory.value = null; selectRev.value++; return }
-  const relatedCount = countRelated(id)
-  if (relatedCount <= 1) { applyCostType(id, value, 'single'); return }
-  pendingCategory.value = { field: 'costType', id, value, current: tx.costType, description: tx.description, relatedCount }
+  const rel = relatedSummary(id)
+  if (!rel) { applyCostType(id, value, 'single'); return }
+  pendingCategory.value = { field: 'costType', id, value, current: tx.costType, description: tx.description, ...rel }
 }
 
 function applyCostType(id: string, value: CostType, scope: UpdateScope) {
@@ -882,7 +912,9 @@ function applyCostType(id: string, value: CostType, scope: UpdateScope) {
     if (updateTransaction(id, { costType: value })) flashMsg(withBackupHint(`이 거래만 변경 · ${value} (1건)`))
     return
   }
-  const n = updateByDescription(tx.description, { costType: value })
+  // 카테고리 일괄 변경과 같은 대상(같은 가족 · 환불·인출 제외)만 바꾼다
+  const ids = relatedPlanOf(id)?.ids ?? [id]
+  const n = updateTransactions(new Map(ids.map((x) => [x, { costType: value }]))).length
   flashMsg(withBackupHint(`관련 거래 일괄 변경 · '${tx.description}' ${n.toLocaleString('ko-KR')}건 → ${value}`))
 }
 
@@ -937,7 +969,12 @@ function onDeleteSelected() {
   if (ids.length === 0) return
   // 삭제는 즉시 저장된다(removeTransactions) — 그때 아직 저장하지 않은 다른 편집도 함께 저장되므로 미리 알린다
   const unsavedNote = unsavedChanges.value ? '\n\n저장하지 않은 다른 변경도 이때 함께 저장됩니다.' : ''
-  if (!window.confirm(`선택한 ${ids.length.toLocaleString('ko-KR')}건을 삭제합니다. 되돌릴 수 없습니다. 계속할까요?${unsavedNote}`)) return
+  // 수입/지출 관리에서 넘어온 거래는 그 원본까지 지워진다 — 지운 뒤가 아니라 지우기 전에 알린다
+  const mirrored = countMirrored(ids)
+  const mirrorNote = mirrored > 0
+    ? `\n\n이 중 ${mirrored.toLocaleString('ko-KR')}건은 수입/지출 관리에서 입력한 거래라 그 원본 항목도 함께 삭제됩니다.`
+    : ''
+  if (!window.confirm(`선택한 ${ids.length.toLocaleString('ko-KR')}건을 삭제합니다. 삭제 직후 알림의 '되돌리기'로만 복구할 수 있습니다. 계속할까요?${mirrorNote}${unsavedNote}`)) return
 
   const r = removeTransactions(ids)
   if (!r.ok) {
@@ -949,7 +986,17 @@ function onDeleteSelected() {
   const extra = r.removedFromIncomeExpense > 0
     ? ` (수입/지출 관리 원본 ${r.removedFromIncomeExpense.toLocaleString('ko-KR')}건 포함)`
     : ''
-  flashMsg(withBackupHint(`${r.removed.toLocaleString('ko-KR')}건을 삭제했습니다${extra}`))
+  const undo = r.undo
+  flashMsg(`${r.removed.toLocaleString('ko-KR')}건을 삭제했습니다${extra}`, 'ok', undo
+    ? {
+        label: '되돌리기',
+        run: () => {
+          const u = undo()
+          if (!u.ok) { flashMsg(`되돌리기 실패: ${u.reason ?? '알 수 없는 오류'}`, 'err'); return }
+          flashMsg(withBackupHint(`삭제한 ${u.restored.toLocaleString('ko-KR')}건을 되살렸습니다`))
+        }
+      }
+    : undefined)
 }
 
 // 필터·검색 등으로 목록에서 사라진 id는 선택에서 정리한다 (보이지 않는 행이 삭제되지 않도록)
@@ -1851,6 +1898,13 @@ function saveMetaNote(v: string) {
                   <span class="text-amber-600">→</span>
                   <span class="scope-tag scope-tag-to">{{ pendingCategory.value }}</span>
                   (으)로 변경합니다. 적용 범위를 선택해 주세요.
+                  <span class="block mt-1 text-[11px] text-amber-800/80">
+                    관련 거래 {{ pendingCategory.relatedCount.toLocaleString('ko-KR') }}건 중
+                    이 목록에 보이는 거래 {{ pendingCategory.onScreenCount.toLocaleString('ko-KR') }}건<template v-if="pendingCategory.relatedCount > pendingCategory.onScreenCount">
+                    · 다른 기간·필터 밖 {{ (pendingCategory.relatedCount - pendingCategory.onScreenCount).toLocaleString('ko-KR') }}건</template>
+                    <template v-if="pendingCategory.protectedCount > 0"> · 환불·저축 인출 {{ pendingCategory.protectedCount.toLocaleString('ko-KR') }}건은 바꾸지 않습니다</template>
+                    <template v-if="pendingCategory.otherOwnerCount > 0"> · 다른 가족의 {{ pendingCategory.otherOwnerCount.toLocaleString('ko-KR') }}건은 바꾸지 않습니다</template>
+                  </span>
                 </p>
                 <div class="flex items-center gap-2 flex-shrink-0 flex-wrap">
                   <button
@@ -1864,7 +1918,7 @@ function saveMetaNote(v: string) {
                   <button
                     type="button"
                     class="btn-action btn-action-bulk"
-                    :title="`내용이 '${pendingCategory.description}' 인 거래 ${pendingCategory.relatedCount}건을 모두 변경합니다.`"
+                    :title="`내용이 '${pendingCategory.description}' 인 이 가족의 거래 ${pendingCategory.relatedCount}건을 모두 변경합니다 (환불·저축 인출 제외).`"
                     @click="applyPending('related')"
                   >
                     관련 거래 {{ pendingCategory.relatedCount.toLocaleString('ko-KR') }}건 모두 변경

@@ -3,7 +3,7 @@
 // 반응성(ref/computed)에 의존하지 않는 함수만 둔다. 컴포넌트는 여기서 만든
 // 비교기·술어를 computed 안에서 쓰기만 한다. 덕분에 정렬·필터 규칙을
 // 컴포넌트를 띄우지 않고도 검증할 수 있다.
-import type { Transaction } from './types'
+import { REFUND_CATEGORY, type Transaction } from './types'
 
 // ─────────────────────────────────────────
 // 정렬
@@ -42,6 +42,56 @@ export function compareBy(key: SortKey, dir: SortDir): (a: Transaction, b: Trans
     }
     return a.id.localeCompare(b.id)
   }
+}
+
+// ─────────────────────────────────────────
+// 관련 거래 (카테고리·구분 일괄 변경 대상)
+// ─────────────────────────────────────────
+
+/** 내용 없이 들어온 거래의 표기 — 업로드·수기 추가가 같은 값을 쓴다. 서로 관련 거래로 묶지 않는다 */
+export const NO_DESCRIPTION = '(내용 없음)'
+
+/**
+ * 일괄 변경에서 **건드리면 안 되는** 거래인지.
+ *  - '환불' 카테고리·환불 짝(원래 결제/환불 입금): 가맹점명이 원래 결제와 같은 경우가 많다. 일괄로 카테고리가 바뀌면
+ *    환불 짝이 풀려 원래 결제와 음수 환불이 둘 다 지출로 잡힌다 (0원이어야 할 지출이 결제액의 2배가 된다).
+ *  - 저축 인출: 일부러 단건으로만 지정하는 표시다 — 일괄 경로로 카테고리가 바뀌면 표시가 풀려 납입으로 뒤집힌다.
+ */
+export function isBulkProtected(t: Transaction): boolean {
+  return t.category === REFUND_CATEGORY || t.refund === true || !!t.refundPair || t.savingsWithdrawal === true
+}
+
+export interface RelatedPlan {
+  /** 일괄 변경 대상 id (자기 자신 포함, 항상 첫 번째) */
+  ids: string[]
+  /** 내용이 같지만 환불·인출이라 뺀 건수 */
+  protectedCount: number
+  /** 내용이 같지만 다른 가족의 거래라 뺀 건수 */
+  otherOwnerCount: number
+}
+
+/**
+ * 거래 하나를 기준으로 "관련 거래"를 고른다.
+ * 기준: 내용(앞뒤 공백 무시)이 같고 · 같은 가족 소유이며 · 일괄 보호 대상(환불·인출)이 아닌 거래.
+ * 기준 거래 자체가 보호 대상이거나 내용이 비었으면 관련 거래는 자기 자신뿐이다.
+ * ownerOf는 memberId가 없는 레거시 거래를 주 멤버로 보는 규칙을 호출자가 넘긴다.
+ */
+export function planRelated(
+  list: readonly Transaction[],
+  target: Transaction,
+  ownerOf: (t: Transaction) => string | undefined
+): RelatedPlan {
+  const plan: RelatedPlan = { ids: [target.id], protectedCount: 0, otherOwnerCount: 0 }
+  const desc = (target.description ?? '').trim()
+  if (!desc || desc === NO_DESCRIPTION || isBulkProtected(target)) return plan
+  const owner = ownerOf(target)
+  for (const t of list) {
+    if (t.id === target.id || (t.description ?? '').trim() !== desc) continue
+    if (ownerOf(t) !== owner) { plan.otherOwnerCount++; continue }
+    if (isBulkProtected(t)) { plan.protectedCount++; continue }
+    plan.ids.push(t.id)
+  }
+  return plan
 }
 
 // ─────────────────────────────────────────

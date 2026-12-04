@@ -84,6 +84,29 @@ const removeSaveGuard = router.beforeEach((to, from) => {
 })
 onBeforeUnmount(() => { removeSaveGuard(); if (navToastTimer) clearTimeout(navToastTimer) })
 
+// ── 페이지를 떠날 때 자동 저장 ──
+// 위 메뉴 이동 저장은 라우터 안에서만 동작해 새로고침·탭 닫기·브라우저 종료·모바일에서 앱 전환 시에는
+// 편집이 경고 없이 사라졌다. 같은 정책("떠나는 시점 저장")을 페이지 수명 이벤트에도 건다.
+//  - beforeunload: 새로고침·탭 닫기·주소 이동 — 언로드 이벤트 중 가장 먼저 와서 IndexedDB 기록이 끝날 여유가 가장 크다
+//    (저장소는 IndexedDB 비동기 기록이다. pagehide에서 시작하면 기록이 끝나기 전에 페이지가 닫혀 유실될 수 있다)
+//  - visibilitychange(hidden): 탭 전환·모바일 백그라운드 — 모바일은 beforeunload 없이 종료되는 경우가 많다
+//  - pagehide: 위 둘이 오지 않는 브라우저 대비 (이미 저장했으면 아무것도 하지 않는다)
+// 변경이 없으면 쓰지 않는다 (빈 메모리로 저장된 데이터를 덮어쓰는 사고 방지).
+function saveOnLeave() {
+  try { if (unsavedChanges.value) saveToStorage() } catch { /* 용량 초과 등 — 떠나는 중이라 알릴 곳이 없다 */ }
+}
+function onVisibility() { if (document.visibilityState === 'hidden') saveOnLeave() }
+onMounted(() => {
+  window.addEventListener('beforeunload', saveOnLeave)
+  document.addEventListener('visibilitychange', onVisibility)
+  window.addEventListener('pagehide', saveOnLeave)
+})
+onBeforeUnmount(() => {
+  window.removeEventListener('beforeunload', saveOnLeave)
+  document.removeEventListener('visibilitychange', onVisibility)
+  window.removeEventListener('pagehide', saveOnLeave)
+})
+
 // ── 정기 거래 자동 입력 + 백업 자동화 ──
 // 앱을 열 때(그리고 탭으로 돌아올 때) 도래한 정기 거래를 만들고, 자동 백업 간격이 지났으면 폴더에 백업한다.
 const recurring = useRecurring()
