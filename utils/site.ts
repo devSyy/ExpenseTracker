@@ -27,7 +27,7 @@ export const CONTENT_UPDATED = '2026-11-27'
  * 네이버 서치어드바이저 소유 확인 값 (사이트 등록 → 소유 확인 → HTML 태그의 content 값).
  * 비어 있으면 메타 태그를 싣지 않는다. 값을 넣고 배포한 뒤 서치어드바이저에서 '소유 확인'을 누른다.
  */
-export const NAVER_SITE_VERIFICATION = ''
+export const NAVER_SITE_VERIFICATION = '6fd265ff65c2c8d91b8450a93d5bc8f96c4aff54'
 
 /** 공유 미리보기·검색 결과 썸네일용 대표 이미지 (public/og-default.png, 1200×630 PNG) */
 export const OG_IMAGE = { path: '/og-default.png', width: 1200, height: 630 }
