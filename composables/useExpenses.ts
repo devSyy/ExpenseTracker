@@ -19,7 +19,7 @@ import { useTaxonomies } from '~/composables/useTaxonomies'
 import { useFamily } from '~/composables/useFamily'
 import { useAutoRules } from '~/composables/useAutoRules'
 import { useTxMeta } from '~/composables/useTxMeta'
-import { autoExcludeTargets, planRelated, type RelatedPlan } from '~/utils/txTable'
+import { autoExcludeTargets, mergeUndoDelete, planRelated, type RelatedPlan } from '~/utils/txTable'
 import { progressCutoff, withinCutoff, cutoffSuffix, type DayCutoff } from '~/utils/periodCompare'
 import { mirroredInflowIds, signedSavingsAmount } from '~/utils/savingsWithdrawal'
 import { linkLegacyRefundPeers, negativeConventionInflowIds, reclassifyRefunds, unlinkStaleRefunds, type ReclassifyResult } from '~/utils/refund'
@@ -1348,7 +1348,9 @@ type IncomeExpenseItem = (typeof incomeExpenseRepo.state.value)[number]
 function restoreRemoved(
   doomed: Transaction[],
   doomedIe: IncomeExpenseItem[],
-  ieSnapshot: IncomeExpenseItem[]
+  ieSnapshot: IncomeExpenseItem[],
+  snapshot: Transaction[],
+  afterDelete: Transaction[]
 ): { ok: boolean; restored: number; reason?: string } {
   const prevTx = transactions.value
   const prevIe = incomeExpenseRepo.state.value
@@ -1363,14 +1365,8 @@ function restoreRemoved(
       const known = new Set(ieSnapshot.map((e) => e.id))
       incomeExpenseRepo.state.value = [...ordered, ...prevIe.filter((e) => !known.has(e.id))]
     }
-    // 2) 대시보드 행 — 동기화가 새로 만든 미러 행은 지우기 전 행(지출 제외·태그 등 이어받은 필드 포함)으로 바꾼다
-    const byId = new Map(doomed.map((t) => [t.id, t]))
-    const now = transactions.value
-    const present = new Set(now.map((t) => t.id))
-    transactions.value = [
-      ...now.map((t) => byId.get(t.id) ?? t),
-      ...doomed.filter((t) => !present.has(t.id))
-    ].sort((a, b) => a.date.getTime() - b.date.getTime())
+    // 2) 대시보드 행 — 지운 행과, 삭제 때문에 정규화로 바뀐 짝 상대(환불 짝 등)를 삭제 전 상태로 (utils/txTable.ts)
+    transactions.value = mergeUndoDelete(transactions.value, snapshot, afterDelete, new Set(doomed.map((t) => t.id)))
 
     const saved = saveToStorage()
     if (!saved.ok) {
@@ -1433,10 +1429,12 @@ function removeTransactions(ids: string[]): RemoveResult {
       return { ok: false, removed: 0, removedFromIncomeExpense: 0, reason: saved.reason ?? '저장에 실패했습니다.' }
     }
 
+    // 정규화 감시자(flush:'sync')까지 끝난 삭제 직후 목록 — 되돌릴 때 "그 뒤 손대지 않은 행"을 가리는 기준
+    const afterDelete = transactions.value
     let undone = false
     const undo = () => {
       if (undone) return { ok: true, restored: 0 }
-      const r = restoreRemoved(doomed, doomedIe, ieSnapshot)
+      const r = restoreRemoved(doomed, doomedIe, ieSnapshot, snapshot, afterDelete)
       if (r.ok) undone = true
       return r
     }

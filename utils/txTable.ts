@@ -95,6 +95,40 @@ export function planRelated(
 }
 
 // ─────────────────────────────────────────
+// 삭제 되돌리기
+// ─────────────────────────────────────────
+
+/**
+ * 삭제를 되돌린 거래 목록을 만든다.
+ *
+ * 지운 행만 다시 넣으면 안 된다 — 삭제 직후 정규화(환불 짝 정리·자동 제외 원복)가 **남은 행**까지 고쳤기 때문이다.
+ * 예: 환불 행을 지우면 원래 결제의 짝 표시가 풀리는데, 환불 행만 되살리면 원래 결제는 짝 없이 남아 지출로 잡힌다.
+ * 그래서 삭제 뒤 사용자가 손대지 않은 행(삭제 직후 객체 그대로인 행)은 삭제 전 상태로 되돌리고,
+ * 그 뒤 편집한 행은 편집 결과를 지킨다. 지운 행이 미러 동기화로 이미 다시 생겼으면 삭제 전 행으로 바꾼다.
+ *
+ * @param now         지금 목록
+ * @param before      삭제 직전 목록
+ * @param afterDelete 삭제·정규화가 끝난 직후 목록 (객체 동일성으로 "그 뒤 손대지 않음"을 판단한다)
+ * @param removedIds  지운 거래 id
+ */
+export function mergeUndoDelete(
+  now: readonly Transaction[],
+  before: readonly Transaction[],
+  afterDelete: readonly Transaction[],
+  removedIds: ReadonlySet<string>
+): Transaction[] {
+  const beforeById = new Map(before.map((t) => [t.id, t]))
+  const afterById = new Map(afterDelete.map((t) => [t.id, t]))
+  const out = now.map((t) => {
+    if (removedIds.has(t.id)) return beforeById.get(t.id) ?? t
+    return afterById.get(t.id) === t ? (beforeById.get(t.id) ?? t) : t
+  })
+  const present = new Set(now.map((t) => t.id))
+  for (const t of before) if (removedIds.has(t.id) && !present.has(t.id)) out.push(t)
+  return out.sort((a, b) => a.date.getTime() - b.date.getTime())
+}
+
+// ─────────────────────────────────────────
 // 환불 자동 제외
 // ─────────────────────────────────────────
 
