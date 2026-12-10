@@ -3,6 +3,7 @@
 // server/routes/*.xml.ts 가 이 함수를 부르고, nuxt.config.ts 가 빌드 때 정적 파일로 떨어뜨린다(prerender).
 // 네이버는 RSS로 새 글을 알아채므로 서치어드바이저에 rss.xml 도 제출한다.
 import { ARTICLES, sortedArticles } from './articles'
+import { CALCULATORS } from './calculators'
 import { CONTENT_UPDATED, PRIVACY_EFFECTIVE_DATE, SITE_NAME, SITE_URL } from './site'
 
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
@@ -24,6 +25,8 @@ export function buildSitemap(): string {
     ['/guide', CONTENT_UPDATED, '0.8'],
     ['/articles', articlesUpdated, '0.8'],
     ...sortedArticles().map((a): [string, string, string] => [`/articles/${a.slug}`, a.reviewed, '0.7']),
+    ['/calculators', newest(CALCULATORS.map((c) => c.reviewed)), '0.8'],
+    ...CALCULATORS.map((c): [string, string, string] => [`/calculators/${c.slug}`, c.reviewed, '0.8']),
     ['/privacy', PRIVACY_EFFECTIVE_DATE, '0.3'],
     ['/contact', CONTENT_UPDATED, '0.3']
   ]

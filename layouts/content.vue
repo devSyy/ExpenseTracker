@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// 공개 콘텐츠 레이아웃 — 소개('/'), 사용법, 개인정보처리방침, 문의.
+// 공개 콘텐츠 레이아웃 — 소개('/'), 사용법, 가계부 팁, 계산기, 개인정보처리방침, 문의.
 // 이 페이지들은 빌드 때 HTML로 미리 그려진다(nuxt.config.ts routeRules). 그래서 여기서는
 // 브라우저 저장소·가족·거래 같은 앱 상태를 읽지 않는다 (앱 사이드바는 layouts/default.vue).
 //
@@ -34,7 +34,8 @@ const year = new Date().getFullYear()
 const nav = [
   { to: '/', label: '소개' },
   { to: '/guide/', label: '사용법' },
-  { to: '/articles/', label: '가계부 팁' }
+  { to: '/articles/', label: '가계부 팁' },
+  { to: '/calculators/', label: '계산기' }
 ]
 </script>
 
@@ -52,8 +53,9 @@ const nav = [
             :key="n.to"
             :to="n.to"
             class="px-2 sm:px-2.5 py-1.5 rounded-md whitespace-nowrap text-slate-600 hover:bg-slate-100 hover:text-slate-900"
-            :exact-active-class="n.to === '/articles/' ? undefined : '!text-brand-700 font-semibold'"
-            :active-class="n.to === '/articles/' ? '!text-brand-700 font-semibold' : undefined"
+            :class="{ 'hidden sm:block': n.to === '/' }"
+            :exact-active-class="n.to === '/' ? '!text-brand-700 font-semibold' : undefined"
+            :active-class="n.to === '/' ? undefined : '!text-brand-700 font-semibold'"
           >{{ n.label }}</NuxtLink>
         </nav>
         <NuxtLink to="/dashboard" class="ml-auto flex-none x-btn-primary !px-3 sm:!px-4">가계부 열기</NuxtLink>
@@ -70,6 +72,7 @@ const nav = [
           <NuxtLink to="/" class="hover:text-slate-800">소개</NuxtLink>
           <NuxtLink to="/guide/" class="hover:text-slate-800">사용법</NuxtLink>
           <NuxtLink to="/articles/" class="hover:text-slate-800">가계부 팁</NuxtLink>
+          <NuxtLink to="/calculators/" class="hover:text-slate-800">계산기</NuxtLink>
           <NuxtLink to="/privacy/" class="hover:text-slate-800 font-semibold text-slate-700">개인정보처리방침</NuxtLink>
           <NuxtLink to="/contact/" class="hover:text-slate-800">문의</NuxtLink>
         </nav>

@@ -1,5 +1,6 @@
 // https://nuxt.com/docs/api/configuration/nuxt-config
 import { ARTICLES } from './utils/articles'
+import { CALCULATORS } from './utils/calculators'
 import { NAVER_SITE_VERIFICATION, OG_IMAGE, SITE_URL } from './utils/site'
 
 export default defineNuxtConfig({
@@ -8,7 +9,7 @@ export default defineNuxtConfig({
   /*
    * 렌더링 방식은 경로마다 다르다 (routeRules).
    *  - 앱 화면(대시보드·자산·설정 등): SPA(ssr:false). 데이터가 브라우저 저장소에만 있어 서버에서 그릴 것이 없다.
-   *  - 공개 콘텐츠(소개 '/', 사용법, 개인정보처리방침, 문의): 빌드 때 HTML로 미리 그린다(prerender).
+   *  - 공개 콘텐츠(소개 '/', 사용법, 개인정보처리방침, 문의, 가계부 팁, 계산기): 빌드 때 HTML로 미리 그린다(prerender).
    *    검색엔진·애드센스 심사 봇이 JS 없이도 본문을 읽게 하기 위해서다. 이 페이지들은 layouts/content.vue를 쓰고
    *    브라우저 저장소를 건드리지 않아야 한다(서버에서 그려지므로).
    */
@@ -23,13 +24,19 @@ export default defineNuxtConfig({
     '/contact': { ssr: true, prerender: true },
     '/contact/**': { ssr: true, prerender: true },
     '/articles': { ssr: true, prerender: true },
-    '/articles/**': { ssr: true, prerender: true }
+    '/articles/**': { ssr: true, prerender: true },
+    '/calculators': { ssr: true, prerender: true },
+    '/calculators/**': { ssr: true, prerender: true }
   },
   nitro: {
     prerender: {
-      // 글 본문 주소를 빠짐없이 미리 그린다 (링크 크롤링에만 기대지 않도록).
+      // 글·계산기 주소를 빠짐없이 미리 그린다 (링크 크롤링에만 기대지 않도록).
       // sitemap.xml·rss.xml 은 server/routes 가 글 목록으로 만들고, 여기서 정적 파일로 떨어진다.
-      routes: ['/articles', '/sitemap.xml', '/rss.xml', ...ARTICLES.map((a) => `/articles/${a.slug}`)]
+      routes: [
+        '/articles', '/calculators', '/sitemap.xml', '/rss.xml',
+        ...ARTICLES.map((a) => `/articles/${a.slug}`),
+        ...CALCULATORS.map((c) => `/calculators/${c.slug}`)
+      ]
     }
   },
 

@@ -2,6 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { ARTICLES } from '../utils/articles.ts'
+import { CALCULATORS } from '../utils/calculators.ts'
 import { isContentPath } from '../utils/site.ts'
 import { buildRss, buildSitemap } from '../utils/feeds.ts'
 
@@ -25,7 +26,8 @@ test('sitemap.xml: 공개 페이지는 모두 끝 슬래시 주소, 앱 화면�
     assert.ok(sitemap.includes(`<loc>https://myledger.kr${p}</loc>`), `sitemap에 ${p} 없음`)
   }
   assert.ok(!sitemap.includes('/dashboard'))
-  assert.equal((sitemap.match(/<url>/g) || []).length, 5 + ARTICLES.length)
+  // 고정 페이지 5개 + 글 + 계산기 목록 1개 + 계산기 (tests/calculators.test.ts)
+  assert.equal((sitemap.match(/<url>/g) || []).length, 5 + ARTICLES.length + 1 + CALCULATORS.length)
 })
 
 test('rss.xml: 모든 글이 최신순으로 실리고 XML 특수문자가 이스케이프된다', () => {

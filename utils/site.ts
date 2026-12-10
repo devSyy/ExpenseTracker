@@ -36,9 +36,9 @@ export const OG_IMAGE = { path: '/og-default.png', width: 1200, height: 630 }
  * 공개 콘텐츠 경로 (layouts/content.vue). nuxt.config.ts 의 routeRules(prerender)와 public/sitemap.xml 도 같이 맞춘다.
  * 이 경로들에서만 광고 스크립트를 불러온다.
  */
-export const CONTENT_PATHS = ['/', '/guide', '/privacy', '/contact', '/articles'] as const
+export const CONTENT_PATHS = ['/', '/guide', '/privacy', '/contact', '/articles', '/calculators'] as const
 
 export function isContentPath(path: string): boolean {
   const p = path.replace(/\/+$/, '') || '/'
-  return (CONTENT_PATHS as readonly string[]).includes(p) || p.startsWith('/articles/')
+  return (CONTENT_PATHS as readonly string[]).includes(p) || p.startsWith('/articles/') || p.startsWith('/calculators/')
 }

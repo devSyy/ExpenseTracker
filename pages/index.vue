@@ -10,6 +10,7 @@ import { onMounted } from 'vue'
 import { APP_USER_KEY, SITE_URL } from '~/utils/site'
 import { storage } from '~/utils/storage'
 import { sortedArticles } from '~/utils/articles'
+import { CALCULATORS } from '~/utils/calculators'
 
 definePageMeta({ layout: 'content' })
 
@@ -211,6 +212,23 @@ const faqs = [
             <div class="text-xs font-semibold text-brand-700">{{ a.category }}</div>
             <h3 class="mt-1 font-bold text-slate-900 leading-snug">{{ a.title }}</h3>
             <p class="mt-2 text-sm text-slate-600 leading-relaxed line-clamp-2">{{ a.description }}</p>
+          </NuxtLink>
+        </li>
+      </ul>
+    </section>
+
+    <!-- 공개 계산기 (utils/calculators.ts) -->
+    <section class="lp-wrap pb-12">
+      <div class="flex items-end justify-between gap-3">
+        <h2 class="lp-h2">바로 쓰는 계산기</h2>
+        <NuxtLink to="/calculators/" class="text-sm font-semibold text-brand-700 hover:underline">전체 보기 →</NuxtLink>
+      </div>
+      <p class="mt-2 text-slate-600">가계부 데이터 없이도 숫자 몇 개만 넣으면 바로 계산합니다.</p>
+      <ul class="mt-6 grid gap-4 md:grid-cols-2">
+        <li v-for="c in CALCULATORS" :key="c.slug">
+          <NuxtLink :to="`/calculators/${c.slug}/`" class="lp-card block h-full hover:border-brand-300">
+            <h3 class="font-bold text-slate-900 leading-snug">{{ c.name }}</h3>
+            <p class="mt-2 text-sm text-slate-600 leading-relaxed">{{ c.description }}</p>
           </NuxtLink>
         </li>
       </ul>
