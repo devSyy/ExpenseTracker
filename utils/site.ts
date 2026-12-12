@@ -41,6 +41,18 @@ export const OG_IMAGE = { path: '/og-default.png', width: 1200, height: 630 }
  */
 export const CONTENT_PATHS = ['/', '/guide', '/about', '/privacy', '/contact', '/articles', '/calculators'] as const
 
+/**
+ * 공개 콘텐츠 중 광고를 싣지 않는 경로 — 본문이 짧은 안내·정책 페이지.
+ * '콘텐츠보다 광고가 많은 화면'으로 보일 여지를 없앤다.
+ */
+export const NO_AD_PATHS = ['/about', '/privacy', '/contact'] as const
+
+/** 이 경로에 광고 스크립트를 실어도 되는지 (공개 콘텐츠이면서 NO_AD_PATHS가 아닌 곳) */
+export function adsAllowed(path: string): boolean {
+  const p = path.replace(/\/+$/, '') || '/'
+  return isContentPath(p) && !(NO_AD_PATHS as readonly string[]).includes(p)
+}
+
 export function isContentPath(path: string): boolean {
   const p = path.replace(/\/+$/, '') || '/'
   return (CONTENT_PATHS as readonly string[]).includes(p) || p.startsWith('/articles/') || p.startsWith('/calculators/')

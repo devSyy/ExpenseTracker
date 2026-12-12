@@ -3,21 +3,25 @@
 // 이 페이지들은 빌드 때 HTML로 미리 그려진다(nuxt.config.ts routeRules). 그래서 여기서는
 // 브라우저 저장소·가족·거래 같은 앱 상태를 읽지 않는다 (앱 사이드바는 layouts/default.vue).
 //
-// 광고(AdSense)는 이 레이아웃에서만 불러온다. 앱 화면은 방문자 데이터가 없으면 빈 화면이라
+// 광고(AdSense)는 이 레이아웃에서만 불러온다(운영자 소개·개인정보처리방침·문의는 제외, utils/site.ts NO_AD_PATHS). 앱 화면은 방문자 데이터가 없으면 빈 화면이라
 // 광고가 붙으면 '게시자 콘텐츠가 없는 화면' 정책에 걸린다. 한 번 불러온 광고 스크립트는 SPA 이동으로는
 // 내려가지 않으므로, 여기서 앱 화면으로 갈 때는 페이지를 새로 불러 스크립트 없이 시작하게 한다.
-import { ADSENSE_CLIENT, SITE_NAME, SITE_URL, isContentPath } from '~/utils/site'
+import { ADSENSE_CLIENT, SITE_NAME, SITE_URL, adsAllowed, isContentPath } from '~/utils/site'
 
+const route = useRoute()
 useHead({
+  // nuxt.config.ts 의 기본값(noindex)을 공개 콘텐츠 페이지에서만 덮어쓴다
+  meta: [{ name: 'robots', content: 'index, follow' }],
   // 새 글 알림용 RSS (server/routes/rss.xml.ts) — 네이버 서치어드바이저에도 제출한다
   link: [{ rel: 'alternate', type: 'application/rss+xml', title: `${SITE_NAME} · 가계부 팁`, href: `${SITE_URL}/rss.xml` }],
-  script: [
-    {
-      src: `https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=${ADSENSE_CLIENT}`,
-      async: true,
-      crossorigin: 'anonymous'
-    }
-  ]
+  // 본문이 짧은 안내·정책 페이지(utils/site.ts NO_AD_PATHS)에는 광고 스크립트를 싣지 않는다
+  script: computed(() => adsAllowed(route.path)
+    ? [{
+        src: `https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=${ADSENSE_CLIENT}`,
+        async: true,
+        crossorigin: 'anonymous'
+      }]
+    : [])
 })
 
 if (import.meta.client) {

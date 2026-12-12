@@ -92,6 +92,9 @@ gtag('config', 'G-MV0LGVBHMB');`
       meta: [
         { charset: 'utf-8' },
         { name: 'viewport', content: 'width=device-width, initial-scale=1' },
+        // 기본은 색인 제외. 앱 화면(SPA)의 정적 HTML은 본문이 비어 있어, 스크립트를 실행하지 않는 크롤러에겐
+        // '내용 없는 중복 페이지'로 보인다. 공개 콘텐츠 페이지만 layouts/content.vue 에서 index 로 덮어쓴다.
+        { name: 'robots', content: 'noindex, follow' },
         { name: 'description', content: '엑셀을 올리면 지출을 자동 분류하고 카드 소득공제·대출·자산까지 관리하는 무료 가계부. 데이터는 내 브라우저에만 저장됩니다.' },
         // 공유 미리보기(카카오톡·SNS). 이 앱은 SPA라 스크립트를 실행하지 않는 크롤러는 이 정적 값만 본다.
         { property: 'og:type', content: 'website' },

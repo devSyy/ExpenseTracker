@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { ARTICLES } from '../utils/articles.ts'
 import { CALCULATORS } from '../utils/calculators.ts'
-import { isContentPath } from '../utils/site.ts'
+import { adsAllowed, isContentPath } from '../utils/site.ts'
 import { buildRss, buildSitemap } from '../utils/feeds.ts'
 
 const sitemap = buildSitemap()
@@ -72,4 +72,26 @@ test('글 주소는 공개 콘텐츠 경로로 취급된다 (광고·레이아�
 test('운영자 소개 페이지는 공개 콘텐츠 경로다 (광고·레이아웃 판정)', () => {
   assert.equal(isContentPath('/about'), true)
   assert.equal(isContentPath('/about/'), true)
+})
+
+test('광고는 본문이 충분한 공개 콘텐츠에만 싣는다 (안내·정책 페이지와 앱 화면 제외)', () => {
+  for (const p of ['/', '/guide/', '/articles/', `/articles/${ARTICLES[0].slug}/`, '/calculators/', `/calculators/${CALCULATORS[0].slug}/`]) {
+    assert.equal(adsAllowed(p), true, p)
+  }
+  for (const p of ['/about/', '/privacy', '/contact/', '/dashboard', '/cards']) assert.equal(adsAllowed(p), false, p)
+})
+
+test('참고 자료는 https 주소이고 글 안에서 겹치지 않는다', () => {
+  for (const a of ARTICLES) {
+    const urls = (a.sources ?? []).map((s) => s.url)
+    for (const u of urls) assert.match(u, /^https:\/\//, `${a.slug}: ${u}`)
+    assert.equal(new Set(urls).size, urls.length, `${a.slug} 참고 자료 중복`)
+  }
+})
+
+test('기본 robots 는 noindex 이고, 공개 콘텐츠 레이아웃만 index 로 덮어쓴다', () => {
+  const config = readFileSync(new URL('../nuxt.config.ts', import.meta.url), 'utf8')
+  const layout = readFileSync(new URL('../layouts/content.vue', import.meta.url), 'utf8')
+  assert.match(config, /name: 'robots', content: 'noindex, follow'/)
+  assert.match(layout, /name: 'robots', content: 'index, follow'/)
 })

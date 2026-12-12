@@ -27,7 +27,23 @@ export interface Article {
   body: string
   /** 본문 끝에 보여 줄 앱 기능 바로가기 */
   cta?: { to: string; label: string }
+  /**
+   * 참고 자료 — 세법·금융 제도를 다룬 글은 근거가 되는 공식 자료(법령·국세청·금융당국)를 단다.
+   * 바뀌기 쉬운 하위 페이지보다 오래 유지되는 주소를 쓴다.
+   */
+  sources?: { label: string; url: string }[]
 }
+
+const LAW = (path: string) => `https://www.law.go.kr/법령/${path}`
+const SRC = {
+  cardLaw: { label: '국가법령정보센터 — 조세특례제한법 제126조의2(신용카드 등 사용금액에 대한 소득공제)', url: LAW('조세특례제한법/제126조의2') },
+  hometax: { label: '국세청 홈택스 — 연말정산 간소화 서비스', url: 'https://www.hometax.go.kr' },
+  nts: { label: '국세청 — 연말정산 안내', url: 'https://www.nts.go.kr' },
+  dependentLaw: { label: '국가법령정보센터 — 소득세법 제50조(기본공제)', url: LAW('소득세법/제50조') },
+  mortgageInterestLaw: { label: '국가법령정보센터 — 소득세법 제52조(특별소득공제: 장기주택저당차입금 이자상환액)', url: LAW('소득세법/제52조') },
+  fine: { label: '금융감독원 파인 — 금융상품 비교·금융 소비자 정보', url: 'https://fine.fss.or.kr' },
+  kfb: { label: '은행연합회 소비자포털 — 대출 금리·중도상환수수료 비교 공시', url: 'https://portal.kfb.or.kr' }
+} as const
 
 export const ARTICLES: Article[] = [
   {
@@ -39,6 +55,7 @@ export const ARTICLES: Article[] = [
     reviewed: '2026-11-27',
     minutes: 6,
     cta: { to: '/cards?tab=deduction', label: '내 카드 사용액으로 소득공제 추정해 보기' },
+    sources: [SRC.cardLaw, SRC.nts, SRC.hometax],
     summary: [
       '카드 소득공제는 총급여의 25%(문턱)를 넘게 쓴 금액에만 적용됩니다.',
       '문턱은 공제율이 낮은 신용카드(15%) 사용분부터 차감되고, 체크카드·현금영수증은 30%입니다.',
@@ -106,6 +123,7 @@ export const ARTICLES: Article[] = [
     reviewed: '2026-11-27',
     minutes: 6,
     cta: { to: '/cards?tab=deduction', label: '구성원별 공제 한도·초과분 확인하기' },
+    sources: [SRC.cardLaw, SRC.dependentLaw, SRC.hometax],
     summary: [
       '맞벌이 배우자의 카드 사용액은 내 공제에 합칠 수 없어, 누구 명의로 썼는지가 결과를 바꿉니다.',
       '소득이 적은 쪽은 문턱이 낮고, 많은 쪽은 세율이 높습니다 — 정답은 두 사람의 숫자로 비교해야 나옵니다.',
@@ -225,6 +243,7 @@ export const ARTICLES: Article[] = [
     reviewed: '2026-11-27',
     minutes: 6,
     cta: { to: '/housing', label: '내 대출로 중도상환 효과 계산하기' },
+    sources: [SRC.kfb, SRC.fine, SRC.mortgageInterestLaw],
     summary: [
       '대출 금리가 세후 예금 금리보다 높다면 단순 수익률로는 중도상환이 유리합니다.',
       '같은 금액을 갚아도 기간을 줄이는 방식이 월 상환액을 줄이는 방식보다 이자를 두 배 가까이 더 아낍니다.',
