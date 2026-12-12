@@ -30,7 +30,7 @@ export const CALCULATORS: Calculator[] = [
     description: '대출금·금리·기간을 넣으면 상환 방식별 월 상환액과 총이자, 연도별 잔액을 바로 계산합니다.',
     published: '2026-12-10',
     reviewed: '2026-12-10',
-    relatedArticles: ['loan-repayment-methods', 'card-installment-fee', 'mortgage-prepayment'],
+    relatedArticles: ['loan-repayment-methods', 'jeonse-vs-monthly-rent', 'card-installment-fee', 'mortgage-prepayment'],
     appLink: { to: '/loans', label: '내 대출을 등록하고 상환 일정 관리하기' }
   },
   {
@@ -60,7 +60,7 @@ export const CALCULATORS: Calculator[] = [
     description: '목표 금액과 기간, 금리를 넣으면 매달 모아야 할 금액과 지금 속도로 도달하는 시점을 계산합니다.',
     published: '2026-12-10',
     reviewed: '2026-12-10',
-    relatedArticles: ['emergency-fund', 'installment-savings-interest', 'monthly-closing-routine'],
+    relatedArticles: ['emergency-fund', 'installment-savings-interest', 'car-cost-per-month'],
     appLink: { to: '/savings-goals', label: '저축 목표를 등록하고 진행률 확인하기' }
   }
 ]
