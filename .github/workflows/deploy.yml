@@ -1,25 +1,60 @@
 name: Deploy
 
+# master 푸시 → 품질 게이트(ci.yml) 통과 → 정적 빌드 → GitHub Pages 배포 (https://myledger.kr/)
+# 최초 1회: GitHub Settings → Pages → Source 를 "GitHub Actions" 로 바꾼다.
+# 커스텀 도메인은 public/CNAME 이 결과물에 들어가므로 그대로 유지된다.
 on:
   push:
     branches: [master]
+  workflow_dispatch: # Actions 탭에서 수동 재배포
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+# 배포가 겹치면 진행 중인 배포는 끝까지 두고, 뒤에 온 것만 기다리게 한다
+concurrency:
+  group: pages
+  cancel-in-progress: false
 
 jobs:
-  # 테스트·타입 검사·빌드가 통과해야 배포한다 (ci.yml)
+  # 테스트·타입 검사·빌드·동기화 API 테스트가 모두 통과해야 배포한다
   ci:
     uses: ./.github/workflows/ci.yml
 
-  deploy:
+  build:
+    name: GitHub Pages 정적 빌드
     needs: ci
-    runs-on: self-hosted
-
+    runs-on: ubuntu-latest
+    env:
+      NUXT_APP_BASE_URL: /
+      NITRO_PRESET: github-pages # .nojekyll · 404.html 생성
+      NUXT_PUBLIC_SYNC_API: https://expense-sync.devsyy7.workers.dev
     steps:
       - uses: actions/checkout@v4
-
-      - name: Docker 이미지 빌드
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: npm run generate
+      - name: 결과물 점검
         run: |
-          docker build -t expense-tracker:latest .
+          for f in index.html 404.html .nojekyll CNAME ads.txt sitemap.xml; do
+            test -e ".output/public/$f" || { echo "::error::$f 없음"; exit 1; }
+          done
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: .output/public
 
-      - name: 서비스 재시작
-        run: |
-          docker compose -f /srv/expenseTracker/docker-compose.yml up -d --force-recreate
+  deploy:
+    name: GitHub Pages 배포
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
