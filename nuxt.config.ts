@@ -21,6 +21,8 @@ export default defineNuxtConfig({
     '/guide/**': { ssr: true, prerender: true },
     '/privacy': { ssr: true, prerender: true },
     '/privacy/**': { ssr: true, prerender: true },
+    '/about': { ssr: true, prerender: true },
+    '/about/**': { ssr: true, prerender: true },
     '/contact': { ssr: true, prerender: true },
     '/contact/**': { ssr: true, prerender: true },
     '/articles': { ssr: true, prerender: true },

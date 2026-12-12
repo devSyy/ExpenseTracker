@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// 공개 콘텐츠 레이아웃 — 소개('/'), 사용법, 가계부 팁, 계산기, 개인정보처리방침, 문의.
+// 공개 콘텐츠 레이아웃 — 소개('/'), 사용법, 가계부 팁, 계산기, 운영자 소개, 개인정보처리방침, 문의.
 // 이 페이지들은 빌드 때 HTML로 미리 그려진다(nuxt.config.ts routeRules). 그래서 여기서는
 // 브라우저 저장소·가족·거래 같은 앱 상태를 읽지 않는다 (앱 사이드바는 layouts/default.vue).
 //
@@ -73,6 +73,7 @@ const nav = [
           <NuxtLink to="/guide/" class="hover:text-slate-800">사용법</NuxtLink>
           <NuxtLink to="/articles/" class="hover:text-slate-800">가계부 팁</NuxtLink>
           <NuxtLink to="/calculators/" class="hover:text-slate-800">계산기</NuxtLink>
+          <NuxtLink to="/about/" class="hover:text-slate-800">운영자 소개</NuxtLink>
           <NuxtLink to="/privacy/" class="hover:text-slate-800 font-semibold text-slate-700">개인정보처리방침</NuxtLink>
           <NuxtLink to="/contact/" class="hover:text-slate-800">문의</NuxtLink>
         </nav>

@@ -22,12 +22,12 @@ test('모든 글이 sitemap.xml 에 있다', () => {
 })
 
 test('sitemap.xml: 공개 페이지는 모두 끝 슬래시 주소, 앱 화면은 없다', () => {
-  for (const p of ['/', '/guide/', '/articles/', '/privacy/', '/contact/']) {
+  for (const p of ['/', '/guide/', '/articles/', '/about/', '/privacy/', '/contact/']) {
     assert.ok(sitemap.includes(`<loc>https://myledger.kr${p}</loc>`), `sitemap에 ${p} 없음`)
   }
   assert.ok(!sitemap.includes('/dashboard'))
-  // 고정 페이지 5개 + 글 + 계산기 목록 1개 + 계산기 (tests/calculators.test.ts)
-  assert.equal((sitemap.match(/<url>/g) || []).length, 5 + ARTICLES.length + 1 + CALCULATORS.length)
+  // 고정 페이지 6개(소개·사용법·글 목록·운영자 소개·개인정보·문의) + 글 + 계산기 목록 1개 + 계산기 (tests/calculators.test.ts)
+  assert.equal((sitemap.match(/<url>/g) || []).length, 6 + ARTICLES.length + 1 + CALCULATORS.length)
 })
 
 test('rss.xml: 모든 글이 최신순으로 실리고 XML 특수문자가 이스케이프된다', () => {
@@ -52,7 +52,7 @@ test('글 필수 정보: 날짜 형식·요약 길이·본문 분량', () => {
 })
 
 test('공개 페이지 설명문(meta description)은 80자 이내다 (네이버 권장)', () => {
-  const files = ['../pages/index.vue', '../pages/guide.vue', '../pages/privacy.vue', '../pages/contact.vue', '../pages/articles/index.vue', '../nuxt.config.ts']
+  const files = ['../pages/index.vue', '../pages/guide.vue', '../pages/about.vue', '../pages/privacy.vue', '../pages/contact.vue', '../pages/articles/index.vue', '../nuxt.config.ts']
   for (const f of files) {
     const src = readFileSync(new URL(f, import.meta.url), 'utf8')
     const m = src.match(/(?:const (?:GUIDE_)?DESC = |name: 'description', content: )'([^']+)'/)
@@ -67,4 +67,9 @@ test('글 주소는 공개 콘텐츠 경로로 취급된다 (광고·레이아�
   assert.equal(isContentPath(`/articles/${ARTICLES[0].slug}/`), true)
   assert.equal(isContentPath('/dashboard'), false)
   assert.equal(isContentPath('/cards'), false)
+})
+
+test('운영자 소개 페이지는 공개 콘텐츠 경로다 (광고·레이아웃 판정)', () => {
+  assert.equal(isContentPath('/about'), true)
+  assert.equal(isContentPath('/about/'), true)
 })

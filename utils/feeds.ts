@@ -4,7 +4,7 @@
 // 네이버는 RSS로 새 글을 알아채므로 서치어드바이저에 rss.xml 도 제출한다.
 import { ARTICLES, sortedArticles } from './articles'
 import { CALCULATORS } from './calculators'
-import { CONTENT_UPDATED, PRIVACY_EFFECTIVE_DATE, SITE_NAME, SITE_URL } from './site'
+import { ABOUT_UPDATED, CONTENT_UPDATED, PRIVACY_EFFECTIVE_DATE, SITE_NAME, SITE_URL } from './site'
 
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 
@@ -27,6 +27,7 @@ export function buildSitemap(): string {
     ...sortedArticles().map((a): [string, string, string] => [`/articles/${a.slug}`, a.reviewed, '0.7']),
     ['/calculators', newest(CALCULATORS.map((c) => c.reviewed)), '0.8'],
     ...CALCULATORS.map((c): [string, string, string] => [`/calculators/${c.slug}`, c.reviewed, '0.8']),
+    ['/about', ABOUT_UPDATED, '0.5'],
     ['/privacy', PRIVACY_EFFECTIVE_DATE, '0.3'],
     ['/contact', CONTENT_UPDATED, '0.3']
   ]
