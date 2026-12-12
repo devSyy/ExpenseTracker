@@ -30,7 +30,7 @@ export const CALCULATORS: Calculator[] = [
     description: '대출금·금리·기간을 넣으면 상환 방식별 월 상환액과 총이자, 연도별 잔액을 바로 계산합니다.',
     published: '2026-12-10',
     reviewed: '2026-12-10',
-    relatedArticles: ['loan-repayment-methods', 'mortgage-prepayment'],
+    relatedArticles: ['loan-repayment-methods', 'card-installment-fee', 'mortgage-prepayment'],
     appLink: { to: '/loans', label: '내 대출을 등록하고 상환 일정 관리하기' }
   },
   {
@@ -50,7 +50,7 @@ export const CALCULATORS: Calculator[] = [
     description: '총급여와 결제수단별 사용액을 넣으면 신용카드 등 소득공제액과 예상 절세액을 계산합니다.',
     published: '2026-12-10',
     reviewed: '2026-12-10',
-    relatedArticles: ['card-deduction-basics', 'dual-income-card-deduction'],
+    relatedArticles: ['december-year-end-tax-check', 'card-deduction-basics', 'dual-income-card-deduction'],
     appLink: { to: '/cards?tab=deduction', label: '내 카드 내역으로 공제액 자동 추정하기' }
   },
   {
