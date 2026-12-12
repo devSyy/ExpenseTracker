@@ -50,7 +50,7 @@ export const CALCULATORS: Calculator[] = [
     description: '총급여와 결제수단별 사용액을 넣으면 신용카드 등 소득공제액과 예상 절세액을 계산합니다.',
     published: '2026-12-10',
     reviewed: '2026-12-10',
-    relatedArticles: ['december-year-end-tax-check', 'card-deduction-basics', 'dual-income-card-deduction'],
+    relatedArticles: ['december-year-end-tax-check', 'year-end-tax-refund-or-payment', 'card-deduction-basics', 'dual-income-card-deduction'],
     appLink: { to: '/cards?tab=deduction', label: '내 카드 내역으로 공제액 자동 추정하기' }
   },
   {
@@ -60,7 +60,7 @@ export const CALCULATORS: Calculator[] = [
     description: '목표 금액과 기간, 금리를 넣으면 매달 모아야 할 금액과 지금 속도로 도달하는 시점을 계산합니다.',
     published: '2026-12-10',
     reviewed: '2026-12-10',
-    relatedArticles: ['emergency-fund', 'installment-savings-interest', 'car-cost-per-month'],
+    relatedArticles: ['emergency-fund', 'budget-50-30-20', 'annual-irregular-expenses', 'installment-savings-interest'],
     appLink: { to: '/savings-goals', label: '저축 목표를 등록하고 진행률 확인하기' }
   }
 ]
