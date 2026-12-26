@@ -33,10 +33,12 @@ export interface TxTableView {
   sortDir: SortDir
   /** 페이지당 행 수 */
   pageSize: PageSize
+  /** 휴대폰 폭에서 표 대신 두 줄 목록으로 볼지. 값이 없으면(구버전) 목록 */
+  mobileList: boolean
 }
 
 function defaultTxTableView(): TxTableView {
-  return { columnsVersion: COLUMNS_VERSION, columns: [...ALL_COLUMN_KEYS], visibleRows: 10, sortKey: 'date', sortDir: 'desc', pageSize: 20 }
+  return { columnsVersion: COLUMNS_VERSION, columns: [...ALL_COLUMN_KEYS], visibleRows: 10, sortKey: 'date', sortDir: 'desc', pageSize: 20, mobileList: true }
 }
 
 /** 저장값 정규화 — 구버전(필드 없음)·잘못된 값은 기본값으로 */
@@ -48,7 +50,7 @@ export function normalizeTxTableView(raw: unknown): TxTableView | null {
   const sortKey: SortKey = SORT_KEYS.includes(r.sortKey as SortKey) ? (r.sortKey as SortKey) : d.sortKey
   const sortDir: SortDir = r.sortDir === 'asc' || r.sortDir === 'desc' ? r.sortDir : d.sortDir
   const pageSize: PageSize = PAGE_SIZE_OPTIONS.includes(r.pageSize as PageSize) ? (r.pageSize as PageSize) : d.pageSize
-  const rest = { columnsVersion: COLUMNS_VERSION, visibleRows, sortKey, sortDir, pageSize }
+  const rest = { columnsVersion: COLUMNS_VERSION, visibleRows, sortKey, sortDir, pageSize, mobileList: r.mobileList !== false }
   if (!Array.isArray(r.columns)) return { columns: d.columns, ...rest }
   // 저장된 값에 모르는 키가 섞여 있어도(구버전/수동 편집) 알려진 키만 남긴다
   const known = new Set<string>(ALL_COLUMN_KEYS)

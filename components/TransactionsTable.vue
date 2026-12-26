@@ -10,6 +10,7 @@ import { useLocalCurrency } from '~/composables/useLocalCurrency'
 import { useFamily } from '~/composables/useFamily'
 import { useTxMeta } from '~/composables/useTxMeta'
 import { useCards } from '~/composables/useCards'
+import { isRowClick } from '~/composables/useOpenTx'
 import { isLocalCurrencyTx } from '~/utils/localCurrency'
 import { formatDate, formatKRW, parseInputDate } from '~/utils/format'
 import { downloadTransactionsXlsx } from '~/utils/exportTransactions'
@@ -446,6 +447,43 @@ onMounted(() => {
   measureTableRows()
 })
 onBeforeUnmount(() => rowObserver?.disconnect())
+
+// ── 휴대폰 목록 보기 ──
+// 표는 최소 폭이 880px라 휴대폰에서는 옆으로 밀어야 금액이 보인다. 640px 이하에서는 같은 거래를 두 줄 목록으로 그린다.
+// 정렬·필터·페이지·선택·편집 함수는 표와 같은 것을 쓴다. '표로 보기'로 되돌릴 수 있고 고른 값은 보기 설정에 저장된다.
+const isNarrow = ref(false)
+let narrowQuery: MediaQueryList | null = null
+const syncNarrow = () => { isNarrow.value = narrowQuery?.matches === true }
+onMounted(() => {
+  narrowQuery = window.matchMedia('(max-width: 640px)')
+  narrowQuery.addEventListener('change', syncNarrow)
+  syncNarrow()
+})
+onBeforeUnmount(() => narrowQuery?.removeEventListener('change', syncNarrow))
+const listMode = computed(() => isNarrow.value && txTableViewRepo.state.value.mobileList)
+function toggleMobileList() {
+  txTableViewRepo.state.value = { ...txTableViewRepo.state.value, mobileList: !txTableViewRepo.state.value.mobileList }
+}
+/** 목록에서 펼친 거래 — 결제수단·구분·지출 제외는 펼쳤을 때만 보인다 */
+const openRowId = ref<string | null>(null)
+function toggleRow(e: Event, id: string) {
+  if (isRowClick(e)) openRowId.value = openRowId.value === id ? null : id
+}
+/** 목록 보기의 정렬 선택 — 표 머리글이 없으므로 select로 고른다 */
+const sortChoice = computed<string>({
+  get: () => `${sortKey.value}:${sortDir.value}`,
+  set: (v) => {
+    const [k, d] = v.split(':') as [SortKey, SortDir]
+    txTableViewRepo.state.value = { ...txTableViewRepo.state.value, sortKey: k, sortDir: d }
+  }
+})
+const SORT_CHOICES = [
+  ['date:desc', '최근 날짜순'], ['date:asc', '오래된 날짜순'], ['amount:desc', '큰 금액순'], ['amount:asc', '작은 금액순'],
+  ['description:asc', '내용 가나다순'], ['category:asc', '카테고리순'], ['paymentMethod:asc', '결제수단순'], ['costType:asc', '구분순']
+] as const
+const sortChoices = computed(() =>
+  SORT_CHOICES.some(([v]) => v === sortChoice.value) ? SORT_CHOICES : [...SORT_CHOICES, [sortChoice.value, '표에서 고른 정렬'] as const]
+)
 const tableSizeVars = computed<Record<string, string | number>>(() => ({
   '--tx-visible-rows': visibleRows.value,
   ...(measuredRowH.value ? { '--tx-row-h': `${measuredRowH.value}px` } : {}),
@@ -1866,8 +1904,104 @@ function saveMetaCore(v: { date: Date; amount: number; description: string }): {
       많은 행을 스크롤 시 어떤 컬럼인지 항상 보이도록.
       max-height는 viewport 비례로 두어 큰 모니터에선 더 많은 행이 보인다.
      -->
-    <div class="tx-card-body -mx-1 px-1">
-      <table ref="tableEl" class="tx-table w-full text-sm" :style="{ minWidth: tableMinWidthPx + 'px', '--tx-min-rest': tableMinRestPx + 'px' }">
+    <div v-if="isNarrow" class="mb-2 flex items-center justify-between gap-2 text-xs">
+      <label v-if="listMode" class="flex items-center gap-1.5 text-slate-500">
+        정렬
+        <select v-model="sortChoice" class="rounded-md border-slate-300 py-1 pr-7 text-xs">
+          <option v-for="[v, label] in sortChoices" :key="v" :value="v">{{ label }}</option>
+        </select>
+      </label>
+      <button type="button" class="tool-btn ml-auto" data-test="mobile-list-toggle" @click="toggleMobileList">{{ listMode ? '표로 보기' : '목록으로 보기' }}</button>
+    </div>
+    <div :class="['tx-card-body -mx-1 px-1', listMode ? 'tx-list-mode' : '']">
+      <!-- 휴대폰 목록 — 첫 줄 내용·금액, 둘째 줄 날짜·카테고리·결제수단. 누르면 나머지 편집칸이 펼쳐진다 -->
+      <ul v-if="listMode" class="tx-list" data-test="tx-list">
+        <li
+          v-for="t in visible"
+          :key="t.id"
+          :data-tx-id="t.id"
+          :class="['tx-li', focusedTxId === t.id ? 'tx-li-focused' : '', isUserExcluded(t) ? 'bg-slate-50' : '']"
+          @click="toggleRow($event, t.id)"
+        >
+          <div class="flex items-center gap-2">
+            <input
+              v-if="deleteMode"
+              type="checkbox"
+              class="delete-check"
+              :checked="selectedForDelete.has(t.id)"
+              :aria-label="`${t.description} 선택`"
+              @change="toggleDeleteSelection(t.id, ($event.target as HTMLInputElement).checked)"
+            />
+            <span :class="['flex-1 min-w-0 truncate text-sm font-medium', isUserExcluded(t) ? 'text-slate-400' : 'text-slate-900']">{{ t.description }}</span>
+            <span
+              :class="['shrink-0 text-sm font-semibold tabular-nums', isRefundCategory(t) ? 'text-violet-600 line-through' : isIncomeCategory(t.category) && !isNegativeAmount(t) ? 'text-blue-600' : isUserExcluded(t) ? 'text-slate-400' : 'text-slate-900']"
+            >{{ isNegativeAmount(t) ? '-' : '' }}{{ formatKRW(t.amount) }}</span>
+          </div>
+          <div class="mt-1 flex items-center gap-1.5 text-[11px] text-slate-500">
+            <span class="tabular-nums shrink-0">{{ formatDate(t.date).slice(5) }}</span>
+            <select
+              :key="`${t.id}:${categoryOptionValue(t)}:${selectRev}`"
+              class="cell-select tx-li-cat bg-slate-100 text-slate-700"
+              :value="pendingCategory && pendingCategory.field === 'category' && pendingCategory.id === t.id ? pendingCategory.value : categoryOptionValue(t)"
+              :aria-label="`${t.description} 카테고리`"
+              @change="onChangeCategory(t.id, ($event.target as HTMLSelectElement).value)"
+            >
+              <option v-if="!visibleCategoryNames.includes(t.category)" :value="categoryOptionValue(t)">{{ catLabel(t.category) }} (숨김/외부)</option>
+              <template v-for="g in draftCategoryGroups" :key="g.label">
+                <optgroup v-if="g.label !== '숨김'" :label="g.label">
+                  <option v-for="c in g.names" :key="c" :value="c">{{ catLabel(c) }}</option>
+                </optgroup>
+              </template>
+              <optgroup v-if="visibleSavingsCategoryNames.length > 0" label="저축 인출">
+                <option v-for="c in visibleSavingsCategoryNames" :key="`w-${c}`" :value="withdrawOptionValue(c)">{{ c }} 인출</option>
+              </optgroup>
+            </select>
+            <span class="truncate min-w-0">{{ t.paymentMethod }}</span>
+            <span v-if="isUserExcluded(t)" class="tx-badge tx-badge-excluded">제외</span>
+            <TxMetaButton :id="t.id" class="ml-auto" @open="openMeta(t)" />
+          </div>
+          <div v-if="openRowId === t.id" class="mt-2 grid grid-cols-2 gap-2 text-xs text-slate-600" data-test="tx-li-detail">
+            <label>결제수단
+              <select :key="`${t.id}:mpm:${selectRev}`" class="mt-0.5 w-full rounded-md border-slate-300 py-1 text-xs" :value="t.paymentMethod" @change="onChangePayment(t.id, ($event.target as HTMLSelectElement).value)">
+                <option v-if="!visiblePaymentNames.includes(t.paymentMethod)" :value="t.paymentMethod">{{ t.paymentMethod }} (숨김/외부)</option>
+                <option v-for="p in visiblePaymentNames" :key="p" :value="p">{{ p }}</option>
+              </select>
+            </label>
+            <label>구분
+              <select :key="`${t.id}:mct:${selectRev}`" class="mt-0.5 w-full rounded-md border-slate-300 py-1 text-xs" :value="t.costType" @change="onChangeCostType(t.id, ($event.target as HTMLSelectElement).value)">
+                <option v-for="ct in COST_TYPES" :key="ct" :value="ct">{{ ct }}</option>
+              </select>
+            </label>
+            <label class="flex items-center gap-1.5">
+              <input
+                type="checkbox"
+                class="exclude-check"
+                :key="`${t.id}:mex:${selectRev}`"
+                :checked="isExcluded(t)"
+                :disabled="isIncomeCategory(t.category) || isNeutralCategory(t.category) || isCategoryExcluded(t)"
+                @change="onToggleExcluded(t.id, ($event.target as HTMLInputElement).checked)"
+              />
+              지출 제외
+            </label>
+            <label v-if="localCurrency.showControl(t)" class="flex items-center gap-1.5">
+              <input type="checkbox" :key="`${t.id}:mlc:${selectRev}`" :checked="isLocalCurrencyTx(t)" @change="onToggleLocalCurrency(t, ($event.target as HTMLInputElement).checked)" />
+              지역화폐 사용
+            </label>
+            <span v-if="showMembers && memberOf(t)" class="truncate">올린 사람 {{ memberOf(t)!.name }}</span>
+          </div>
+          <div v-if="pendingCategory && pendingCategory.id === t.id" class="mt-2 rounded-lg bg-amber-50 p-2 text-xs text-amber-900">
+            {{ pendingCategory.current }} → <b>{{ pendingCategory.value }}</b> · 어디까지 바꿀까요?
+            <div class="mt-1.5 flex flex-wrap gap-1.5">
+              <button type="button" class="btn-action btn-action-add" @click="applyPending('single')">이 거래만</button>
+              <button type="button" class="btn-action btn-action-bulk" @click="applyPending('related')">관련 거래 {{ pendingCategory.relatedCount.toLocaleString('ko-KR') }}건 모두</button>
+              <button type="button" class="btn-action" @click="cancelCategoryEdit">취소</button>
+            </div>
+          </div>
+        </li>
+        <li v-if="visible.length === 0" class="py-8 text-center text-slate-400 text-sm">표시할 거래가 없습니다.</li>
+      </ul>
+      <!-- 목록 보기에서는 머리글·행을 그리지 않고 합계 푸터만 쓴다 -->
+      <table ref="tableEl" class="tx-table w-full text-sm" :style="listMode ? {} : { minWidth: tableMinWidthPx + 'px', '--tx-min-rest': tableMinRestPx + 'px' }">
         <!--
           컬럼 폭 고정 (table-layout: fixed).
           이 colgroup이 각 컬럼의 폭을 결정하므로, 셀 내용(내역 길이·카테고리 이름·금액 자릿수·
@@ -1875,7 +2009,7 @@ function saveMetaCore(v: { date: Date; amount: number; description: string }): {
           폭을 조정할 일이 생기면 여기 한 곳만 고치면 된다.
           '내용'은 고정 폭이고, 남는 폭은 '카테고리'와 '결제수단'이 나눠 가진다.
         -->
-        <colgroup>
+        <colgroup v-if="!listMode">
           <col v-if="deleteMode" class="col-select" />
           <col v-if="showCol('date')" class="col-date" />
           <col class="col-desc" />
@@ -1886,7 +2020,7 @@ function saveMetaCore(v: { date: Date; amount: number; description: string }): {
           <col class="col-amount" />
           <col v-if="showCol('exclude')" class="col-exclude" />
         </colgroup>
-        <thead class="sticky top-0 z-10 bg-white">
+        <thead v-if="!listMode" class="sticky top-0 z-10 bg-white">
           <tr class="text-left text-xs text-slate-500 uppercase border-b border-slate-200">
             <th v-if="deleteMode" class="py-2 pr-2 text-center align-middle">
               <input
@@ -1987,7 +2121,7 @@ function saveMetaCore(v: { date: Date; amount: number; description: string }): {
             </th>
           </tr>
         </thead>
-        <tbody>
+        <tbody v-if="!listMode">
           <template v-for="t in visible" :key="t.id">
           <tr :data-tx-id="t.id" :class="[
             'border-b border-slate-100 hover:bg-slate-50/60',
@@ -3251,6 +3385,13 @@ function saveMetaCore(v: { date: Date; amount: number; description: string }): {
 @media (max-width: 360px) {
   .tx-card { --tx-desc-w: 140px; }
 }
+
+/* 휴대폰 목록 보기 — 표 높이·최소 폭 규칙을 풀고 페이지 전체가 자연스럽게 스크롤된다 */
+.tx-card-body.tx-list-mode { height: auto; min-height: 0; overflow: visible; }
+.tx-list-mode .tx-table { min-width: 0 !important; }
+.tx-li { padding: 9px 4px; border-bottom: 1px solid rgb(241 245 249); }
+.tx-li-focused { animation: tx-focus-flash 2.4s ease-out; }
+.tx-li-cat { width: auto; max-width: 9.5rem; flex: 0 1 auto; }
 
 /* 소형 폰 (iPhone SE · 갤럭시 A 소형 등) */
 @media (max-width: 360px) {
