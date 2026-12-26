@@ -20,6 +20,7 @@ export const MENU_DEFS: readonly MenuDef[] = [
   { key: '/rules', label: '분류 규칙' },
   { key: '/data-check', label: '데이터 점검' },
   { key: '/spending-goals', label: '지출 목표/추이' },
+  { key: '/stats', label: '통계' },
   { key: '/assets', label: '자산 현황', group: '자산' },
   { key: '/savings', label: '예금/적금', group: '자산' },
   { key: '/housing', label: '주택', group: '자산' },
