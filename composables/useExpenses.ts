@@ -19,7 +19,7 @@ import { useTaxonomies } from '~/composables/useTaxonomies'
 import { useFamily } from '~/composables/useFamily'
 import { useAutoRules } from '~/composables/useAutoRules'
 import { useTxMeta } from '~/composables/useTxMeta'
-import { applyCoreEdit, autoExcludeTargets, mergeUndoDelete, planRelated, type CoreEdit, type RelatedPlan } from '~/utils/txTable'
+import { applyCoreEdit, autoExcludeTargets, isBulkProtected, mergeUndoDelete, planRelated, type CoreEdit, type RelatedPlan } from '~/utils/txTable'
 import { progressCutoff, withinCutoff, cutoffSuffix, type DayCutoff } from '~/utils/periodCompare'
 import { mirroredInflowIds, signedSavingsAmount } from '~/utils/savingsWithdrawal'
 import { dropMatchedRows, isDirectEntry, matchDirectEntries } from '~/utils/directEntry'
@@ -1288,6 +1288,60 @@ function setOneOff(id: string, on: boolean): boolean {
   return true
 }
 
+/** 여러 거래의 일회성 표시를 한 번에 켜거나 끈다. 바뀐 건수를 돌려준다 */
+function setOneOffMany(ids: readonly string[], on: boolean): number {
+  const targets = new Set(ids)
+  let count = 0
+  const next = transactions.value.map((t) => {
+    if (!targets.has(t.id) || (t.oneOff === true) === on) return t
+    count++
+    const { oneOff: _drop, ...rest } = t
+    return (on ? { ...rest, oneOff: true } : rest) as Transaction
+  })
+  if (count > 0) transactions.value = next
+  return count
+}
+
+/**
+ * 여러 거래의 결제수단을 한 번에 바꾼다. 카테고리 매핑은 한 건 변경(updatePaymentMethod)과 같은 규칙으로 따라간다.
+ * 바뀐 건수와, 그중 매핑으로 카테고리까지 바뀐 건수를 돌려준다.
+ */
+function updatePaymentMany(ids: readonly string[], paymentMethod: PaymentMethod): { changed: number; recategorized: number } {
+  const name = (paymentMethod ?? '').trim()
+  const targets = new Set(ids)
+  const out = { changed: 0, recategorized: 0 }
+  if (!name || targets.size === 0) return out
+  const mapped = mappedCategoryOf(name)
+  const next = transactions.value.map((t) => {
+    if (!targets.has(t.id) || t.paymentMethod === name) return t
+    out.changed++
+    const follow = mapped && mapped !== t.category && mappingAppliesTo(t) && !isBulkProtected(t)
+    if (follow) out.recategorized++
+    return { ...(follow ? withCategory(t, mapped) : t), paymentMethod: name }
+  })
+  if (out.changed > 0) { propagateToIncomeExpense(transactions.value, next); transactions.value = next }
+  return out
+}
+
+/**
+ * 일괄 편집을 실행하고 되돌리는 함수를 함께 돌려준다.
+ * 되돌리기는 편집 뒤 손대지 않은 거래만 편집 전으로 돌린다 — 그 사이 다시 고친 거래는 지킨다 (utils/txTable.ts mergeUndoDelete).
+ */
+function withUndo<T>(run: () => T): { result: T; undo: () => void } {
+  const before = transactions.value
+  const result = run()
+  const after = transactions.value
+  return {
+    result,
+    undo: () => {
+      const cur = transactions.value
+      const next = mergeUndoDelete(cur, before, after, new Set())
+      propagateToIncomeExpense(cur, next)
+      transactions.value = next
+    }
+  }
+}
+
 // ── 선불 자산(지역화폐) 사용 표시 ──
 //
 // 원본 카드 거래는 **삭제·수정하지 않고** localCurrencyUsed/localCurrencyId 두 필드만 덧붙이거나 뗀다.
@@ -2025,6 +2079,9 @@ export function useExpenses() {
     setExcludedMany,
     oneOffIds,
     setOneOff,
+    setOneOffMany,
+    updatePaymentMany,
+    withUndo,
     setLocalCurrency,
     removeTransactions,
     countMirrored,

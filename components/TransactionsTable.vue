@@ -8,7 +8,7 @@ import { useExpenses, type UpdateScope } from '~/composables/useExpenses'
 import { useTaxonomies } from '~/composables/useTaxonomies'
 import { useLocalCurrency } from '~/composables/useLocalCurrency'
 import { useFamily } from '~/composables/useFamily'
-import { useTxMeta } from '~/composables/useTxMeta'
+import { useTxMeta, normalizeTag } from '~/composables/useTxMeta'
 import { useCards } from '~/composables/useCards'
 import { isRowClick } from '~/composables/useOpenTx'
 import { isLocalCurrencyTx } from '~/utils/localCurrency'
@@ -67,6 +67,9 @@ const {
   relatedPlanOf,
   updateCategoryScoped,
   updateCategoryMany,
+  setOneOffMany,
+  updatePaymentMany,
+  withUndo,
   editTransactionCore,
   setSavingsWithdrawal,
   isSavingsWithdrawal,
@@ -166,7 +169,7 @@ const tableSearch = ref<string>('')
 
 function clearTableSearch() { tableSearch.value = '' }
 
-const { tagsOf } = useTxMeta()
+const { tagsOf, tags: tagMap, addTagsMany, setTags } = useTxMeta()
 const searchTokens = computed(() => searchTerms(tableSearch.value))
 
 function matchesSearch(t: Transaction): boolean {
@@ -1089,9 +1092,9 @@ function applyCostType(id: string, value: CostType, scope: UpdateScope) {
   void followEdited(id)
 }
 
-// ───────── 삭제 모드 ─────────
+// ───────── 선택 모드 (삭제 · 일괄 편집) ─────────
 //
-// 평소에는 존재하지 않는 기능이다. '삭제' 버튼을 눌러야 선택 체크박스 컬럼이 나타나고,
+// 평소에는 존재하지 않는 기능이다. '선택' 버튼을 눌러야 선택 체크박스 컬럼이 나타나고,
 // 모드를 끄면 표는 원래 모습·동작 그대로 돌아간다(선택 상태도 비운다).
 // 선택은 id 기준이라 정렬·필터·페이지를 옮겨도 유지되지만, 목록에서 사라진 id는 정리한다.
 const deleteMode = ref(false)
@@ -1153,15 +1156,74 @@ function onBulkCategory() {
   const targets = rows.filter((t) => !isBulkProtected(t)).map((t) => t.id)
   const skipped = rows.length - targets.length
   const skipNote = skipped > 0 ? ` (환불·저축 인출 ${skipped.toLocaleString('ko-KR')}건은 제외)` : ''
-  const n = updateCategoryMany(targets, category)
+  const { result: n, undo } = withUndo(() => updateCategoryMany(targets, category))
   bulkCategory.value = ''
   if (n === 0) {
     flashMsg(`바꿀 거래가 없습니다 — 이미 '${category}'이거나 제외 대상입니다${skipNote}`, 'err')
     return
   }
-  selectedForDelete.value = new Set()
-  deleteMode.value = false
-  flashMsg(`${n.toLocaleString('ko-KR')}건을 '${category}'(으)로 바꿨습니다${skipNote} — 저장 버튼으로 반영하세요`)
+  flashBulk(`${n.toLocaleString('ko-KR')}건을 '${category}'(으)로 바꿨습니다${skipNote}`, undo)
+}
+
+/** 일괄 편집 결과 알림 — 되돌리기 버튼을 붙인다. 선택은 유지해 이어서 다른 항목도 바꿀 수 있다 */
+function flashBulk(text: string, undo: () => void) {
+  selectRev.value++
+  flashMsg(`${text} — 저장 버튼으로 반영하세요`, 'ok', {
+    label: '되돌리기',
+    run: () => { undo(); selectRev.value++; flashMsg('일괄 변경을 되돌렸습니다') }
+  })
+}
+const cnt = (n: number) => n.toLocaleString('ko-KR')
+
+const bulkPayment = ref('')
+function onBulkPayment() {
+  const name = bulkPayment.value
+  bulkPayment.value = ''
+  if (!name) return
+  const { result: r, undo } = withUndo(() => updatePaymentMany([...selectedForDelete.value], name))
+  if (r.changed === 0) { flashMsg(`바꿀 거래가 없습니다 — 이미 '${name}'입니다`, 'err'); return }
+  flashBulk(`${cnt(r.changed)}건의 결제수단을 '${name}'(으)로 바꿨습니다${r.recategorized > 0 ? ` (매핑된 카테고리도 ${cnt(r.recategorized)}건 변경)` : ''}`, undo)
+}
+
+const bulkFlag = ref('')
+/** 지출 제외·일회성 켜고 끄기 */
+function onBulkFlag() {
+  const action = bulkFlag.value
+  bulkFlag.value = ''
+  const ids = [...selectedForDelete.value]
+  const LABELS: Record<string, string> = { exclude: '지출 계산에서 제외', include: '지출 계산에 포함', oneOff: '일회성으로 표시', regular: '일회성 표시 해제' }
+  if (!LABELS[action]) return
+  const { result: n, undo } = withUndo(() =>
+    action === 'exclude' || action === 'include' ? setExcludedMany(ids, action === 'exclude').changed : setOneOffMany(ids, action === 'oneOff')
+  )
+  const skipped = ids.length - n
+  if (n === 0) { flashMsg('바꿀 거래가 없습니다 — 이미 같은 상태이거나 바꿀 수 없는 거래(수입·이체 등)입니다', 'err'); return }
+  flashBulk(`${cnt(n)}건 ${LABELS[action]}${skipped > 0 ? ` (이미 같은 상태이거나 대상이 아닌 ${cnt(skipped)}건은 그대로)` : ''}`, undo)
+}
+
+const bulkTag = ref('')
+/** 선택한 거래에 태그를 덧붙인다. 태그는 거래와 따로 바로 저장된다 — 되돌리면 그 사이 바뀌지 않은 거래의 태그만 원래대로 */
+function onBulkTag() {
+  const add = bulkTag.value.split(/[,\s]+/).map(normalizeTag).filter(Boolean)
+  const ids = [...selectedForDelete.value]
+  if (add.length === 0 || ids.length === 0) return
+  const before = new Map(ids.map((id) => [id, tagsOf(id)]))
+  const prev = tagMap.value
+  addTagsMany(new Map(ids.map((id) => [id, add])))
+  bulkTag.value = ''
+  if (tagMap.value === prev) { flashMsg('이미 모두 붙어 있는 태그입니다', 'err'); return }
+  const after = new Map(ids.map((id) => [id, tagsOf(id)]))
+  const changed = ids.filter((id) => after.get(id) !== before.get(id))
+  flashMsg(`${cnt(changed.length)}건에 ${add.map((t) => `#${t}`).join(' ')} 태그를 붙였습니다`, 'ok', {
+    label: '되돌리기',
+    run: () => {
+      for (const id of changed) if (tagsOf(id) === after.get(id)) setTags(id, before.get(id)!)
+      flashMsg('붙인 태그를 되돌렸습니다')
+    }
+  })
+}
+function onBulkTagEnter(e: KeyboardEvent) {
+  if (!e.isComposing && e.keyCode !== 229) onBulkTag()
 }
 
 function onDeleteSelected() {
@@ -1487,43 +1549,17 @@ function saveMetaCore(v: { date: Date; amount: number; description: string }): {
         <button type="button" class="btn-action btn-action-add" @click="toggleAddForm">
           {{ showAddForm ? '× 닫기' : '+ 추가' }}
         </button>
-        <!-- 삭제 모드 토글 — 모드를 켜야 선택 체크박스 컬럼이 나타난다 -->
+        <!-- 선택 모드 토글 — 모드를 켜야 선택 체크박스 컬럼이 나타난다 -->
         <button
           type="button"
-          :class="['btn-action', deleteMode ? 'btn-action-delete-on' : 'btn-action-delete']"
+          :class="['btn-action', deleteMode ? 'btn-action-add' : '']"
           :disabled="txCount === 0 && !deleteMode"
-          :title="deleteMode ? '삭제 모드를 끕니다 (선택은 모두 해제됩니다)' : '삭제하거나 카테고리를 한 번에 바꿀 거래를 선택합니다'"
+          :title="deleteMode ? '선택 모드를 끕니다 (선택은 모두 해제됩니다)' : '여러 거래를 골라 삭제하거나 카테고리·결제수단·태그·지출 제외·일회성을 한 번에 바꿉니다'"
+          data-test="select-mode"
           @click="toggleDeleteMode"
         >
-          {{ deleteMode ? '× 삭제 취소' : '삭제' }}
+          {{ deleteMode ? '× 선택 취소' : '선택' }}
         </button>
-        <button
-          v-if="deleteMode"
-          type="button"
-          class="btn-action btn-action-delete-confirm"
-          :disabled="selectedForDelete.size === 0"
-          :title="selectedForDelete.size === 0
-            ? '삭제할 거래를 먼저 선택하세요'
-            : `선택한 ${selectedForDelete.size}건을 영구 삭제합니다`"
-          @click="onDeleteSelected"
-        >
-          선택 삭제{{ selectedForDelete.size > 0 ? ` (${selectedForDelete.size})` : '' }}
-        </button>
-        <!-- 같은 선택으로 카테고리를 한 번에 바꾼다 — 고르는 즉시 적용(저장은 따로) -->
-        <select
-          v-if="deleteMode"
-          v-model="bulkCategory"
-          class="rounded-md border-slate-300 text-sm h-9"
-          :disabled="selectedForDelete.size === 0"
-          :title="selectedForDelete.size === 0 ? '카테고리를 바꿀 거래를 먼저 선택하세요' : `선택한 ${selectedForDelete.size}건의 카테고리를 바꿉니다`"
-          data-test="bulk-category"
-          @change="onBulkCategory"
-        >
-          <option value="" disabled>선택 카테고리 변경…</option>
-          <optgroup v-for="g in bulkCategoryGroups" :key="g.label" :label="g.label">
-            <option v-for="c in g.names" :key="`b-${g.label}-${c}`" :value="c">{{ catLabel(c) }}</option>
-          </optgroup>
-        </select>
         <button
           type="button"
           class="btn-action btn-action-export"
@@ -1568,6 +1604,37 @@ function saveMetaCore(v: { date: Date; amount: number; description: string }): {
         </div>
       </div>
     </div>
+
+    <!-- 선택 모드 도구줄 — 고르는 즉시 적용되고(저장은 따로) 알림에서 되돌릴 수 있다 -->
+    <fieldset v-if="deleteMode" :disabled="selectedForDelete.size === 0" class="bulk-bar" data-test="bulk-bar">
+      <span class="tabular-nums text-xs font-semibold text-slate-700">{{ cnt(selectedForDelete.size) }}건 선택</span>
+      <select v-model="bulkCategory" class="bulk-ctl" aria-label="선택한 거래 카테고리 변경" data-test="bulk-category" @change="onBulkCategory">
+        <option value="" disabled>카테고리…</option>
+        <optgroup v-for="g in bulkCategoryGroups" :key="g.label" :label="g.label">
+          <option v-for="c in g.names" :key="`b-${g.label}-${c}`" :value="c">{{ catLabel(c) }}</option>
+        </optgroup>
+      </select>
+      <select v-model="bulkPayment" class="bulk-ctl" aria-label="선택한 거래 결제수단 변경" data-test="bulk-payment" @change="onBulkPayment">
+        <option value="" disabled>결제수단…</option>
+        <option v-for="p in visiblePaymentNames" :key="p" :value="p">{{ p }}</option>
+      </select>
+      <select v-model="bulkFlag" class="bulk-ctl" aria-label="선택한 거래 지출 제외·일회성 변경" data-test="bulk-flag" @change="onBulkFlag">
+        <option value="" disabled>제외·일회성…</option>
+        <option value="exclude">지출 제외</option>
+        <option value="include">지출 제외 해제</option>
+        <option value="oneOff">일회성 표시</option>
+        <option value="regular">일회성 해제</option>
+      </select>
+      <span class="flex items-center gap-1">
+        <input v-model="bulkTag" type="text" class="bulk-ctl w-28" placeholder="태그 추가" aria-label="선택한 거래에 붙일 태그" data-test="bulk-tag" @keydown.enter.prevent="onBulkTagEnter" />
+        <button type="button" class="btn-action" :disabled="!bulkTag.trim()" @click="onBulkTag">붙이기</button>
+      </span>
+      <button type="button" class="btn-action btn-action-delete-confirm ml-auto" @click="onDeleteSelected">선택 삭제</button>
+    </fieldset>
+    <label v-if="deleteMode && listMode" class="mb-2 flex items-center gap-1.5 text-xs text-slate-600">
+      <input type="checkbox" class="delete-check" :checked="allPageSelected" :indeterminate="somePageSelected" @change="toggleDeleteSelectAll(($event.target as HTMLInputElement).checked)" />
+      이 페이지 {{ cnt(visible.length) }}건 모두 선택
+    </label>
 
     <p v-if="exportError" class="mb-3 text-sm rounded-md bg-red-50 text-red-700 px-3 py-2">
       {{ exportError }}
@@ -2881,6 +2948,26 @@ function saveMetaCore(v: { date: Date; amount: number; description: string }): {
   box-shadow: 0 0 0 2px rgb(253 230 138);
 }
 
+/* 선택 모드 도구줄 */
+.bulk-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: rgb(239 246 255);
+}
+.bulk-bar:disabled > :not(:first-child) { opacity: 0.5; }
+.bulk-ctl {
+  height: 34px;
+  border-radius: 6px;
+  border-color: rgb(203 213 225);
+  font-size: 13px;
+  max-width: 11rem;
+}
+
 /* 삭제 선택 체크박스 */
 .delete-check {
   width: 15px;
@@ -2938,18 +3025,6 @@ function saveMetaCore(v: { date: Date; amount: number; description: string }): {
 }
 
 /* 삭제 모드 버튼 — .btn-action 뒤에 와야 기본 배경/글자색을 덮어쓴다 */
-.btn-action-delete {
-  color: rgb(190 18 60);
-  border-color: rgb(253 164 175);
-}
-.btn-action-delete:hover:not(:disabled) {
-  background: rgb(255 241 242);
-}
-.btn-action-delete-on {
-  background: rgb(255 241 242);
-  color: rgb(159 18 57);
-  border-color: rgb(251 113 133);
-}
 .btn-action-delete-confirm {
   background: rgb(225 29 72);
   border-color: rgb(225 29 72);
