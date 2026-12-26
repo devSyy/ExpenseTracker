@@ -14,6 +14,8 @@ export interface ReportTx {
   kind: '수입' | '지출' | '저축'
   /** 일회성 지출 — 합계에는 들어가고, '정상 기준선' 비교에서만 빠진다 */
   oneOff?: boolean
+  /** 거래를 올린 구성원 */
+  memberId?: string
 }
 
 export interface Totals {
@@ -75,6 +77,8 @@ export interface MonthReport {
   avgPerDay: number
   weekday: number[]
   topTx: ReportTx[]
+  /** 올린 구성원별 지출 (구성원 id → 금액) — 이번 달·전월. 합은 current.expense·prev.expense와 같다 */
+  memberExpense: { current: Record<string, number>; prev: Record<string, number> }
   goal: { target: number; used: number; pct: number; remaining: number; status: 'ok' | 'warn' | 'over' } | null
   completeness: Completeness
   /** 비교·평균을 정상 기준선으로 계산했는지 */
@@ -147,16 +151,23 @@ export function buildReport(txs: ReportTx[], y: number, m: number, monthlyGoal =
   const daily = new Array<number>(daysInMonth).fill(0)
   const weekday = new Array<number>(7).fill(0)
   const month: ReportTx[] = []
+  const memberExpense: MonthReport['memberExpense'] = { current: {}, prev: {} }
+  const addMember = (to: Record<string, number>, x: ReportTx) => {
+    const id = x.memberId ?? ''
+    to[id] = (to[id] ?? 0) + x.amount
+  }
   for (const x of txs) {
     if (x.kind !== '지출') continue
     const xy = x.date.getFullYear(), xm = x.date.getMonth() + 1
     if (xy === y && xm === m) {
       month.push(x)
+      addMember(memberExpense.current, x)
       cur.set(x.category, (cur.get(x.category) ?? 0) + x.amount)
       pay.set(x.paymentMethod, (pay.get(x.paymentMethod) ?? 0) + x.amount)
       daily[x.date.getDate() - 1] += x.amount
       weekday[x.date.getDay()] += x.amount
     } else if (xy === pm.y && xm === pm.m) {
+      addMember(memberExpense.prev, x)
       prv.set(x.category, (prv.get(x.category) ?? 0) + x.amount)
     }
   }
@@ -231,7 +242,7 @@ export function buildReport(txs: ReportTx[], y: number, m: number, monthlyGoal =
 
   return {
     y, m, daysInMonth, current, prev, lastYear, categories, payments, daily,
-    peakDay, avgPerDay: (excludeOneOff ? current.baseline : current.expense) / daysInMonth, weekday, topTx, goal,
+    peakDay, avgPerDay: (excludeOneOff ? current.baseline : current.expense) / daysInMonth, weekday, topTx, memberExpense, goal,
     completeness, excludeOneOff, insights: ins
   }
 }

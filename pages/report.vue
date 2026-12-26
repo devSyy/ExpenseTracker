@@ -10,6 +10,8 @@ import { reportToText } from '~/utils/monthReport'
 import { onTxRow, TX_ROW_ATTRS } from '~/composables/useOpenTx'
 import { EVENT_META } from '~/utils/calendarEvents'
 import { useCardDeduction } from '~/composables/useCardDeduction'
+import { useFamily } from '~/composables/useFamily'
+import { memberRows } from '~/utils/memberSplit'
 
 useHead({ title: '월 마감 리포트 · 가계부' })
 
@@ -23,6 +25,16 @@ const cur = computed(() => months.value[idx.value] ?? months.value[0])
 const excludeOneOff = ref(false)
 const report = computed(() => reportFor(cur.value.y, cur.value.m, excludeOneOff.value))
 const hasOneOff = computed(() => report.value.current.oneOff > 0 || report.value.prev.oneOff > 0)
+// 올린 사람별 지출 — 체크한 구성원이 2명 이상일 때만 (memberRows가 1명이면 빈 배열)
+const { activeMembers } = useFamily()
+const memberExpenses = computed(() =>
+  memberRows(report.value.memberExpense.current, activeMembers.value).map((r) => {
+    const prev = report.value.memberExpense.prev[r.id] ?? 0
+    return { ...r, prev, diff: r.amount - prev, pct: rate(r.amount, prev) }
+  })
+)
+/** 큰 지출 목록에 붙일 이름 — 구성원을 나눠 보일 때만 */
+const uploaderName = (id?: string) => memberExpenses.value.find((m) => m.id === id)?.name
 const COMPLETE_META = {
   ok: { label: '정상', cls: 'bg-emerald-50 text-emerald-700 border-emerald-200' },
   partial: { label: '진행 중', cls: 'bg-slate-50 text-slate-600 border-slate-200' },
@@ -195,6 +207,22 @@ const maxCat = computed(() => Math.max(1, ...report.value.categories.map((c) => 
       </div>
     </div>
 
+    <!-- 올린 사람별 지출 -->
+    <section v-if="memberExpenses.length" class="card print-page" data-test="report-members">
+      <h3 class="font-bold text-slate-900">올린 사람별 지출</h3>
+      <p class="text-xs text-slate-500 mt-0.5 mb-3">거래를 올린 구성원 기준이라 실제로 쓴 사람과 다를 수 있습니다.</p>
+      <ul class="grid grid-cols-1 sm:grid-cols-2 gap-x-8 gap-y-3">
+        <li v-for="m in memberExpenses" :key="m.id" class="text-sm">
+          <div class="flex items-center justify-between gap-3">
+            <span class="flex items-center gap-1.5 min-w-0 font-bold text-slate-800"><span class="h-2 w-2 flex-none rounded-full" :style="{ background: m.color }"></span><span class="truncate">{{ m.name }}</span></span>
+            <span class="tabular-nums whitespace-nowrap font-bold">{{ won(m.amount) }} <span v-if="m.share !== null" class="text-xs font-normal text-slate-500">{{ (m.share * 100).toFixed(1) }}%</span></span>
+          </div>
+          <div class="h-1.5 rounded-full bg-slate-100 mt-1 overflow-hidden"><div class="h-full rounded-full" :style="{ width: (m.share ?? 0) * 100 + '%', background: m.color }"></div></div>
+          <div class="text-xs mt-1 tabular-nums" :class="deltaClass(m.diff, 'down', report.completeness.status === 'gap')">전월 대비 {{ signed(m.diff) }} <span v-if="m.pct !== null">({{ pctText(m.pct) }})</span></div>
+        </li>
+      </ul>
+    </section>
+
     <!-- 데이터 완결성 -->
     <div :class="['flex items-start gap-3 flex-wrap rounded-xl border px-4 py-3 text-sm', COMPLETE_META[report.completeness.status].cls]" role="status">
       <span class="font-bold whitespace-nowrap">데이터 완결성 · {{ COMPLETE_META[report.completeness.status].label }}</span>
@@ -315,7 +343,7 @@ const maxCat = computed(() => Math.max(1, ...report.value.categories.map((c) => 
             @click="onTxRow($event, t.id)" @keydown.enter.self="onTxRow($event, t.id)"
           >
             <span class="w-5 text-slate-400 font-bold">{{ i + 1 }}</span>
-            <div class="flex-1 min-w-0"><div class="font-bold text-slate-800 truncate">{{ t.description }}</div><div class="text-xs text-slate-500">{{ t.date.getMonth() + 1 }}/{{ t.date.getDate() }} · {{ t.category }} · {{ t.paymentMethod }}</div></div>
+            <div class="flex-1 min-w-0"><div class="font-bold text-slate-800 truncate">{{ t.description }}</div><div class="text-xs text-slate-500">{{ t.date.getMonth() + 1 }}/{{ t.date.getDate() }} · {{ t.category }} · {{ t.paymentMethod }}<template v-if="uploaderName(t.memberId)"> · {{ uploaderName(t.memberId) }}</template></div></div>
             <span class="font-extrabold tabular-nums">{{ won(t.amount) }}</span>
           </li>
         </ol>

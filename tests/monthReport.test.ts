@@ -90,3 +90,15 @@ test('buildReport: 카테고리 예산 사용률과 초과 인사이트', () => 
   const none = buildReport(txs, 2026, 3)
   assert.equal(none.categories[0]!.budget, null)
 })
+
+test('buildReport: 올린 구성원별 지출은 지출만 세고 합이 월 지출과 같다', () => {
+  const txs = [
+    R('2026-02-10', 40000, { memberId: 'b' }),
+    R('2026-03-01', 10000, { memberId: 'a' }), R('2026-03-02', 20000, { memberId: 'b' }), R('2026-03-03', 5000, { memberId: 'b' }),
+    R('2026-03-04', 900000, { memberId: 'a', kind: '수입' }), R('2026-03-05', 70000, { memberId: 'a', kind: '저축' })
+  ]
+  const r = buildReport(txs, 2026, 3, 0, { today: AFTER })
+  assert.deepEqual(r.memberExpense, { current: { a: 10000, b: 25000 }, prev: { b: 40000 } })
+  assert.equal(Object.values(r.memberExpense.current).reduce((s, v) => s + v, 0), r.current.expense)
+  assert.equal(r.topTx[0]!.memberId, 'b')
+})

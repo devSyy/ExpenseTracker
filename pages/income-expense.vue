@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { formatDate as ymd, formatGrouped as fmtKRW, parseInputDate } from '~/utils/format'
 // 수입/지출 관리 페이지: 연동 카드 + 입력 폼 + 필터(실시간) + KPI + 카테고리 합산/거래별 상세.
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, nextTick, reactive, ref, watch } from 'vue'
 import {
   useIncomeExpense,
   incomeCategoryOptions,
@@ -501,6 +501,13 @@ watch(viewMode, () => {
   expandedKeys.value = new Set()
 })
 
+// 표시할 페이지 번호 (현재 페이지 기준 ±2, 최대 5개) — 전부 그리면 좁은 화면에서 번호가 화면 밖으로 넘친다
+const pageWindow = computed<number[]>(() => {
+  const from = Math.max(1, Math.min(page.value - 2, pageCount.value - 4))
+  const to = Math.min(pageCount.value, from + 4)
+  return Array.from({ length: to - from + 1 }, (_, i) => from + i)
+})
+
 const visibleRows = computed<IncomeExpenseTx[]>(() => {
   const start = (page.value - 1) * pageSize.value
   return sortedRows.value.slice(start, start + pageSize.value)
@@ -544,6 +551,11 @@ function startEditFromGroup(t: IncomeExpenseTx) {
   const idx = sortedRows.value.findIndex((x) => x.id === t.id)
   if (idx >= 0) page.value = Math.floor(idx / pageSize.value) + 1
   viewMode.value = 'transaction'
+  // 표(넓은 화면)와 목록(좁은 화면) 중 지금 보이는 쪽의 편집 칸으로 스크롤한다
+  void nextTick(() => {
+    const el = Array.from(document.querySelectorAll<HTMLElement>('[data-ie-editing]')).find((x) => x.offsetParent !== null)
+    el?.scrollIntoView({ block: 'center' })
+  })
 }
 /**
  * 행 편집에서 구분(수입/지출)을 바꾸면 카테고리도 그 구분의 것으로 맞춘다 (입력 폼과 같은 규칙).
@@ -580,6 +592,11 @@ function onRemove(id: string) {
   if (!window.confirm('이 거래를 삭제할까요?')) return
   if (editingId.value === id) editingId.value = null
   if (remove(id)) notify('ok', withBackupHint('삭제되었습니다'))
+}
+
+/** 좁은 화면 목록의 금액 색 — 표와 같은 규칙 */
+function amountTone(kind: TxKind, excluded: boolean): string {
+  return kind === '수입' ? 'text-blue-600' : excluded ? 'text-slate-400' : 'text-rose-600'
 }
 
 /** 지출제외 카테고리의 지출 거래 — 합계에서 빠진다는 걸 행에서 알려 준다 */
@@ -945,8 +962,56 @@ function fmtNet(n: number): string {
         </div>
       </div>
 
-      <!-- 카테고리 합산 테이블 -->
-      <div v-if="viewMode === 'category'" class="overflow-x-auto rounded-lg border border-slate-200">
+      <!-- 카테고리 합산: 좁은 화면(md 미만)은 두 줄 목록, 그 이상은 표 -->
+      <div v-if="viewMode === 'category'" class="md:hidden rounded-lg border border-slate-200 divide-y divide-slate-100 overflow-hidden">
+        <div v-for="g in categoryGroups" :key="g.key">
+          <button type="button" class="m-row w-full text-left" :aria-expanded="expandedKeys.has(g.key)" @click="toggleExpand(g.key)">
+            <span class="flex items-center gap-2">
+              <span class="text-slate-400 text-xs transition-transform" :class="expandedKeys.has(g.key) ? 'rotate-90' : ''" aria-hidden="true">▶</span>
+              <span class="cat-cell flex-1 text-sm text-slate-700 font-medium">
+                <span class="cat-emoji">{{ emoji(g.category) }}</span>
+                <span class="cat-name">{{ g.category }}</span>
+                <span v-if="g.excluded" class="ex-badge">제외</span>
+              </span>
+              <span :class="['m-amount', amountTone(g.kind, g.excluded)]">{{ g.kind === '수입' ? '+' : '-' }}{{ fmtKRW(g.total) }}원</span>
+            </span>
+            <span class="m-sub pl-5">
+              <span>{{ g.kind }} · {{ g.count.toLocaleString('ko-KR') }}건 · 최근 {{ g.latestDate || '–' }}</span>
+              <span v-if="g.pct !== null" class="ml-auto flex-none tabular-nums">{{ g.pct.toFixed(1) }}%</span>
+            </span>
+          </button>
+          <div v-if="expandedKeys.has(g.key)" class="bg-slate-50/60 divide-y divide-slate-100 border-t border-slate-100">
+            <div
+              v-for="r in detailsOf(g)"
+              :key="r.id"
+              class="m-row m-row-sub cursor-pointer"
+              tabindex="0"
+              title="대시보드 거래내역에서 보기"
+              @click="showInDashboard(r)"
+              @keydown.enter.self="showInDashboard(r)"
+            >
+              <div class="flex items-center gap-2">
+                <span class="flex-1 min-w-0 truncate text-[13px] text-slate-700">{{ r.description || '–' }}</span>
+                <span :class="['m-amount', amountTone(g.kind, g.excluded)]">{{ g.kind === '수입' ? '+' : '-' }}{{ fmtKRW(r.amount) }}원</span>
+              </div>
+              <div class="m-sub">
+                <span class="min-w-0 truncate">{{ [r.date, r.paymentMethod, showMembers ? r.member : '', r.note].filter(Boolean).join(' · ') }}</span>
+                <span v-if="r.entry" class="ml-auto flex-none flex items-center" @click.stop>
+                  <TxMetaButton :id="r.entry.id" @open="openMeta(r.entry)" />
+                  <button type="button" class="icon-btn m-icon icon-edit" title="수정" aria-label="수정" @click="startEditFromGroup(r.entry)">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
+                  </button>
+                  <button type="button" class="icon-btn m-icon icon-del" title="삭제" aria-label="삭제" @click="onRemove(r.entry.id)">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-2 14a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2L5 6"/></svg>
+                  </button>
+                </span>
+              </div>
+            </div>
+          </div>
+        </div>
+        <p v-if="categoryGroups.length === 0" class="py-10 text-center text-slate-400 text-sm">조건에 맞는 거래가 없습니다.</p>
+      </div>
+      <div v-if="viewMode === 'category'" class="hidden md:block overflow-x-auto rounded-lg border border-slate-200">
         <!--
           컬럼 폭 고정 (table-layout: fixed).
           카테고리 이름 길이·금액 자릿수·펼침 여부가 달라져도 컬럼 경계가 움직이지 않는다.
@@ -1070,8 +1135,86 @@ function fmtNet(n: number): string {
         </table>
       </div>
 
-      <!-- 거래별 상세 테이블 -->
-      <div v-else class="overflow-x-auto rounded-lg border border-slate-200">
+      <!-- 거래별 상세: 좁은 화면(md 미만)은 두 줄 목록, 그 이상은 표 -->
+      <div v-if="viewMode === 'transaction'" class="md:hidden rounded-lg border border-slate-200 divide-y divide-slate-100 overflow-hidden">
+        <template v-for="t in visibleRows" :key="t.id">
+          <div
+            v-if="editingId !== t.id"
+            :class="['m-row', dashTxIdOf(t) && 'cursor-pointer']"
+            :tabindex="dashTxIdOf(t) ? 0 : undefined"
+            @click="onEntryRow($event, t)"
+            @keydown.enter.self="onEntryRow($event, t)"
+          >
+            <div class="flex items-center gap-2">
+              <span class="cat-cell flex-1 text-sm text-slate-700 font-medium">
+                <span class="cat-emoji">{{ emoji(t.category) }}</span>
+                <span class="cat-name">{{ t.description || t.category }}</span>
+                <span v-if="isExcludedRow(t)" class="ex-badge">제외</span>
+              </span>
+              <span :class="['m-amount', amountTone(t.kind, isExcludedRow(t))]">{{ fmtSigned(t) }}</span>
+            </div>
+            <div class="m-sub">
+              <span class="min-w-0 truncate">{{ [t.date, t.description ? t.category : '', t.paymentMethod, showMembers ? ownerOf(t)?.name : '', t.note].filter(Boolean).join(' · ') }}</span>
+              <span class="ml-auto flex-none flex items-center">
+                <button type="button" class="icon-btn m-icon icon-edit" title="수정" aria-label="수정" @click="startEdit(t)">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
+                </button>
+                <button type="button" class="icon-btn m-icon icon-del" title="삭제" aria-label="삭제" @click="onRemove(t.id)">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-2 14a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2L5 6"/></svg>
+                </button>
+              </span>
+            </div>
+          </div>
+          <!-- 편집 (Enter 저장 / Esc 취소) -->
+          <form v-else data-ie-editing class="p-3 grid grid-cols-2 gap-3 bg-amber-50/40" @submit.prevent="commitEdit" @keydown.esc="cancelEdit">
+            <label class="m-field">구분
+              <select v-model="editDraft.kind" class="form-input" @change="onEditKindChange">
+                <option value="수입">수입</option>
+                <option value="지출">지출</option>
+              </select>
+            </label>
+            <label class="m-field">카테고리
+              <select v-model="editDraft.category" class="form-input">
+                <option v-for="c in editCategoryOptions" :key="c" :value="c">{{ c }}</option>
+              </select>
+            </label>
+            <label class="m-field">금액
+              <CommaInput v-model="editDraft.amount" nullable class="form-input text-right tabular-nums" />
+              <KoAmount :value="editDraft.amount" compact />
+            </label>
+            <label class="m-field">날짜
+              <input v-model="editDraft.date" type="date" class="form-input" />
+            </label>
+            <label class="m-field col-span-2">내용
+              <input v-model="editDraft.description" type="text" class="form-input" />
+            </label>
+            <label :class="['m-field', !showMembers && 'col-span-2']">결제수단
+              <select v-model="editDraft.paymentMethod" class="form-input">
+                <option v-for="p in paymentOptions" :key="p" :value="p">{{ p }}</option>
+              </select>
+            </label>
+            <label v-if="showMembers" class="m-field">올린 사람
+              <select
+                v-model="editDraft.memberId"
+                class="form-input disabled:bg-slate-100 disabled:text-slate-400"
+                :disabled="editDraft.imported"
+                :title="editDraft.imported ? '사용내역에서 가져온 항목은 원본 거래의 올린 사람을 따릅니다' : undefined"
+              >
+                <option v-for="m in activeMembers" :key="m.id" :value="m.id">{{ m.name }}</option>
+              </select>
+            </label>
+            <label class="m-field col-span-2">비고
+              <input v-model="editDraft.note" type="text" class="form-input" />
+            </label>
+            <div class="col-span-2 flex justify-end gap-2">
+              <button type="button" class="btn-secondary" @click="cancelEdit">취소</button>
+              <button type="submit" class="btn-primary">저장</button>
+            </div>
+          </form>
+        </template>
+        <p v-if="sortedRows.length === 0" class="py-10 text-center text-slate-400 text-sm">조건에 맞는 거래가 없습니다.</p>
+      </div>
+      <div v-if="viewMode === 'transaction'" class="hidden md:block overflow-x-auto rounded-lg border border-slate-200">
         <!--
           컬럼 폭 고정 (table-layout: fixed).
           이 표는 같은 행이 '보기 행'과 '편집 행(input/select)' 두 모습을 오가므로,
@@ -1149,7 +1292,8 @@ function fmtNet(n: number): string {
               <!-- 편집 행 (Enter 저장 / Esc 취소) -->
               <tr
                 v-else
-                class="border-t border-slate-100 bg-amber-50/40"
+                data-ie-editing
+                class="ie-edit-row border-t border-slate-100 bg-amber-50/40"
                 @keydown.enter.prevent="commitEdit"
                 @keydown.esc="cancelEdit"
               >
@@ -1189,7 +1333,7 @@ function fmtNet(n: number): string {
                 <td class="py-2 px-3"><input type="text" v-model="editDraft.note" class="form-input-sm" /></td>
                 <td class="py-2 px-3 text-center whitespace-nowrap">
                   <button type="button" class="btn-mini-primary" @click="commitEdit">저장</button>
-                  <button type="button" class="btn-mini ml-1" @click="cancelEdit">취소</button>
+                  <button type="button" class="btn-mini ml-1" @click="cancelEdit" @keydown.enter.stop>취소</button>
                 </td>
               </tr>
             </template>
@@ -1213,17 +1357,20 @@ function fmtNet(n: number): string {
       </div>
 
       <!-- 페이지네이션 (거래별 모드만) -->
-      <div v-if="viewMode === 'transaction' && sortedRows.length > 0" class="mt-4 flex items-center justify-center gap-2 text-xs">
-        <button type="button" class="page-btn" :disabled="page === 1" @click="page = Math.max(1, page - 1)" title="이전">‹</button>
+      <div v-if="viewMode === 'transaction' && sortedRows.length > 0" class="mt-4 flex flex-wrap items-center justify-center gap-1 text-xs">
+        <button type="button" class="page-btn" :disabled="page === 1" @click="page = 1" title="처음" aria-label="처음">«</button>
+        <button type="button" class="page-btn" :disabled="page === 1" @click="page = Math.max(1, page - 1)" title="이전" aria-label="이전">‹</button>
         <button
-          v-for="p in pageCount"
+          v-for="p in pageWindow"
           :key="p"
           type="button"
           :class="['page-btn', p === page ? 'page-btn-active' : '']"
           @click="page = p"
         >{{ p }}</button>
-        <button type="button" class="page-btn" :disabled="page === pageCount" @click="page = Math.min(pageCount, page + 1)" title="다음">›</button>
-        <select v-model.number="pageSize" class="ml-3 rounded-md border-slate-300 text-xs py-1">
+        <button type="button" class="page-btn" :disabled="page === pageCount" @click="page = Math.min(pageCount, page + 1)" title="다음" aria-label="다음">›</button>
+        <button type="button" class="page-btn" :disabled="page === pageCount" @click="page = pageCount" title="마지막" aria-label="마지막">»</button>
+        <span class="ml-2 text-slate-400 tabular-nums">{{ page }} / {{ pageCount }}</span>
+        <select v-model.number="pageSize" class="ml-2 rounded-md border border-slate-300 bg-white text-xs py-1">
           <option v-for="n in PAGE_SIZES" :key="n" :value="n">{{ n }}개씩 보기</option>
         </select>
       </div>
@@ -1245,10 +1392,10 @@ function fmtNet(n: number): string {
 
 <style scoped>
 .form-input {
-  @apply w-full rounded-md border-slate-300 text-sm focus:border-brand-500 focus:ring-brand-500;
+  @apply w-full rounded-md border border-slate-300 bg-white text-sm focus:border-brand-500 focus:ring-brand-500;
 }
 .form-input-sm {
-  @apply rounded-md border-slate-300 text-xs py-1.5 focus:border-brand-500 focus:ring-brand-500;
+  @apply rounded-md border border-slate-300 bg-white text-xs py-1.5 focus:border-brand-500 focus:ring-brand-500;
 }
 .suffix {
   position: absolute;
@@ -1310,20 +1457,20 @@ function fmtNet(n: number): string {
 .cat-col-total  { width: auto; }
 
 /*
- * 거래별 상세 — 고정분 720px + 내용·비고(auto)
+ * 거래별 상세 — 고정분 736px(올린 사람 포함 836px) + 내용·비고(auto)
  * auto 컬럼이 둘이라 남는 폭을 나눠 가진다 — 한 컬럼만 길어지지 않는다.
  */
-.ie-tx-table { min-width: 1060px; }
-.ie-tx-table-member { min-width: 1172px; }
-.tx-col-member   { width: 112px; }
+.ie-tx-table { min-width: 1056px; }
+.ie-tx-table-member { min-width: 1156px; }
+.tx-col-member   { width: 100px; }
 .tx-col-date     { width: 148px; }  /* <input type="date"> 기준 — 더 줄이면 편집 행에서 잘린다 */
-.tx-col-kind     { width: 88px; }
+.tx-col-kind     { width: 96px; }   /* 편집 행 select에서 '수입/지출'이 화살표에 가리지 않는 폭 */
 .tx-col-category { width: 132px; }
 .tx-col-desc     { width: auto; }
-.tx-col-payment  { width: 132px; }
+.tx-col-payment  { width: 120px; }
 .tx-col-amount   { width: 132px; }
 .tx-col-note     { width: auto; }
-.tx-col-actions  { width: 88px; }
+.tx-col-actions  { width: 108px; }  /* 편집 행의 저장·취소 버튼 기준 */
 
 /* 고정 폭을 넘는 텍스트는 한 줄 말줄임 — 행 높이가 들쭉날쭉해지지 않게 */
 .ie-table .cell-ellipsis {
@@ -1360,6 +1507,17 @@ function fmtNet(n: number): string {
   width: 100%;
   min-width: 0;
 }
+/* 편집 행은 칸 여백을 줄여 입력 요소에 폭을 더 준다 */
+.ie-edit-row > td { padding-inline: 6px; }
+.ie-edit-row select.form-input-sm { padding-inline: 6px 2px; }
+
+/* ── 좁은 화면(md 미만) 두 줄 목록 ── */
+.m-row { @apply block px-3 py-2.5; }
+.m-row-sub { @apply pl-8; }
+.m-sub { @apply mt-0.5 flex items-center gap-2 text-xs text-slate-500; }
+.m-amount { @apply flex-none text-sm font-bold tabular-nums whitespace-nowrap; }
+.m-field { @apply block min-w-0 text-xs font-medium text-slate-500; }
+.m-field > .form-input { @apply mt-1 font-normal text-slate-900; }
 
 
 /* ── 세그먼트 토글 (구분 / 표시 방식 / 필터 구분) ── */
@@ -1518,6 +1676,7 @@ function fmtNet(n: number): string {
   transition: background 0.12s ease;
   border: 1px solid transparent;
 }
+.m-icon { width: 36px; height: 36px; }
 .icon-edit { color: rgb(37 99 235); }
 .icon-edit:hover { background: rgb(239 246 255); }
 .icon-del { color: rgb(220 38 38); margin-left: 2px; }
