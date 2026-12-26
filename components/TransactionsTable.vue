@@ -73,6 +73,7 @@ const {
   editTransactionCore,
   toCalcRows,
   calcFilter,
+  refundedOf,
   setSavingsWithdrawal,
   isSavingsWithdrawal,
   addTransaction,
@@ -2038,6 +2039,7 @@ function saveMetaCore(v: { date: Date; amount: number; description: string }): {
             </select>
             <span class="truncate min-w-0">{{ t.paymentMethod }}</span>
             <span v-if="isUserExcluded(t)" class="tx-badge tx-badge-excluded">제외</span>
+            <span v-if="refundedOf(t.id) > 0" class="tx-badge tx-badge-canceled">{{ refundedOf(t.id) >= t.amount ? '환불됨' : '일부 환불' }}</span>
             <TxMetaButton :id="t.id" class="ml-auto" @open="openMeta(t)" />
           </div>
           <div v-if="openRowId === t.id" class="mt-2 grid grid-cols-2 gap-2 text-xs text-slate-600" data-test="tx-li-detail">
@@ -2281,6 +2283,13 @@ function saveMetaCore(v: { date: Date; amount: number; description: string }): {
                     class="tx-badge tx-badge-excluded"
                     title="지출 계산에서 제외된 거래입니다 (목록에는 그대로 남습니다)"
                   >제외</span>
+
+                  <!-- 직접 입력한 환불이 연결된 원래 결제 — 합계에는 뺀 금액이 들어간다 -->
+                  <span
+                    v-if="refundedOf(t.id) > 0"
+                    class="tx-badge tx-badge-canceled"
+                    :title="`환불 ${formatKRW(refundedOf(t.id))} — 지출 합계에는 ${formatKRW(Math.max(0, t.amount - refundedOf(t.id)))}만 들어갑니다`"
+                  >{{ refundedOf(t.id) >= t.amount ? '환불됨' : '일부 환불' }}</span>
 
                   <!-- 지역화폐 사용 — 카드 소비가 아니라 선불 자산에서 쓴 돈 (원본 카드 거래는 그대로) -->
                   <span

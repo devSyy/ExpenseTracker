@@ -317,6 +317,8 @@ export interface Transaction {
    * 거래의 금액·카테고리는 그대로 두고 합계·차트를 계산할 때만 나눠 센다. 값이 없으면 나누지 않은 거래.
    */
   splits?: { category: string; amount: number }[]
+  /** **수동 환불** — 직접 입력한 환불 거래가 가리키는 원래 결제 id. 계산할 때 원래 결제에서 이 거래의 금액을 뺀다 (utils/manualRefund.ts) */
+  refundOf?: string
   // 사전 계산된 파생 필드 (필터/그룹용)
   year: number                    // 2026
   month: number                   // 1..12

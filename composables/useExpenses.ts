@@ -37,6 +37,7 @@ import { storage } from '~/utils/storage'
 import { housingRepo } from '~/repositories/housingRepository'
 import { applyLoanSplits, detachTxRecords, reattachTxRecords, splitKey, type TxHousingRecords } from '~/utils/housingLedger'
 import { baseTxId, expandParts, partRows, partsError, remapParts, type TxPart } from '~/utils/txSplit'
+import { applyManualRefunds, refundedAmounts } from '~/utils/manualRefund'
 import { mirrorPatch, type IePatch } from '~/utils/ieMirror'
 import { carryUserEdits, matchReplaced } from '~/utils/replaceCarry'
 
@@ -59,10 +60,14 @@ const transactions = transactionsRepo.state
  */
 const calcTransactions = computed<Transaction[]>(() => toCalcRows(transactions.value))
 
-/** 목록 → 계산용 행: 카테고리 나누기와 주택 원리금 분할을 반영한다. keep은 나눠서 생긴 몫에만 적용한다 */
+/** 원래 결제 id → 직접 입력한 환불 합계. 필터와 무관하게 전체 거래로 센다 (환불이 다른 달이어도 원래 결제에서 뺀다) */
+const manualRefunded = computed(() => refundedAmounts(transactions.value))
+
+/** 목록 → 계산용 행: 수동 환불과 카테고리 나누기, 주택 원리금 분할을 반영한다. keep은 나눠서 생긴 몫에만 적용한다 */
 function toCalcRows(list: Transaction[], keep?: (t: Transaction) => boolean): Transaction[] {
   const loans = housingRepo.state.value.txSplits
-  return applyLoanSplits(expandParts(list, costTypeForCategory, keep, (t) => !!loans[splitKey(t.id)]), loans)
+  const isLoan = (t: Transaction) => !!loans[splitKey(t.id)]
+  return applyLoanSplits(expandParts(applyManualRefunds(list, manualRefunded.value, isLoan), costTypeForCategory, keep, isLoan), loans)
 }
 
 // 비영속 상태
@@ -1017,6 +1022,38 @@ function editTransactionCore(id: string, edit: CoreEdit): { ok: boolean; changed
   if (!r.ok) return { ok: false, changed: false, reason: r.reason }
   if (r.changed) transactions.value = r.list
   return { ok: true, changed: r.changed }
+}
+
+/** 이 거래에 직접 입력한 환불의 합계 */
+function refundedOf(id: string): number {
+  return manualRefunded.value.get(id) ?? 0
+}
+
+/** 이 거래에 환불을 입력할 수 없는 이유 — 입력할 수 있으면 null */
+function refundBlockReason(t: Transaction): string | null {
+  if (flowKind(t) !== '지출' || t.category === REFUND_CATEGORY) return '지출 거래에만 환불을 입력할 수 있습니다'
+  if (housingRepo.state.value.txSplits[splitKey(t.id)]) return '대출 상환 분할(원금·이자)이 걸린 거래입니다'
+  return null
+}
+
+/** 원래 결제에 연결된 환불 거래를 추가한다 (전액·일부). 원래 결제의 금액은 바꾸지 않는다 */
+function addRefund(originId: string, input: { date: Date; amount: number }): { ok: boolean; id?: string; reason?: string } {
+  const o = transactions.value.find((t) => t.id === originId)
+  if (!o) return { ok: false, reason: '원래 결제를 찾지 못했습니다' }
+  const blocked = refundBlockReason(o)
+  if (blocked) return { ok: false, reason: blocked }
+  const left = o.amount - refundedOf(originId)
+  if (!Number.isFinite(input.amount) || input.amount <= 0) return { ok: false, reason: '환불 금액은 0보다 커야 합니다' }
+  if (input.amount > left) return { ok: false, reason: `환불할 수 있는 금액은 ${left.toLocaleString('ko-KR')}원까지입니다` }
+  if (input.date.getTime() < new Date(o.date.getFullYear(), o.date.getMonth(), o.date.getDate()).getTime()) return { ok: false, reason: '환불 날짜가 결제일보다 빠릅니다' }
+  const id = `manual-${input.date.getTime()}-${Math.random().toString(36).slice(2, 8)}`
+  const tx: Transaction = {
+    id, date: input.date, description: `${o.description} 환불`, amount: input.amount, category: REFUND_CATEGORY,
+    paymentMethod: o.paymentMethod, costType: costTypeForCategory(REFUND_CATEGORY), memberId: o.memberId, refundOf: originId,
+    ...deriveFields(input.date)
+  }
+  transactions.value = [...transactions.value, tx].sort((a, b) => a.date.getTime() - b.date.getTime())
+  return { ok: true, id }
 }
 
 /** 이 거래를 나눌 수 없는 이유 — 나눌 수 있으면 null */
@@ -2156,6 +2193,9 @@ export function useExpenses() {
     updateCategoryMany,
     editTransactionCore,
     splitBlockReason,
+    refundedOf,
+    refundBlockReason,
+    addRefund,
     setSplits,
     toCalcRows,
     calcFilter,
