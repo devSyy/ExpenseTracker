@@ -18,7 +18,12 @@ export type PageSize = (typeof PAGE_SIZE_OPTIONS)[number]
 
 const SORT_KEYS: readonly SortKey[] = ['date', 'description', 'category', 'paymentMethod', 'costType', 'amount']
 
+/** 컬럼 목록 버전 — 2: '올린 사람'(member) 추가 */
+const COLUMNS_VERSION = 2
+
 export interface TxTableView {
+  /** columns를 저장한 시점의 컬럼 목록 버전. 새로 생긴 컬럼과 사용자가 끈 컬럼을 구분하는 데 쓴다 */
+  columnsVersion: number
   /** 표시할 컬럼 키 목록. 숨길 수 없는 컬럼은 여기 없어도 항상 그려진다 */
   columns: ColumnKey[]
   /** 표 영역 높이 — 행 몇 개 분량을 한 화면에 보여 줄지 (넘치면 표 안에서 스크롤) */
@@ -31,7 +36,7 @@ export interface TxTableView {
 }
 
 function defaultTxTableView(): TxTableView {
-  return { columns: [...ALL_COLUMN_KEYS], visibleRows: 10, sortKey: 'date', sortDir: 'desc', pageSize: 20 }
+  return { columnsVersion: COLUMNS_VERSION, columns: [...ALL_COLUMN_KEYS], visibleRows: 10, sortKey: 'date', sortDir: 'desc', pageSize: 20 }
 }
 
 /** 저장값 정규화 — 구버전(필드 없음)·잘못된 값은 기본값으로 */
@@ -43,11 +48,13 @@ export function normalizeTxTableView(raw: unknown): TxTableView | null {
   const sortKey: SortKey = SORT_KEYS.includes(r.sortKey as SortKey) ? (r.sortKey as SortKey) : d.sortKey
   const sortDir: SortDir = r.sortDir === 'asc' || r.sortDir === 'desc' ? r.sortDir : d.sortDir
   const pageSize: PageSize = PAGE_SIZE_OPTIONS.includes(r.pageSize as PageSize) ? (r.pageSize as PageSize) : d.pageSize
-  const rest = { visibleRows, sortKey, sortDir, pageSize }
+  const rest = { columnsVersion: COLUMNS_VERSION, visibleRows, sortKey, sortDir, pageSize }
   if (!Array.isArray(r.columns)) return { columns: d.columns, ...rest }
   // 저장된 값에 모르는 키가 섞여 있어도(구버전/수동 편집) 알려진 키만 남긴다
   const known = new Set<string>(ALL_COLUMN_KEYS)
   const cols = r.columns.filter((c): c is ColumnKey => typeof c === 'string' && known.has(c))
+  // 구버전 저장값에는 '올린 사람'이 없다 — 사용자가 끈 게 아니라 없던 컬럼이므로 켜 준다
+  if (!(typeof r.columnsVersion === 'number' && r.columnsVersion >= 2) && !cols.includes('member')) cols.push('member')
   // 숨길 수 없는 컬럼은 저장값과 무관하게 항상 포함
   for (const c of ALL_COLUMN_KEYS) {
     if (!HIDEABLE_COLUMN_KEYS.includes(c) && !cols.includes(c)) cols.push(c)

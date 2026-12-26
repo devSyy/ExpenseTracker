@@ -162,7 +162,7 @@ export function autoExcludeTargets(list: Transaction[], noRefundTag: (t: Transac
 // ─────────────────────────────────────────
 
 export type ColumnKey =
-  | 'date' | 'description' | 'category' | 'paymentMethod' | 'costType' | 'amount' | 'exclude'
+  | 'date' | 'description' | 'category' | 'paymentMethod' | 'member' | 'costType' | 'amount' | 'exclude'
 
 export interface ColumnDef {
   key: ColumnKey
@@ -180,6 +180,8 @@ export const TX_COLUMNS: readonly ColumnDef[] = [
   { key: 'description',   label: '내용',      width: 360,  hideable: false, sortKey: 'description' },
   { key: 'category',      label: '카테고리',  width: null, hideable: true,  sortKey: 'category' },
   { key: 'paymentMethod', label: '결제수단',  width: null, hideable: true,  sortKey: 'paymentMethod' },
+  // 올린 구성원(tx.memberId) — 구성원이 2명 이상일 때만 화면에 나온다 (TransactionsTable)
+  { key: 'member',        label: '올린 사람', width: 96,   hideable: true,  sortKey: null },
   { key: 'costType',      label: '구분',      width: 88,   hideable: true,  sortKey: 'costType' },
   { key: 'amount',        label: '금액',      width: 124,  hideable: false, sortKey: 'amount' },
   { key: 'exclude',       label: '지출 제외', width: 80,   hideable: true,  sortKey: null }

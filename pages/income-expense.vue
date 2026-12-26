@@ -7,11 +7,14 @@ import {
   incomeCategoryOptions,
   expenseCategoryOptions,
   INCOME_EXPENSE_PAYMENT_METHODS as PAYMENT_METHODS,
+  dashboardAggId,
   type TxKind,
   type IncomeExpenseTx
 } from '~/composables/useIncomeExpense'
 import { useExpenses } from '~/composables/useExpenses'
 import { useTaxonomies } from '~/composables/useTaxonomies'
+import { useFamily } from '~/composables/useFamily'
+import { isAggSourceId } from '~/utils/importAgg'
 import { useTxMeta, normalizeTag } from '~/composables/useTxMeta'
 import { withBackupHint } from '~/utils/backupHint'
 import { isRowClick } from '~/composables/useOpenTx'
@@ -33,6 +36,12 @@ const {
   entryCount
 } = useIncomeExpense()
 const { transactions: allDashboardTxs } = useExpenses()
+const { members, activeMembers, primaryMemberId, resolveEntryMember } = useFamily()
+
+// ── 올린 사람 ── 체크한 구성원이 2명 이상일 때만 고르고 보여 준다
+const showMembers = computed(() => activeMembers.value.length > 1)
+const ownerIdOf = (t: { memberId?: string }) => t.memberId ?? primaryMemberId.value ?? ''
+const ownerOf = (t: { memberId?: string }) => members.value.find((m) => m.id === ownerIdOf(t))
 
 /**
  * 가져오기 대상이 되는 대시보드 사용내역.
@@ -190,7 +199,7 @@ function onImportFromDashboard() {
     notify('ok', `이미 ${r.skipped}건이 모두 가져와져 있습니다`)
   } else if (r.added > 0) {
     expandFilterToCoverAll()
-    notify('ok', withBackupHint(`월×카테고리 합계 ${r.added}건을 지출로 자동 입력했습니다${r.skipped > 0 ? ` · ${r.skipped}건 중복 제외` : ''}`))
+    notify('ok', withBackupHint(`월×카테고리×구성원 합계 ${r.added}건을 지출로 자동 입력했습니다${r.skipped > 0 ? ` · ${r.skipped}건 중복 제외` : ''}`))
   } else {
     notify('err', '가져올 거래가 없습니다')
   }
@@ -232,7 +241,9 @@ function emptyForm() {
     paymentMethod: PAYMENT_METHODS[0],
     description: '',
     note: '',
-    tagText: ''
+    tagText: '',
+    /** 올린 사람 — 비어 있으면 업로드 대상(주 멤버)을 따른다 */
+    memberId: ''
   }
 }
 const form = reactive(emptyForm())
@@ -279,7 +290,8 @@ function onSubmit() {
     description: form.description,
     paymentMethod: form.paymentMethod,
     amount: amt,
-    note: form.note
+    note: form.note,
+    memberId: resolveEntryMember(form.memberId)
   })
   if (!tx) { notify('err', '저장에 실패했습니다'); return }
   const newTags = form.tagText.split(/[,\s]+/).map(normalizeTag).filter(Boolean)
@@ -288,7 +300,7 @@ function onSubmit() {
   // 저장한 거래가 현재 조회 범위 밖이면 바로 보이도록 범위를 넓힌다
   if (flt.startDate && form.date < flt.startDate) flt.startDate = form.date
   if (flt.endDate && form.date > flt.endDate) flt.endDate = form.date
-  // 동일 구분으로 연속 입력하기 쉽도록 금액·내용·비고만 초기화
+  // 동일 구분·올린 사람으로 연속 입력하기 쉽도록 금액·내용·비고만 초기화
   form.amount = null
   form.description = ''
   form.note = ''
@@ -378,14 +390,13 @@ const categoryGroups = computed<CategoryGroup[]>(() => {
 // ── 펼침 상세: 사용내역 원본 거래 ──
 //
 // 사용내역에서 '월×카테고리 합계'로 가져온 항목은 합계 1줄이라, 펼쳤을 때 의미가 없다.
-// 같은 (연월, 카테고리)의 대시보드 거래를 풀어서 보여 준다.
-// 키 규칙은 useIncomeExpense.importFromDashboard의 sourceId(`agg::<연월>::<카테고리>`)와 같아야 한다.
+// 같은 묶음(연월·카테고리·올린 구성원)의 대시보드 거래를 풀어서 보여 준다.
+// 합계를 만들 때와 같은 키(dashboardAggId)를 쓰므로 펼친 거래의 합이 합계와 같다.
 const dashIndex = computed(() => {
   const m = new Map<string, Transaction[]>()
   for (const t of dashboardTxs.value) {
-    const ym = t.monthLabel || (t.date instanceof Date ? ymd(t.date).slice(0, 7) : '')
-    if (!ym) continue
-    const key = `${ym}::${(t.category ?? '').trim() || '기타'}`
+    const key = dashboardAggId(t)
+    if (!key) continue
     const arr = m.get(key)
     if (arr) arr.push(t)
     else m.set(key, [t])
@@ -400,6 +411,8 @@ interface DetailRow {
   paymentMethod: string
   note: string
   amount: number
+  /** 올린 사람 이름 */
+  member: string
   /** 수입/지출 관리의 항목(수정·삭제 가능). 대시보드 원본 거래면 null — 수정은 거래내역 메뉴에서 */
   entry: IncomeExpenseTx | null
   /** 대시보드 거래내역에서 이 행에 해당하는 거래 id — 원본 거래, 개별 가져오기의 원본, 수기 입력의 미러 */
@@ -409,7 +422,7 @@ interface DetailRow {
 function detailsOf(g: CategoryGroup): DetailRow[] {
   const rows: DetailRow[] = []
   for (const t of g.items) {
-    const src = t.source === 'dashboard' && t.sourceId?.startsWith('agg::') ? dashIndex.value.get(t.sourceId.slice(5)) : undefined
+    const src = t.source === 'dashboard' && isAggSourceId(t.sourceId) ? dashIndex.value.get(t.sourceId!) : undefined
     if (src && src.length > 0) {
       for (const d of src) {
         rows.push({
@@ -419,12 +432,13 @@ function detailsOf(g: CategoryGroup): DetailRow[] {
           paymentMethod: d.paymentMethod ?? '',
           note: d.note ?? '',
           amount: Math.abs(Number(d.amount) || 0),
+          member: ownerOf(d)?.name ?? '',
           entry: null,
           dashTxId: d.id
         })
       }
     } else {
-      rows.push({ id: t.id, date: t.date, description: t.description, paymentMethod: t.paymentMethod, note: t.note, amount: t.amount, entry: t, dashTxId: dashTxIdOf(t)! })
+      rows.push({ id: t.id, date: t.date, description: t.description, paymentMethod: t.paymentMethod, note: t.note, amount: t.amount, member: ownerOf(t)?.name ?? '', entry: t, dashTxId: dashTxIdOf(t)! })
     }
   }
   return rows.sort((a, b) => b.date.localeCompare(a.date))
@@ -436,7 +450,7 @@ function detailsOf(g: CategoryGroup): DetailRow[] {
  * 월·카테고리 합산으로 가져온 항목(agg::)은 여러 거래를 묶은 것이라 한 거래로 갈 수 없다 → null.
  */
 function dashTxIdOf(t: IncomeExpenseTx): string | null {
-  if (t.source === 'dashboard' && t.sourceId) return t.sourceId.startsWith('agg::') ? null : t.sourceId
+  if (t.source === 'dashboard' && t.sourceId) return isAggSourceId(t.sourceId) ? null : t.sourceId
   return `ie::${t.id}`
 }
 
@@ -501,7 +515,10 @@ const editDraft = reactive({
   description: '',
   paymentMethod: '',
   amount: null as number | null,
-  note: ''
+  note: '',
+  memberId: '',
+  /** 사용내역에서 가져온 항목 — 원본 거래를 따라 다시 만들어지므로 올린 사람을 바꿀 수 없다 */
+  imported: false
 })
 // 설정에서 삭제·유형 변경된 카테고리를 가진 거래도 편집 select가 빈 칸이 되지 않게 현재 값을 포함한다
 const editCategoryOptions = computed(() => {
@@ -518,6 +535,8 @@ function startEdit(t: IncomeExpenseTx) {
   editDraft.paymentMethod = t.paymentMethod
   editDraft.amount = t.amount
   editDraft.note = t.note
+  editDraft.memberId = ownerIdOf(t)
+  editDraft.imported = t.source === 'dashboard'
 }
 /** 카테고리 합산의 펼친 행에서 '수정' → 거래별 상세로 전환하고 해당 거래가 있는 페이지로 이동 */
 function startEditFromGroup(t: IncomeExpenseTx) {
@@ -540,9 +559,10 @@ function commitEdit() {
   if (!editingId.value) return
   const amt = Number(editDraft.amount)
   if (!editDraft.date || !Number.isFinite(amt) || amt <= 0) { notify('err', '날짜와 금액을 확인하세요'); return }
+  const prev = transactions.value.find((x) => x.id === editingId.value)
   // 추가 폼과 같은 날짜 검사 — '0099'가 99년 거래로 저장되지 않게. 날짜를 바꾸지 않은 옛 항목은 그대로 둔다
-  const prevDate = transactions.value.find((x) => x.id === editingId.value)?.date
-  if (editDraft.date !== prevDate && !parseInputDate(editDraft.date)) { notify('err', '날짜가 올바르지 않습니다 (1900~2999년)'); return }
+  if (editDraft.date !== prev?.date && !parseInputDate(editDraft.date)) { notify('err', '날짜가 올바르지 않습니다 (1900~2999년)'); return }
+  const memberChanged = !editDraft.imported && !!editDraft.memberId && !!prev && editDraft.memberId !== ownerIdOf(prev)
   update(editingId.value, {
     date: editDraft.date,
     kind: editDraft.kind,
@@ -550,7 +570,8 @@ function commitEdit() {
     description: editDraft.description,
     paymentMethod: editDraft.paymentMethod,
     amount: amt,
-    note: editDraft.note
+    note: editDraft.note,
+    ...(memberChanged ? { memberId: editDraft.memberId } : {})
   })
   editingId.value = null
   notify('ok', withBackupHint('수정되었습니다'))
@@ -637,7 +658,7 @@ function fmtNet(n: number): string {
           이 이미 가져와져 있습니다.
         </p>
         <p class="text-xs text-slate-400 mt-0.5">
-          가져오기는 거래를 <b class="text-slate-200">월×카테고리</b>로 묶어 지출 합계로 입력하며, 같은 (연월, 카테고리)는 중복 추가되지 않습니다.
+          가져오기는 거래를 <b class="text-slate-200">월×카테고리×올린 사람</b>으로 묶어 합계로 입력하며, 같은 묶음은 중복 추가되지 않습니다.
         </p>
       </div>
       <div class="flex gap-2 flex-wrap">
@@ -784,6 +805,17 @@ function fmtNet(n: number): string {
             class="form-input mt-1"
             @keydown.enter="onSubmit"
           />
+        </div>
+        <div v-if="showMembers">
+          <label class="kpi-label" for="ie-member">올린 사람</label>
+          <select
+            id="ie-member"
+            :value="resolveEntryMember(form.memberId)"
+            class="form-input mt-1"
+            @change="form.memberId = ($event.target as HTMLSelectElement).value"
+          >
+            <option v-for="m in activeMembers" :key="m.id" :value="m.id">{{ m.name }}</option>
+          </select>
         </div>
       </div>
 
@@ -999,7 +1031,7 @@ function fmtNet(n: number): string {
                   <td class="py-1.5 px-3"></td>
                   <td class="py-1.5 px-3 tabular-nums text-slate-500 text-xs">{{ r.date }}</td>
                   <td class="py-1.5 px-3 text-slate-600 text-xs cell-ellipsis" colspan="2" :title="r.description || ''">{{ r.description || '–' }}</td>
-                  <td class="py-1.5 px-3 text-slate-500 text-xs cell-ellipsis" colspan="3" :title="r.note ? `${r.paymentMethod} · ${r.note}` : r.paymentMethod">{{ r.paymentMethod }}<span v-if="r.note" class="ml-2 text-slate-400">· {{ r.note }}</span></td>
+                  <td class="py-1.5 px-3 text-slate-500 text-xs cell-ellipsis" colspan="3" :title="[r.paymentMethod, showMembers ? r.member : '', r.note].filter(Boolean).join(' · ')">{{ r.paymentMethod }}<span v-if="showMembers && r.member" class="ml-2">· {{ r.member }}</span><span v-if="r.note" class="ml-2 text-slate-400">· {{ r.note }}</span></td>
                   <td
                     :class="[
                       'py-1.5 px-3 text-right tabular-nums text-xs whitespace-nowrap',
@@ -1047,13 +1079,14 @@ function fmtNet(n: number): string {
           '날짜'는 <input type="date">가 들어갈 폭(148px)을 기준으로 잡았다 — 더 줄이면 편집 행에서 잘린다.
           남는 폭은 '내용'과 '비고'가 나눠 가진다.
         -->
-        <table class="ie-table ie-tx-table text-sm">
+        <table :class="['ie-table ie-tx-table text-sm', showMembers ? 'ie-tx-table-member' : '']">
           <colgroup>
             <col class="tx-col-date" />
             <col class="tx-col-kind" />
             <col class="tx-col-category" />
             <col class="tx-col-desc" />
             <col class="tx-col-payment" />
+            <col v-if="showMembers" class="tx-col-member" />
             <col class="tx-col-amount" />
             <col class="tx-col-note" />
             <col class="tx-col-actions" />
@@ -1065,6 +1098,7 @@ function fmtNet(n: number): string {
               <th class="py-2 px-3">카테고리</th>
               <th class="py-2 px-3">내용</th>
               <th class="py-2 px-3">결제수단</th>
+              <th v-if="showMembers" class="py-2 px-3">올린 사람</th>
               <th class="py-2 px-3 text-right">금액</th>
               <th class="py-2 px-3">비고</th>
               <th class="py-2 px-3 text-center">관리</th>
@@ -1093,6 +1127,9 @@ function fmtNet(n: number): string {
                 </td>
                 <td class="py-2 px-3 text-slate-700 cell-ellipsis" :title="t.description || ''">{{ t.description || '–' }}</td>
                 <td class="py-2 px-3 text-slate-600 cell-ellipsis" :title="t.paymentMethod">{{ t.paymentMethod }}</td>
+                <td v-if="showMembers" class="py-2 px-3 text-slate-600 cell-ellipsis" :title="ownerOf(t)?.name">
+                  <span class="inline-block h-2 w-2 rounded-full mr-1" :style="{ background: ownerOf(t)?.color }"></span>{{ ownerOf(t)?.name }}
+                </td>
                 <td
                   :class="[
                     'py-2 px-3 text-right tabular-nums font-semibold',
@@ -1134,6 +1171,17 @@ function fmtNet(n: number): string {
                     <option v-for="p in paymentOptions" :key="p" :value="p">{{ p }}</option>
                   </select>
                 </td>
+                <td v-if="showMembers" class="py-2 px-3">
+                  <select
+                    v-model="editDraft.memberId"
+                    class="form-input-sm disabled:bg-slate-100 disabled:text-slate-400"
+                    aria-label="올린 사람"
+                    :disabled="editDraft.imported"
+                    :title="editDraft.imported ? '사용내역에서 가져온 항목은 원본 거래의 올린 사람을 따릅니다' : '올린 사람'"
+                  >
+                    <option v-for="m in activeMembers" :key="m.id" :value="m.id">{{ m.name }}</option>
+                  </select>
+                </td>
                 <td class="py-2 px-3 text-right">
                   <CommaInput v-model="editDraft.amount" nullable class="form-input-sm text-right tabular-nums" />
                   <KoAmount :value="editDraft.amount" compact />
@@ -1146,14 +1194,14 @@ function fmtNet(n: number): string {
               </tr>
             </template>
             <tr v-if="sortedRows.length === 0">
-              <td colspan="8" class="py-10 text-center text-slate-400 text-sm">
+              <td :colspan="showMembers ? 9 : 8" class="py-10 text-center text-slate-400 text-sm">
                 조건에 맞는 거래가 없습니다.
               </td>
             </tr>
           </tbody>
           <tfoot v-if="sortedRows.length > 0">
             <tr class="border-t-2 border-slate-200 bg-slate-50 font-semibold text-slate-700">
-              <td class="py-2 px-3" colspan="5">합계 (필터 기준 {{ sortedRows.length.toLocaleString('ko-KR') }}건)</td>
+              <td class="py-2 px-3" :colspan="showMembers ? 6 : 5">합계 (필터 기준 {{ sortedRows.length.toLocaleString('ko-KR') }}건)</td>
               <td class="py-2 px-3 text-right tabular-nums whitespace-nowrap" colspan="3">
                 <span class="text-blue-600">+{{ fmtKRW(totalIncome) }}</span>
                 <span class="text-slate-400 mx-1">/</span>
@@ -1266,6 +1314,8 @@ function fmtNet(n: number): string {
  * auto 컬럼이 둘이라 남는 폭을 나눠 가진다 — 한 컬럼만 길어지지 않는다.
  */
 .ie-tx-table { min-width: 1060px; }
+.ie-tx-table-member { min-width: 1172px; }
+.tx-col-member   { width: 112px; }
 .tx-col-date     { width: 148px; }  /* <input type="date"> 기준 — 더 줄이면 편집 행에서 잘린다 */
 .tx-col-kind     { width: 88px; }
 .tx-col-category { width: 132px; }

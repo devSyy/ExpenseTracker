@@ -264,7 +264,7 @@ async function loadSample(memberId: string | null | undefined): Promise<void> {
  * 다른 멤버의 임시/영속 데이터는 어떤 경우에도 영향을 받지 않는다.
  */
 function save(memberId: string | null | undefined): MemberSaveResult {
-  const fallback: MemberSaveResult = { ok: false, count: 0, total: 0, replaced: 0, skipped: 0 }
+  const fallback: MemberSaveResult = { ok: false, count: 0, total: 0, replaced: 0, skipped: 0, kept: 0 }
   if (!memberId) return { ...fallback, reason: '가족 구성원을 먼저 선택해 주세요.' }
 
   const slot = uploadOf(memberId)
@@ -296,6 +296,7 @@ function save(memberId: string | null | undefined): MemberSaveResult {
   slot.savedCount = r.count
   const parts = [`저장 완료 · ${r.count.toLocaleString('ko-KR')}건`]
   if (r.replaced > 0) parts.push(`기존 ${r.replaced.toLocaleString('ko-KR')}건 교체`)
+  if (r.kept > 0) parts.push(`직접 입력 ${r.kept.toLocaleString('ko-KR')}건 유지`)
   if (r.skipped > 0) parts.push(`중복 ${r.skipped.toLocaleString('ko-KR')}건 제외`)
 
   // 보유 카드 명의자 자동 식별 — 이 파일의 결제수단에 연결된 카드 중 명의자가 비어 있는 것만 채운다.

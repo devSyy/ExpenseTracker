@@ -9,6 +9,7 @@ import { flowKind, isSavingsFlow, isCategoryExcluded } from '~/composables/useEx
 import { deriveFields } from '~/utils/classify'
 import type { Transaction } from '~/utils/types'
 import { formatDate } from '~/utils/format'
+import { aggSourceId, isLegacyAggId } from '~/utils/importAgg'
 
 export type TxKind = '수입' | '지출'
 /** 항목 출처 — 'manual'은 사용자가 수기로 입력, 'dashboard'는 사용내역에서 가져옴 */
@@ -90,6 +91,26 @@ export function dashboardKind(t: Transaction): TxKind | null {
   if (k === '수입') return '수입'
   if (t.excluded === true && !isCategoryExcluded(t)) return null
   return '지출'
+}
+
+/** 거래의 연월 (YYYY-MM) — 날짜가 잘못됐으면 빈 문자열 */
+function monthOf(t: Transaction): string {
+  return t.monthLabel || (t.date instanceof Date ? formatDate(t.date).slice(0, 7) : '')
+}
+
+/**
+ * 이 거래가 들어가는 '가져오기 합계' 항목의 sourceId. 가져오지 않는 거래면 null.
+ * 합계를 만들 때와 화면에서 합계를 원본 거래로 펼칠 때 같은 키를 쓴다.
+ * 소속이 없는 거래는 주 멤버 것으로 본다 (대시보드 isMemberActive와 같은 규칙).
+ */
+export function dashboardAggId(t: Transaction): string | null {
+  const kind = dashboardKind(t)
+  const ym = monthOf(t)
+  if (kind === null || !ym) return null
+  const cat = (t.category ?? '').trim() || '기타'
+  // 카테고리 기본 유형과 다른 거래(예: 수입 카테고리의 음수 = 지출)는 별도 묶음으로 분리한다
+  const memberId = t.memberId ?? useFamily().primaryMemberId.value ?? undefined
+  return aggSourceId(ym, cat, kind === kindOfCategory(cat) ? null : kind, memberId)
 }
 
 /** 활성 멤버 필터를 통과한 거래만 노출. memberId 누락 시 primary 소속으로 간주. */
@@ -256,7 +277,7 @@ function monthlyStats(ym: string) {
  *
  * 옵션:
  *  - aggregateBy(기본 'monthCategory'): 'transaction'은 거래 1:1 입력,
- *    'monthCategory'는 (연월, 카테고리)별로 묶어 합계 1건으로 입력
+ *    'monthCategory'는 (연월, 카테고리, 올린 구성원)별로 묶어 합계 1건으로 입력
  *  - onlyNew(기본 true): 이미 가져온(sourceId 동일) 항목은 건너뜀
  *  - replace: dashboard 출처의 모든 항목을 먼저 제거한 뒤 다시 가져옴
  */
@@ -283,6 +304,11 @@ function importFromDashboard(
     const before = base.length
     base = base.filter((t) => t.source !== 'dashboard')
     removed = before - base.length
+  } else if (aggregateBy === 'monthCategory') {
+    // 구성원을 나누지 않던 구버전 합계는 빼고 새로 만든다 — 함께 두면 같은 거래를 두 번 센다
+    const before = base.length
+    base = base.filter((t) => !(t.source === 'dashboard' && isLegacyAggId(t.sourceId)))
+    removed = before - base.length
   }
 
   const existingSourceIds = new Set(
@@ -294,11 +320,12 @@ function importFromDashboard(
   let skipped = 0
 
   if (aggregateBy === 'monthCategory') {
-    // 월×카테고리 집계: 같은 (YYYY-MM, category)에 속한 모든 거래를 합계 한 건으로 변환
+    // 월×카테고리×구성원 집계: 같은 묶음(dashboardAggId)에 속한 모든 거래를 합계 한 건으로 변환
     interface Group {
       ym: string
       category: string
       kind: TxKind
+      memberId: string | undefined
       amount: number
       count: number
       pms: Set<string>
@@ -307,16 +334,13 @@ function importFromDashboard(
     const groups = new Map<string, Group>()
     for (const t of dashboardTxs) {
       const kind = dashboardKind(t)
-      if (kind === null) continue
-      const ym = t.monthLabel || (t.date instanceof Date ? formatDate(t.date).slice(0, 7) : '')
-      if (!ym) continue
+      const key = dashboardAggId(t)
+      if (kind === null || key === null) continue
+      const ym = monthOf(t)
       const cat = (t.category ?? '').trim() || '기타'
-      // 카테고리 기본 유형과 다른 거래(예: 수입 카테고리의 음수 = 지출)는 별도 그룹으로 분리한다.
-      // 기본 유형과 같으면 예전 키(`연월::카테고리`)를 그대로 써서 이미 가져온 항목과 중복되지 않는다.
-      const key = kind === kindOfCategory(cat) ? `${ym}::${cat}` : `${ym}::${cat}::${kind}`
       const dateStr = t.date instanceof Date && !isNaN(t.date.getTime())
         ? formatDate(t.date) : ''
-      const g = groups.get(key) ?? { ym, category: cat, kind, amount: 0, count: 0, pms: new Set(), lastDate: '' }
+      const g = groups.get(key) ?? { ym, category: cat, kind, memberId: t.memberId ?? primaryId, amount: 0, count: 0, pms: new Set(), lastDate: '' }
       g.amount += Math.abs(Number(t.amount) || 0)
       g.count += 1
       if (t.paymentMethod) g.pms.add(t.paymentMethod)
@@ -324,8 +348,7 @@ function importFromDashboard(
       groups.set(key, g)
     }
 
-    for (const [key, g] of groups) {
-      const sourceId = `agg::${key}`
+    for (const [sourceId, g] of groups) {
       if (onlyNew && existingSourceIds.has(sourceId)) { skipped++; continue }
       const pmList = Array.from(g.pms)
       const paymentMethod = pmList.length === 1 ? pmList[0] : pmList.length > 1 ? '여러 건' : '통합'
@@ -344,8 +367,7 @@ function importFromDashboard(
         source: 'dashboard',
         sourceId,
         sourceCount: g.count,
-        // dashboard 거래의 원본 memberId가 있으면 보존, 아니면 primary
-        memberId: dashboardTxs.find((dt) => dt.monthLabel === g.ym && dt.category === g.category && dashboardKind(dt) === g.kind)?.memberId ?? primaryId
+        memberId: g.memberId
       })
       added++
     }
@@ -376,7 +398,7 @@ function importFromDashboard(
     }
   }
 
-  if (!dryRun && (replace || added > 0)) {
+  if (!dryRun && (removed > 0 || replace || added > 0)) {
     allTransactions.value = added > 0 ? [...base, ...newEntries] : base
   }
   return { added, skipped, removed, entries: newEntries }
@@ -384,7 +406,7 @@ function importFromDashboard(
 
 // ── 대시보드 가져오기 항목 자동 동기화 ──
 //
-// '사용내역 가져오기'로 들어온 항목(source='dashboard')은 월×카테고리 합계 스냅샷이다.
+// '사용내역 가져오기'로 들어온 항목(source='dashboard')은 월×카테고리×구성원 합계 스냅샷이다.
 // 대시보드 거래의 카테고리·금액·삭제가 바뀌거나 설정의 카테고리 유형/지출제외가 바뀌면 이 스냅샷이 낡으므로,
 // 변경이 있을 때마다 현재 대시보드 기준으로 다시 만든다. 가져오기를 한 적이 없으면 아무것도 하지 않고,
 // 결과가 같으면 저장소를 건드리지 않아(루프·불필요한 저장 없음) 멱등이다.
@@ -408,9 +430,15 @@ function syncDashboardImports(): void {
   }
 }
 watch(
-  [() => transactionsRepo.state.value, () => useTaxonomies().categories.value],
+  // 주 멤버: 소속이 없는 거래의 합계가 새 주 멤버 쪽으로 따라가야 대시보드와 같다
+  [() => transactionsRepo.state.value, () => useTaxonomies().categories.value, () => useFamily().primaryMemberId.value],
   () => syncDashboardImports()
 )
+// 구버전 합계(구성원 구분 없음)가 남아 있으면 앱을 열 때 한 번 새 묶음으로 바꾼다.
+// 원본 거래가 없으면 다시 만들 수 없으므로 그대로 둔다.
+if (transactionsRepo.state.value.length > 0 && allTransactions.value.some((t) => t.source === 'dashboard' && isLegacyAggId(t.sourceId))) {
+  syncDashboardImports()
+}
 
 /** 설정에서 카테고리 이름이 바뀌거나 삭제되어 옮겨질 때, 수입/지출 관리에 직접 입력한 항목도 같이 옮긴다 */
 function remapCategory(from: string, to: string): number {

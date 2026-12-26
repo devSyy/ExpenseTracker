@@ -18,7 +18,6 @@ import { useAutoRules, ruleMatchCtx } from '~/composables/useAutoRules'
 import { suggestRuleFromEdit, type RuleSuggestion, type RuleTarget } from '~/utils/autoRules'
 import {
   TX_COLUMNS,
-  HIDEABLE_COLUMN_KEYS,
   ALL_COLUMN_KEYS,
   STATUS_FILTERS,
   compareBy,
@@ -54,6 +53,7 @@ const {
   setExcludedMany,
   removeTransactions,
   countMirrored,
+  ownerOf,
   updateTransactions,
   updatePaymentMethod,
   mappedCategoryOf,
@@ -71,7 +71,7 @@ const {
   transactions,
   filters
 } = useExpenses()
-const { activeMemberIds } = useFamily()
+const { activeMemberIds, activeMembers, members, resolveEntryMember } = useFamily()
 const {
   categoryNames,
   visibleCategoryNames,
@@ -191,6 +191,7 @@ const advDateFrom = ref<string>('')
 const advDateTo = ref<string>('')
 const advPayments = ref<Set<string>>(new Set())
 const advStatus = ref<StatusFilter>('all')
+const advMembers = ref<Set<string>>(new Set())
 
 const advAmountMinNum = computed(() => parseAmountInput(advAmountMin.value))
 const advAmountMaxNum = computed(() => parseAmountInput(advAmountMax.value))
@@ -256,6 +257,37 @@ function togglePaymentChip(name: string) {
   advPayments.value = next
 }
 
+// ── 올린 구성원 ──
+// 거래의 소속(ownerOf: memberId, 없으면 주 멤버)을 보여 준다 — 실제로 쓴 사람이 아니라 올린 사람이다.
+// 구성원이 1명이면 모든 행이 같은 이름이라 컬럼과 필터를 모두 숨긴다.
+const showMembers = computed(() => members.value.length > 1)
+const memberById = computed(() => new Map(members.value.map((m) => [m.id, m])))
+function memberOf(t: Transaction) {
+  return memberById.value.get(ownerOf(t) ?? '')
+}
+/** 실제로 거는 구성원 필터 — 선택한 뒤 삭제된 구성원은 뺀다 (칩이 없어 풀 수 없으므로) */
+const memberFilter = computed<Set<string>>(() =>
+  showMembers.value ? new Set([...advMembers.value].filter((id) => memberById.value.has(id))) : new Set()
+)
+/** 구성원 칩 — 사이드바에서 체크한 구성원 + 이미 선택한 구성원(0건이어도 풀 수 있게) */
+const memberChips = computed<Array<{ id: string; name: string; color: string; count: number }>>(() => {
+  if (!showMembers.value) return []
+  const counts = new Map<string, number>()
+  for (const t of cardRows.value) {
+    const id = ownerOf(t)
+    if (id) counts.set(id, (counts.get(id) ?? 0) + 1)
+  }
+  return members.value
+    .filter((m) => activeMemberIds.value.includes(m.id) || memberFilter.value.has(m.id))
+    .map((m) => ({ id: m.id, name: m.name, color: m.color, count: counts.get(m.id) ?? 0 }))
+})
+function toggleMemberChip(id: string) {
+  const next = new Set(memberFilter.value)
+  if (next.has(id)) next.delete(id)
+  else next.add(id)
+  advMembers.value = next
+}
+
 /** 적용 중인 고급 필터 개수 — 접어 뒀을 때도 걸려 있다는 걸 배지로 알린다 */
 const advActiveCount = computed<number>(() => {
   let n = 0
@@ -263,6 +295,7 @@ const advActiveCount = computed<number>(() => {
   if (advDateFrom.value || advDateTo.value) n++
   if (advPayments.value.size > 0) n++
   if (advStatus.value !== 'all') n++
+  if (memberFilter.value.size > 0) n++
   return n
 })
 
@@ -273,6 +306,7 @@ function clearAdvanced() {
   advDateTo.value = ''
   advPayments.value = new Set()
   advStatus.value = 'all'
+  advMembers.value = new Set()
 }
 
 /** 상태 필터 판정 — useExpenses의 집계 규칙과 같은 기준을 쓴다 */
@@ -294,13 +328,15 @@ const advFiltered = computed<Transaction[]>(() => {
   const from = advDateFrom.value
   const to = advDateTo.value
   const pays = advPayments.value
+  const who = memberFilter.value
   const noFilter =
-    lo == null && hi == null && !from && !to && pays.size === 0 && advStatus.value === 'all'
+    lo == null && hi == null && !from && !to && pays.size === 0 && who.size === 0 && advStatus.value === 'all'
   if (noFilter) return searchFiltered.value
   return searchFiltered.value.filter((t) => {
     if (!inAmountRange(t, lo, hi)) return false
     if (!inDateRange(t, from, to)) return false
     if (pays.size > 0 && !pays.has(t.paymentMethod)) return false
+    if (who.size > 0 && !who.has(ownerOf(t) ?? '')) return false
     if (!matchesStatus(t)) return false
     return true
   })
@@ -348,6 +384,7 @@ const visibleColumns = computed<Set<ColumnKey>>(() => {
   const saved = new Set(txTableViewRepo.state.value.columns)
   // 숨길 수 없는 컬럼은 저장값과 무관하게 항상 켠다
   for (const c of TX_COLUMNS) if (!c.hideable) saved.add(c.key)
+  if (!showMembers.value) saved.delete('member')
   return saved
 })
 function showCol(key: ColumnKey): boolean {
@@ -409,10 +446,10 @@ const tableSizeVars = computed<Record<string, string | number>>(() => ({
   ...(measuredRowH.value ? { '--tx-row-h': `${measuredRowH.value}px` } : {}),
   ...(measuredHeadH.value ? { '--tx-head-h': `${measuredHeadH.value}px` } : {})
 }))
-const hiddenColumnCount = computed(() => HIDEABLE_COLUMN_KEYS.filter((k) => !showCol(k)).length)
+const hiddenColumnCount = computed(() => hideableColumns.value.filter((c) => !showCol(c.key)).length)
 /** 정렬 가능한 컬럼만 헤더 버튼을 그린다 */
 const columnDefs = TX_COLUMNS
-const hideableColumns = TX_COLUMNS.filter((c) => c.hideable)
+const hideableColumns = computed(() => TX_COLUMNS.filter((c) => c.hideable && (c.key !== 'member' || showMembers.value)))
 
 /** 표 최소 폭 — 컬럼을 끄면 함께 줄어든다 (table-layout:fixed라 직접 계산해야 한다) */
 const tableMinWidthPx = computed(() => tableMinWidth(visibleColumns.value, deleteMode.value ? 40 : 0))
@@ -486,7 +523,7 @@ watch([sortKey, sortDir], () => { page.value = 1 })
 // 테이블 검색어 변경 시 1페이지로 리셋
 watch(tableSearch, () => { page.value = 1 })
 // 고급 필터 변경 시 1페이지로 리셋
-watch([advAmountMin, advAmountMax, advDateFrom, advDateTo, advPayments, advStatus], () => { page.value = 1 })
+watch([advAmountMin, advAmountMax, advDateFrom, advDateTo, advPayments, advStatus, advMembers], () => { page.value = 1 })
 
 function goFirst() { page.value = 1 }
 function goPrev()  { if (page.value > 1) page.value-- }
@@ -1190,7 +1227,9 @@ function emptyDraft() {
     category: '기타' as string,
     paymentMethod: '기타결제' as string,
     costType: '변동비' as CostType,
-    note: ''
+    note: '',
+    /** 올린 사람 — 비어 있으면 업로드 대상(주 멤버)을 따른다 */
+    memberId: ''
   }
 }
 const draft = ref(emptyDraft())
@@ -1221,11 +1260,12 @@ function onSubmitAdd() {
     category: draft.value.category,
     paymentMethod: draft.value.paymentMethod,
     costType: draft.value.costType,
-    note: draft.value.note
+    note: draft.value.note,
+    memberId: draft.value.memberId
   })
   if (!tx) { addError.value = '추가에 실패했습니다'; return }
   if (keepAdding.value) {
-    // 계속 입력 — 날짜·카테고리·결제수단·구분은 그대로 두고 내용·금액·메모만 비운다 (같은 날 여러 건 입력용)
+    // 계속 입력 — 날짜·카테고리·결제수단·구분·올린 사람은 그대로 두고 내용·금액·메모만 비운다 (같은 날 여러 건 입력용)
     draft.value = { ...draft.value, description: '', amount: 0, note: '' }
   } else {
     draft.value = emptyDraft()
@@ -1536,7 +1576,7 @@ function saveMetaCore(v: { date: Date; amount: number; description: string }): {
         <button
           type="button"
           :class="['tool-btn', showAdvanced || advActiveCount > 0 ? 'tool-btn-on' : '']"
-          :title="advActiveCount > 0 ? `고급 필터 ${advActiveCount}개 적용 중` : '금액·날짜 범위, 결제수단, 상태로 좁히기'"
+          :title="advActiveCount > 0 ? `고급 필터 ${advActiveCount}개 적용 중` : showMembers ? '금액·날짜 범위, 올린 사람, 결제수단, 상태로 좁히기' : '금액·날짜 범위, 결제수단, 상태로 좁히기'"
           @click="showAdvanced = !showAdvanced"
         >
           필터
@@ -1623,6 +1663,30 @@ function saveMetaCore(v: { date: Date; amount: number; description: string }): {
               @click="advStatus = f.value"
             >{{ f.label }}</button>
           </div>
+        </div>
+      </div>
+
+      <div v-if="memberChips.length > 0" class="adv-field mt-2" data-test="member-filter">
+        <label class="adv-label">올린 사람 <span class="adv-label-sub">(여러 명 선택 가능)</span></label>
+        <div class="adv-row flex-wrap">
+          <button
+            type="button"
+            :class="['cat-chip', memberFilter.size === 0 ? 'cat-chip-active' : '']"
+            @click="advMembers = new Set()"
+          >전체</button>
+          <button
+            v-for="m in memberChips"
+            :key="m.id"
+            type="button"
+            :class="['cat-chip', memberFilter.has(m.id) ? 'cat-chip-active' : '']"
+            :aria-pressed="memberFilter.has(m.id)"
+            :title="`${m.name} · ${m.count.toLocaleString('ko-KR')}건`"
+            @click="toggleMemberChip(m.id)"
+          >
+            <span class="member-dot" :style="{ background: m.color }" />
+            {{ m.name }}
+            <span class="cat-chip-count">{{ m.count }}</span>
+          </button>
         </div>
       </div>
 
@@ -1739,7 +1803,18 @@ function saveMetaCore(v: { date: Date; amount: number; description: string }): {
             <option value="고정비">고정비</option>
           </select>
         </div>
-        <div class="md:col-span-3">
+        <div v-if="activeMembers.length > 1" class="md:col-span-1">
+          <label class="kpi-label" for="tx-add-member">올린 사람</label>
+          <select
+            id="tx-add-member"
+            :value="resolveEntryMember(draft.memberId)"
+            class="mt-1 w-full rounded-md border-slate-300 text-sm"
+            @change="draft.memberId = ($event.target as HTMLSelectElement).value"
+          >
+            <option v-for="m in activeMembers" :key="m.id" :value="m.id">{{ m.name }}</option>
+          </select>
+        </div>
+        <div :class="activeMembers.length > 1 ? 'md:col-span-2' : 'md:col-span-3'">
           <label class="kpi-label">메모(선택)</label>
           <input v-model="draft.note" type="text" class="mt-1 w-full rounded-md border-slate-300 text-sm" />
         </div>
@@ -1784,6 +1859,7 @@ function saveMetaCore(v: { date: Date; amount: number; description: string }): {
           <col class="col-desc" />
           <col v-if="showCol('category')" class="col-category" />
           <col v-if="showCol('paymentMethod')" class="col-payment" />
+          <col v-if="showCol('member')" class="col-member" />
           <col v-if="showCol('costType')" class="col-costtype" />
           <col class="col-amount" />
           <col v-if="showCol('exclude')" class="col-exclude" />
@@ -1842,6 +1918,7 @@ function saveMetaCore(v: { date: Date; amount: number; description: string }): {
                 결제수단 <span class="sort-arrow">{{ sortIndicator('paymentMethod') }}</span>
               </button>
             </th>
+            <th v-if="showCol('member')" class="py-2 pr-3 whitespace-nowrap" title="이 거래를 올리거나 입력한 구성원입니다 (실제 쓴 사람과 다를 수 있습니다)">올린 사람</th>
             <th v-if="showCol('costType')" class="py-2 pr-3">
               <button
                 type="button"
@@ -2055,6 +2132,14 @@ function saveMetaCore(v: { date: Date; amount: number; description: string }): {
                 </select>
                 <span v-else-if="lcOptions(t)[0]" class="lc-name">{{ lcOptions(t)[0]!.name }}</span>
               </div>
+            </td>
+
+            <!-- 올린 사람: 표시 전용 -->
+            <td v-if="showCol('member')" class="py-2 pr-3 text-slate-600">
+              <span v-if="memberOf(t)" class="member-cell" :title="memberOf(t)!.name">
+                <span class="member-dot" :style="{ background: memberOf(t)!.color }" />
+                <span class="truncate">{{ memberOf(t)!.name }}</span>
+              </span>
             </td>
 
             <!-- 구분: 인라인 select (고정비/변동비 색상 유지) -->
@@ -2533,6 +2618,8 @@ function saveMetaCore(v: { date: Date; amount: number; description: string }): {
 }
 
 /* 카테고리 칩 필터 */
+.member-cell { display: flex; align-items: center; gap: 5px; min-width: 0; font-size: 12px; }
+.member-dot { display: inline-block; flex: 0 0 auto; width: 8px; height: 8px; border-radius: 9999px; }
 .cat-chip {
   display: inline-flex;
   align-items: center;
@@ -2610,6 +2697,7 @@ function saveMetaCore(v: { date: Date; amount: number; description: string }): {
 .col-select   { width: 40px; }   /* 삭제 모드에서만 렌더된다 */
 .col-date     { width: 88px; }
 .col-desc     { width: 360px; }  /* 상한 있음 — 넓은 화면에서 내용만 계속 늘어나지 않게 */
+.col-member   { width: 96px; }
 .col-costtype { width: 88px; }
 .col-amount   { width: 124px; }
 .col-exclude  { width: 80px; }

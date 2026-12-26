@@ -22,6 +22,7 @@ import { useTxMeta } from '~/composables/useTxMeta'
 import { applyCoreEdit, autoExcludeTargets, mergeUndoDelete, planRelated, type CoreEdit, type RelatedPlan } from '~/utils/txTable'
 import { progressCutoff, withinCutoff, cutoffSuffix, type DayCutoff } from '~/utils/periodCompare'
 import { mirroredInflowIds, signedSavingsAmount } from '~/utils/savingsWithdrawal'
+import { dropMatchedRows, isDirectEntry, matchDirectEntries } from '~/utils/directEntry'
 import { linkLegacyRefundPeers, negativeConventionInflowIds, reclassifyRefunds, unlinkStaleRefunds, type ReclassifyResult } from '~/utils/refund'
 import { REFUND_CATEGORY, DEFAULT_INCOME_CATEGORIES, type TxType } from '~/utils/types'
 import type {
@@ -1660,6 +1661,8 @@ export interface NewTransactionInput {
   paymentMethod?: PaymentMethod
   costType?: CostType
   note?: string
+  /** 올린 사람 — 없거나 표시 중이 아닌 구성원이면 업로드 대상 (useFamily.resolveEntryMember) */
+  memberId?: string
 }
 
 function addTransaction(input: NewTransactionInput): Transaction | null {
@@ -1693,7 +1696,7 @@ function addTransaction(input: NewTransactionInput): Transaction | null {
     note: input.note?.trim() || undefined,
     // 업로드와 같은 대상 — 주 멤버가 체크 해제돼 있으면 체크된 가족 중 첫 번째.
     // 주 멤버로 고정하면 화면에 보이지 않는 가족에게 들어가 "추가됨"인데 표에서 사라진다.
-    memberId: fam.uploadTargetMemberId.value ?? fam.primaryMemberId.value ?? undefined,
+    memberId: fam.resolveEntryMember(input.memberId),
     ...deriveFields(d)
   }
   // 날짜 순서를 유지해 끼워 넣는다 (업로드·미러 동기화도 날짜순으로 저장한다)
@@ -1726,6 +1729,11 @@ function countOfMember(memberId: string): number {
   return transactionsOf(memberId).length
 }
 
+/** 그 멤버의 직접 입력 거래 수 — 교체 저장해도 지워지지 않는다 */
+function directCountOfMember(memberId: string): number {
+  return transactionsOf(memberId).filter(isDirectEntry).length
+}
+
 /** 특정 멤버의 마지막 저장 메타 */
 function memberMeta(memberId: string) {
   return repoMemberMeta(memberId)
@@ -1741,15 +1749,18 @@ export interface MemberSaveResult {
   total: number
   /** replace 모드에서 교체(제거)된 기존 건수 */
   replaced: number
-  /** append 모드에서 중복으로 건너뛴 건수 */
+  /** 이미 있는 거래와 같아 건너뛴 파일 행 수 (append는 기존 업로드, 두 모드 모두 직접 입력한 거래) */
   skipped: number
+  /** replace 모드에서 지우지 않고 남긴 직접 입력 거래 수 */
+  kept: number
   reason?: string
 }
 
 /**
  * 업로드된 임시 거래를 "해당 멤버에게만" 영속화한다.
- * - replace: 그 멤버의 기존 거래를 새 데이터로 교체 (다른 멤버 데이터는 그대로)
+ * - replace: 그 멤버의 기존 업로드 거래를 새 데이터로 교체 (다른 멤버 데이터는 그대로)
  * - append : 그 멤버의 기존 거래에 추가 (날짜·내용·금액·부호·결제수단이 같은 행은 기존 건수만큼 건너뜀 — 업로드 원본 값 기준)
+ * 두 모드 모두 직접 입력한 거래는 남기고, 같은 거래가 파일에 있으면 파일 쪽 행을 건너뛴다 (utils/directEntry.ts)
  */
 function saveMemberTransactions(
   memberId: string | null | undefined,
@@ -1757,7 +1768,7 @@ function saveMemberTransactions(
   name: string,
   mode: SaveMode = 'replace'
 ): MemberSaveResult {
-  const empty: MemberSaveResult = { ok: false, count: 0, total: transactions.value.length, replaced: 0, skipped: 0 }
+  const empty: MemberSaveResult = { ok: false, count: 0, total: transactions.value.length, replaced: 0, skipped: 0, kept: 0 }
   if (!memberId) {
     return { ...empty, reason: '가족 구성원이 선택되지 않았습니다.' }
   }
@@ -1784,18 +1795,22 @@ function saveMemberTransactions(
     return { ...tx, memberId, id, ...(tx.refundPeer ? { refundPeer: peer } : {}), ...(tx.refundPeers ? { refundPeers: peers } : {}) }
   })
 
-  let mine: Transaction[]
-  let replaced = 0
+  const direct = existing.filter(isDirectEntry)
+  const uploaded = existing.filter((t) => !isDirectEntry(t))
+  let fresh = tagged
   let skipped = 0
   if (mode === 'append') {
     // 기존에 같은 키가 n건 있으면 새 파일의 같은 키는 n건까지만 중복으로 본다 (utils/dupKey.ts)
-    const picked = pickAppendable(existing, tagged)
-    mine = [...existing, ...picked.added]
+    const picked = pickAppendable(uploaded, tagged)
+    fresh = picked.added
     skipped = picked.skipped
-  } else {
-    replaced = existing.length
-    mine = tagged
   }
+  const matched = matchDirectEntries(direct, fresh, uploaded, (t) => isIncomeTransaction(t) || isSavingsWithdrawal(t))
+  const result = dropMatchedRows(direct, fresh, matched)
+  skipped += matched.size
+  const replaced = mode === 'append' ? 0 : uploaded.length
+  const kept = mode === 'append' ? 0 : direct.length
+  const mine = [...(mode === 'append' ? uploaded : []), ...result.direct, ...result.added]
 
   const merged = [...others, ...mine].sort((a, b) => a.date.getTime() - b.date.getTime())
   const r = repoSaveTransactions(merged, name || fileName.value, {
@@ -1816,7 +1831,7 @@ function saveMemberTransactions(
   // 중복으로 건너뛴 행은 저장되지 않았으므로 빠진다
   commitAutoRuleEffects(new Map(mine.filter((t) => ruleOf.has(t.id)).map((t) => [t.id, ruleOf.get(t.id)!])))
 
-  return { ok: true, count: mine.length, total: merged.length, replaced, skipped }
+  return { ok: true, count: mine.length, total: merged.length, replaced, skipped, kept }
 }
 
 // ── 영속화 ──
@@ -1975,7 +1990,9 @@ export function useExpenses() {
     countByPayment,
     addTransaction,
     transactionsOf,
+    ownerOf,
     countOfMember,
+    directCountOfMember,
     memberMeta,
     saveMemberTransactions,
     saveToStorage,

@@ -10,7 +10,7 @@ import { useFamily } from '~/composables/useFamily'
 const props = defineProps<{ memberId: string }>()
 
 const { uploadOf, handleFile, loadSample, save, reset, ACCEPT_ATTR } = useMemberUploads()
-const { countOfMember, memberMeta } = useExpenses()
+const { countOfMember, directCountOfMember, memberMeta } = useExpenses()
 const { members } = useFamily()
 
 const upload = computed(() => uploadOf(props.memberId))
@@ -18,6 +18,8 @@ const member = computed(() => members.value.find((m) => m.id === props.memberId)
 
 /** 이 멤버에게 이미 저장되어 있는 거래 수 */
 const savedCount = computed(() => countOfMember(props.memberId))
+/** 교체 저장해도 남는 직접 입력 거래 수 */
+const directCount = computed(() => directCountOfMember(props.memberId))
 const savedMeta = computed(() => memberMeta(props.memberId))
 
 async function onFile(file: File) {
@@ -90,7 +92,7 @@ function fmtTime(iso: string): string {
       <div class="flex items-center gap-3 text-xs text-slate-600">
         <label class="inline-flex items-center gap-1.5 cursor-pointer">
           <input type="radio" value="replace" v-model="upload.saveMode" class="accent-brand-600" />
-          <span>교체 저장<span v-if="savedCount > 0" class="text-slate-400"> (기존 {{ savedCount.toLocaleString('ko-KR') }}건 대체)</span></span>
+          <span>교체 저장<span v-if="savedCount > 0" class="text-slate-400"> (기존 업로드 {{ (savedCount - directCount).toLocaleString('ko-KR') }}건 대체<template v-if="directCount > 0"> · 직접 입력 {{ directCount.toLocaleString('ko-KR') }}건 유지</template>)</span></span>
         </label>
         <label class="inline-flex items-center gap-1.5 cursor-pointer">
           <input type="radio" value="append" v-model="upload.saveMode" class="accent-brand-600" />

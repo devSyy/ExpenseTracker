@@ -64,6 +64,15 @@ const uploadTargetMember = computed<FamilyMember | null>(() =>
   state.value.members.find((m) => m.id === uploadTargetMemberId.value) ?? null
 )
 
+/**
+ * 직접 입력하는 거래의 올린 사람 — 고른 구성원이 화면에 표시 중이면 그 사람, 아니면 업로드 대상.
+ * 체크 해제된 구성원에게 저장하면 "추가됨"인데 목록에서 보이지 않으므로 표시 중인 구성원만 받는다.
+ */
+function resolveEntryMember(picked?: string | null): string | undefined {
+  if (picked && activeMemberIds.value.includes(picked)) return picked
+  return uploadTargetMemberId.value ?? primaryMemberId.value ?? undefined
+}
+
 function memberName(id: string | null | undefined): string {
   if (!id) return ''
   return state.value.members.find((m) => m.id === id)?.name ?? ''
@@ -211,6 +220,7 @@ export function useFamily() {
     hasActiveMember,
     uploadTargetMemberId,
     uploadTargetMember,
+    resolveEntryMember,
     memberName,
     isActive,
     isMemberActive,
