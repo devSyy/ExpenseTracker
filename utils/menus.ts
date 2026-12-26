@@ -14,6 +14,7 @@ export interface MenuDef {
 
 export const MENU_DEFS: readonly MenuDef[] = [
   { key: '/', label: '대시보드', locked: true },
+  { key: '/transactions', label: '거래내역' },
   { key: '/income-expense', label: '수입/지출' },
   { key: '/recurring', label: '정기 거래' },
   { key: '/rules', label: '분류 규칙' },
