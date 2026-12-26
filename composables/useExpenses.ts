@@ -1037,7 +1037,7 @@ function refundBlockReason(t: Transaction): string | null {
 }
 
 /** 원래 결제에 연결된 환불 거래를 추가한다 (전액·일부). 원래 결제의 금액은 바꾸지 않는다 */
-function addRefund(originId: string, input: { date: Date; amount: number }): { ok: boolean; id?: string; reason?: string } {
+function addRefund(originId: string, input: { date: Date; amount: number; description?: string; paymentMethod?: string; note?: string; memberId?: string }): { ok: boolean; id?: string; reason?: string } {
   const o = transactions.value.find((t) => t.id === originId)
   if (!o) return { ok: false, reason: '원래 결제를 찾지 못했습니다' }
   const blocked = refundBlockReason(o)
@@ -1048,8 +1048,9 @@ function addRefund(originId: string, input: { date: Date; amount: number }): { o
   if (input.date.getTime() < new Date(o.date.getFullYear(), o.date.getMonth(), o.date.getDate()).getTime()) return { ok: false, reason: '환불 날짜가 결제일보다 빠릅니다' }
   const id = `manual-${input.date.getTime()}-${Math.random().toString(36).slice(2, 8)}`
   const tx: Transaction = {
-    id, date: input.date, description: `${o.description} 환불`, amount: input.amount, category: REFUND_CATEGORY,
-    paymentMethod: o.paymentMethod, costType: costTypeForCategory(REFUND_CATEGORY), memberId: o.memberId, refundOf: originId,
+    id, date: input.date, description: input.description?.trim() || `${o.description} 환불`, amount: input.amount, category: REFUND_CATEGORY,
+    paymentMethod: input.paymentMethod || o.paymentMethod, costType: costTypeForCategory(REFUND_CATEGORY), memberId: input.memberId || o.memberId, refundOf: originId,
+    ...(input.note?.trim() ? { note: input.note.trim() } : {}),
     ...deriveFields(input.date)
   }
   transactions.value = [...transactions.value, tx].sort((a, b) => a.date.getTime() - b.date.getTime())

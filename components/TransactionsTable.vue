@@ -74,6 +74,8 @@ const {
   toCalcRows,
   calcFilter,
   refundedOf,
+  refundBlockReason,
+  addRefund,
   setSavingsWithdrawal,
   isSavingsWithdrawal,
   addTransaction,
@@ -1382,6 +1384,15 @@ function onSubmitAdd() {
   // '0099-01-01'이 1999년으로 바뀌어 들어가지 않도록 연도·없는 날짜를 거른다
   if (!parseInputDate(draft.value.date)) { addError.value = '날짜가 올바르지 않습니다 (1900~2999년)'; return }
   if (!Number.isFinite(amt) || amt <= 0) { addError.value = '금액은 양수여야 합니다'; return }
+  if (draft.value.category === REFUND_CATEGORY && refundOrigin.value) {
+    const r = addRefund(refundOrigin.value, {
+      date: parseInputDate(draft.value.date)!, amount: amt, description: draft.value.description,
+      paymentMethod: draft.value.paymentMethod, note: draft.value.note, memberId: draft.value.memberId
+    })
+    if (!r.ok) { addError.value = r.reason ?? '환불을 추가하지 못했습니다'; return }
+    afterAdd(transactions.value.find((t) => t.id === r.id)!)
+    return
+  }
   const tx = addTransaction({
     date: draft.value.date,
     description: draft.value.description,
@@ -1393,6 +1404,11 @@ function onSubmitAdd() {
     memberId: draft.value.memberId
   })
   if (!tx) { addError.value = '추가에 실패했습니다'; return }
+  afterAdd(tx)
+}
+
+function afterAdd(tx: Transaction) {
+  refundOrigin.value = ''
   if (keepAdding.value) {
     // 계속 입력 — 날짜·카테고리·결제수단·구분·올린 사람은 그대로 두고 내용·금액·메모만 비운다 (같은 날 여러 건 입력용)
     draft.value = { ...draft.value, description: '', amount: 0, note: '' }
@@ -1401,6 +1417,31 @@ function onSubmitAdd() {
     showAddForm.value = false
   }
   void revealAdded(tx)
+}
+
+// 카테고리가 '환불'이면 원래 결제를 고를 수 있다 (고르지 않으면 예전처럼 단독 환불 거래로 추가)
+const refundOrigin = ref('')
+const refundSearch = ref('')
+const refundCandidates = computed<Transaction[]>(() => {
+  if (!showAddForm.value || draft.value.category !== REFUND_CATEGORY) return []
+  const terms = searchTerms(refundSearch.value)
+  const out: Transaction[] = []
+  for (let i = transactions.value.length - 1; i >= 0 && out.length < 50; i--) {
+    const t = transactions.value[i]!
+    if (formatDate(t.date) > draft.value.date || refundedOf(t.id) >= t.amount || refundBlockReason(t)) continue
+    if (matchesTerms([t.description, String(t.amount), formatKRW(t.amount), formatDate(t.date)].join(' ').toLowerCase(), terms)) out.push(t)
+  }
+  return out
+})
+watch(refundCandidates, (list) => { if (refundOrigin.value && !list.some((t) => t.id === refundOrigin.value)) refundOrigin.value = '' })
+function onPickRefundOrigin() {
+  const o = transactions.value.find((t) => t.id === refundOrigin.value)
+  if (!o) return
+  draft.value.amount = o.amount - refundedOf(o.id)
+  draft.value.paymentMethod = o.paymentMethod
+  if (!draft.value.description.trim()) draft.value.description = `${o.description} 환불`
+  // 결제수단 매핑이 카테고리를 바꾸지 않게 환불로 되돌린다
+  void nextTick(() => { draft.value.category = REFUND_CATEGORY })
 }
 
 /** '추가 후 계속 입력' — 폼을 닫지 않는다 */
@@ -1964,6 +2005,16 @@ function saveMetaCore(v: { date: Date; amount: number; description: string }): {
           </label>
           <button type="button" class="btn-action btn-action-add flex-1" @click="onSubmitAdd">추가</button>
           <button type="button" class="btn-action" @click="toggleAddForm">{{ keepAdding ? '닫기' : '취소' }}</button>
+        </div>
+      </div>
+      <div v-if="draft.category === REFUND_CATEGORY" class="mt-2 rounded-md bg-violet-50 p-2 text-xs text-violet-900" data-test="refund-link">
+        <div class="font-semibold">어떤 결제의 환불인가요? <span class="font-normal">(고르면 그 결제의 지출에서 환불액을 뺍니다)</span></div>
+        <div class="mt-1.5 flex flex-wrap gap-2">
+          <input v-model="refundSearch" type="text" placeholder="가맹점·금액으로 찾기" aria-label="원래 결제 찾기" class="w-40 rounded-md border-slate-300 text-xs" @keydown.enter.stop.prevent />
+          <select v-model="refundOrigin" aria-label="원래 결제" class="min-w-0 flex-1 rounded-md border-slate-300 text-xs" @change="onPickRefundOrigin">
+            <option value="">연결 안 함</option>
+            <option v-for="t in refundCandidates" :key="t.id" :value="t.id">{{ formatDate(t.date) }} · {{ t.description }} · {{ formatKRW(t.amount - refundedOf(t.id)) }}</option>
+          </select>
         </div>
       </div>
       <div v-if="addError" class="mt-2 text-xs text-rose-600">{{ addError }}</div>
