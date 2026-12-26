@@ -8,6 +8,7 @@ import { useExpenses, type UpdateScope } from '~/composables/useExpenses'
 import { useTaxonomies } from '~/composables/useTaxonomies'
 import { useLocalCurrency } from '~/composables/useLocalCurrency'
 import { useFamily } from '~/composables/useFamily'
+import { useTxMeta } from '~/composables/useTxMeta'
 import { useCards } from '~/composables/useCards'
 import { isLocalCurrencyTx } from '~/utils/localCurrency'
 import { formatDate, formatKRW, parseInputDate } from '~/utils/format'
@@ -26,6 +27,10 @@ import {
   inAmountRange,
   inDateRange,
   isBulkProtected,
+  isNegativeOrRefund,
+  searchTerms,
+  matchesTerms,
+  clampPage,
   type SortKey,
   type SortDir,
   type ColumnKey,
@@ -53,6 +58,7 @@ const {
   setExcludedMany,
   removeTransactions,
   countMirrored,
+  countHousingLinked,
   ownerOf,
   updateTransactions,
   updatePaymentMethod,
@@ -85,7 +91,8 @@ const {
   isIncomeCategory,
   isTransferCategory,
   isSavingsCategory,
-  isExcludedCategory
+  isExcludedCategory,
+  isFixedCategory
 } = useTaxonomies()
 // 이체·저축: 수입·지출 어느 쪽 합계에도 반영되지 않는 유형
 /** 드롭다운 표시용 — 지출제외가 켜진 카테고리는 이름 뒤에 (지출제외)를 붙인다 (select 값은 그대로 이름) */
@@ -152,27 +159,25 @@ const chipFiltered = computed<Transaction[]>(() => {
 
 // ── 테이블 로컬 검색 ──
 // FiltersBar의 전역 검색과 별도로, 거래내역 테이블에서만 빠르게 좁혀볼 수 있는 검색.
-// 내용(가맹점)/카테고리/결제수단/구분/메모/금액 모두 부분 일치(공백 구분 다중 토큰 지원, AND).
-// 금액은 '15,900'처럼 콤마를 넣어 검색해도 찾도록, 숫자와 콤마로만 된 검색어는 콤마를 빼고 비교한다.
+// 내용(가맹점)/카테고리/결제수단/구분/메모/금액/날짜/태그 모두 부분 일치(공백 구분 다중 토큰 지원, AND).
+// '15,900원'·'2026.12.15'·'12/15' 같은 표기도 찾는다 — 표기 변환은 utils/txTable.ts searchTerms.
 const tableSearch = ref<string>('')
 
 function clearTableSearch() { tableSearch.value = '' }
 
-const searchTokens = computed<string[]>(() =>
-  tableSearch.value.trim().toLowerCase().split(/\s+/)
-    .map((t) => (/^[\d,]+$/.test(t) ? t.replace(/,/g, '') : t))
-    .filter((t) => t.length > 0)
-)
+const { tagsOf } = useTxMeta()
+const searchTokens = computed(() => searchTerms(tableSearch.value))
 
 function matchesSearch(t: Transaction): boolean {
   if (searchTokens.value.length === 0) return true
   // 날짜는 '2026-11-15' 형식으로 넣는다 — '11-15'(그날), '2026-11'(그달)로도 찾을 수 있다
   const haystack = [
     t.description, t.category, t.paymentMethod, t.costType,
-    t.note ?? '', String(t.amount), formatDate(t.date)
+    t.note ?? '', String(t.amount), formatDate(t.date),
+    ...tagsOf(t.id).map((tag) => `#${tag}`)
   ].join(' ').toLowerCase()
   // 모든 토큰이 포함되어야 매치 (AND)
-  return searchTokens.value.every((tok) => haystack.includes(tok))
+  return matchesTerms(haystack, searchTokens.value)
 }
 
 const searchFiltered = computed<Transaction[]>(() =>
@@ -316,7 +321,7 @@ function matchesStatus(t: Transaction): boolean {
     case 'expense':   return !isExcluded(t) && flowKind(t) === '지출'
     case 'income':    return isIncomeCategory(t.category)
     case 'excluded':  return isUserExcluded(t)
-    case 'negative':  return isNegativeAmount(t)
+    case 'negative':  return isNegativeOrRefund(t)
     default:          return true
   }
 }
@@ -532,6 +537,13 @@ function goLast()  { page.value = pageCount.value }
 function goPage(p: number) {
   const n = Math.floor(p)
   if (Number.isFinite(n) && n >= 1 && n <= pageCount.value) page.value = n
+}
+/** 페이지 번호 직접 입력 — 범위를 넘으면 끝 페이지로 맞추고, 입력칸도 실제 페이지로 되돌린다 */
+function onPageInput(e: Event) {
+  const el = e.target as HTMLInputElement
+  const p = clampPage(el.value, pageCount.value)
+  if (p !== null) page.value = p
+  el.value = String(page.value)
 }
 
 // ── 요약 팝오버에서 거래 바로 보기 ──
@@ -1124,7 +1136,11 @@ function onDeleteSelected() {
   const mirrorNote = mirrored > 0
     ? `\n\n이 중 ${mirrored.toLocaleString('ko-KR')}건은 수입/지출 관리에서 입력한 거래라 그 원본 항목도 함께 삭제됩니다.`
     : ''
-  if (!window.confirm(`선택한 ${ids.length.toLocaleString('ko-KR')}건을 삭제합니다. 삭제 직후 알림의 '되돌리기'로만 복구할 수 있습니다. 계속할까요?${mirrorNote}${unsavedNote}`)) return
+  const linked = countHousingLinked(ids)
+  const housingNote = linked > 0
+    ? `\n\n이 중 ${linked.toLocaleString('ko-KR')}건에 연결된 대출 상환·주택 비용 기록도 함께 삭제됩니다.`
+    : ''
+  if (!window.confirm(`선택한 ${ids.length.toLocaleString('ko-KR')}건을 삭제합니다. 삭제 직후 알림의 '되돌리기'로만 복구할 수 있습니다. 계속할까요?${mirrorNote}${housingNote}${unsavedNote}`)) return
 
   const r = removeTransactions(ids)
   if (!r.ok) {
@@ -1233,6 +1249,8 @@ function emptyDraft() {
   }
 }
 const draft = ref(emptyDraft())
+/** 카테고리 설정의 고정비 여부를 따른 기본 구분 */
+const defaultCostType = (category: string): CostType => (isFixedCategory(category) ? '고정비' : '변동비')
 const addError = ref<string>('')
 
 function toggleAddForm() {
@@ -1241,6 +1259,7 @@ function toggleAddForm() {
     const d = emptyDraft()
     // 기본 결제수단에 매핑이 있으면 카테고리도 그 값으로 열어준다
     d.category = mappedCategoryOf(d.paymentMethod) ?? d.category
+    d.costType = defaultCostType(d.category)
     draft.value = d
   }
   addError.value = ''
@@ -1330,6 +1349,9 @@ watch(() => draft.value.paymentMethod, (pm) => {
   const mapped = mappedCategoryOf(pm)
   if (mapped && mapped !== draft.value.category) draft.value.category = mapped
 })
+
+// 카테고리를 고르면 구분도 그 카테고리 설정에 맞춘다 (표에서 카테고리를 바꿀 때와 같은 규칙). 그 뒤 직접 바꾼 구분은 유지된다.
+watch(() => draft.value.category, (c) => { draft.value.costType = defaultCostType(c) })
 
 /** 현재 draft의 결제수단에 걸린 매핑 카테고리 (폼 안내 문구용) */
 const draftMappedCategory = computed<string | undefined>(() => mappedCategoryOf(draft.value.paymentMethod))
@@ -1552,7 +1574,7 @@ function saveMetaCore(v: { date: Date; amount: number; description: string }): {
         <input
           v-model="tableSearch"
           type="text"
-          placeholder="거래 검색 — 내용·카테고리·결제수단·메모·금액·날짜(11-15)"
+          placeholder="거래 검색 — 내용·카테고리·결제수단·메모·태그·금액·날짜(11-15)"
           class="search-input"
         />
         <button
@@ -2310,8 +2332,8 @@ function saveMetaCore(v: { date: Date; amount: number; description: string }): {
           min="1"
           :max="pageCount"
           :value="page"
-          @change="goPage(Number(($event.target as HTMLInputElement).value))"
-          @keydown.enter="goPage(Number(($event.target as HTMLInputElement).value))"
+          @change="onPageInput"
+          @keydown.enter="onPageInput"
           class="hidden sm:inline-block ml-2 w-16 rounded-md border-slate-300 text-xs text-center tabular-nums"
           title="페이지 번호로 이동"
         />

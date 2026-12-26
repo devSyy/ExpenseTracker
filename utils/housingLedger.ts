@@ -9,7 +9,7 @@
 
 import type { Loan } from '~/composables/useLoans'
 import type { AmortRow } from './amortization'
-import type { HousingState, LoanEvent, TxSplit } from './housingData'
+import type { HoldingCost, HousingState, LoanEvent, LoanPayment, TxSplit } from './housingData'
 
 export const LOAN_INTEREST_CATEGORY = '대출이자'
 export const LOAN_PRINCIPAL_CATEGORY = '대출원금상환'
@@ -45,6 +45,43 @@ export function applyLoanSplits<T extends TxLike>(list: T[], splits: Record<stri
     if (s.principal > 0) out.push({ ...t, id: `${t.id}${PRINCIPAL_ROW_SUFFIX}`, amount: sign * s.principal, category: LOAN_PRINCIPAL_CATEGORY, excluded: true })
   }
   return out
+}
+
+/** 거래에 딸린 주택 기록 — 상환 분할 · 그 분할이 만든 실납부 기록 · 보유비용 */
+export interface TxHousingRecords { txSplits: Record<string, TxSplit>; payments: LoanPayment[]; costs: HoldingCost[] }
+type HousingTxState = Pick<HousingState, 'txSplits' | 'payments' | 'costs'>
+
+/**
+ * 거래를 지울 때 딸린 주택 기록도 떼어 낸다 — 두면 없는 거래의 납부·비용이 주택 계산에 계속 들어간다.
+ * 직접 입력한 기록(txId 없음)은 건드리지 않는다. 떼어 낼 것이 없으면 state를 그대로 돌려준다.
+ */
+export function detachTxRecords<S extends HousingTxState>(state: S, txIds: Iterable<string>): { state: S; removed: TxHousingRecords; txCount: number } {
+  const keys = new Set([...txIds].map(splitKey))
+  const linked = (r: { txId?: string }) => !!r.txId && keys.has(r.txId)
+  const removed: TxHousingRecords = {
+    txSplits: Object.fromEntries(Object.entries(state.txSplits).filter(([k]) => keys.has(k))),
+    payments: state.payments.filter(linked),
+    costs: state.costs.filter(linked)
+  }
+  const txCount = new Set([...Object.keys(removed.txSplits), ...removed.payments.map((p) => p.txId), ...removed.costs.map((c) => c.txId)]).size
+  if (txCount === 0) return { state, removed, txCount }
+  return {
+    state: {
+      ...state,
+      txSplits: Object.fromEntries(Object.entries(state.txSplits).filter(([k]) => !keys.has(k))),
+      payments: state.payments.filter((p) => !linked(p)),
+      costs: state.costs.filter((c) => !linked(c))
+    },
+    removed,
+    txCount
+  }
+}
+
+/** 삭제 되돌리기 — 떼어 낸 기록을 다시 붙인다. 그사이 같은 회차에 새로 넣은 납부 기록은 지킨다 */
+export function reattachTxRecords<S extends HousingTxState>(state: S, removed: TxHousingRecords): S {
+  const payments = removed.payments.filter((p) => !state.payments.some((x) => x.id === p.id || (x.loanId === p.loanId && x.seq === p.seq)))
+  const costs = removed.costs.filter((c) => !state.costs.some((x) => x.id === c.id))
+  return { ...state, txSplits: { ...removed.txSplits, ...state.txSplits }, payments: [...state.payments, ...payments], costs: [...state.costs, ...costs] }
 }
 
 /** 분할 입력 검증 — 원금 + 이자 + 수수료가 거래 금액(부호 무시)과 같아야 한다 */

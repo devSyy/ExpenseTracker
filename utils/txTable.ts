@@ -224,8 +224,46 @@ export const STATUS_FILTERS: ReadonlyArray<{ value: StatusFilter; label: string;
   { value: 'expense',   label: '지출만',     title: '지출 합계에 들어가는 거래 (음수 금액 포함, 제외·환불 상계·계좌 입금 제외)' },
   { value: 'income',    label: '수입만',     title: '수입 카테고리 거래' },
   { value: 'excluded',  label: '제외만',     title: '지출 계산에서 직접 제외한 거래' },
-  { value: 'negative',  label: '음수/환불만', title: '원본 금액이 음수인 거래 (환불 포함)' }
+  { value: 'negative',  label: '음수/환불만', title: '원본 금액이 음수이거나 카테고리가 환불인 거래' }
 ] as const
+
+/** '음수/환불만' 판정 — 통장에 양수로 들어온 환불도 있으므로 부호만 보지 않는다 */
+export function isNegativeOrRefund(t: Transaction): boolean {
+  return t.negativeAmount === true || t.category === REFUND_CATEGORY
+}
+
+// ─────────────────────────────────────────
+// 표 검색
+// ─────────────────────────────────────────
+
+/**
+ * 검색어를 공백으로 나누고, 낱말마다 맞춰 볼 표기를 만든다 (낱말 하나는 표기 중 하나만 맞으면 된다).
+ *  - 금액: '15,900' · '15,900원' · '₩15,900' → 15900
+ *  - 날짜: '2026.12.15' · '2026/12/5' → 2026-12-05,  '12/15' → -12-15 (월-일)
+ */
+export function searchTerms(raw: string): string[][] {
+  return raw.trim().toLowerCase().split(/\s+/).filter(Boolean).map((tok) => {
+    const p2 = (s: string) => s.padStart(2, '0')
+    if (/^₩?\d[\d,]*원?$/.test(tok)) return [tok, tok.replace(/[₩,원]/g, '')]
+    const ymd = /^(\d{4})[./-](\d{1,2})(?:[./-](\d{1,2}))?\.?$/.exec(tok)
+    if (ymd) return [tok, `${ymd[1]}-${p2(ymd[2]!)}${ymd[3] ? `-${p2(ymd[3])}` : ''}`]
+    const md = /^(\d{1,2})\/(\d{1,2})$/.exec(tok)
+    if (md) return [tok, `-${p2(md[1]!)}-${p2(md[2]!)}`]
+    return [tok]
+  })
+}
+
+/** 모든 낱말이 들어 있어야 맞는다 (AND). haystack은 소문자여야 한다 */
+export function matchesTerms(haystack: string, terms: readonly string[][]): boolean {
+  return terms.every((alts) => alts.some((a) => haystack.includes(a)))
+}
+
+/** 페이지 번호 입력 → 이동할 페이지. 범위를 넘으면 처음·마지막으로 맞추고, 숫자가 아니면 null */
+export function clampPage(raw: string, pageCount: number): number | null {
+  const n = Math.floor(Number(raw))
+  if (raw.trim() === '' || !Number.isFinite(n)) return null
+  return Math.min(Math.max(1, n), Math.max(1, pageCount))
+}
 
 /** 문자열 금액 입력("1,0000", "", "abc")을 숫자로. 비었거나 숫자가 아니면 null */
 export function parseAmountInput(raw: string): number | null {

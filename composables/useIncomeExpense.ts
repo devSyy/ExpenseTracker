@@ -10,6 +10,9 @@ import { deriveFields } from '~/utils/classify'
 import type { Transaction } from '~/utils/types'
 import { formatDate } from '~/utils/format'
 import { aggSourceId, isLegacyAggId } from '~/utils/importAgg'
+import { mergeMirror } from '~/utils/ieMirror'
+import { housingRepo } from '~/repositories/housingRepository'
+import { detachTxRecords } from '~/utils/housingLedger'
 
 export type TxKind = '수입' | '지출'
 /** 항목 출처 — 'manual'은 사용자가 수기로 입력, 'dashboard'는 사용내역에서 가져옴 */
@@ -153,7 +156,13 @@ function update(id: string, patch: Partial<Omit<IncomeExpenseTx, 'id' | 'created
 function remove(id: string): boolean {
   const before = allTransactions.value.length
   allTransactions.value = allTransactions.value.filter((t) => t.id !== id)
-  return allTransactions.value.length < before
+  const ok = allTransactions.value.length < before
+  if (ok) {
+    // 이 거래에 걸어 둔 대출 상환 분할·주택 비용도 함께 지운다 (거래내역에서 지울 때와 같은 규칙)
+    const d = detachTxRecords(housingRepo.state.value, [id])
+    if (d.txCount > 0) housingRepo.state.value = d.state
+  }
+  return ok
 }
 
 // ── 대시보드 미러링 ──
@@ -202,11 +211,12 @@ function toDashboardTransaction(t: IncomeExpenseTx): Transaction | null {
  * 미러 비교용 서명.
  * excluded는 일부러 제외한다 — 대시보드 쪽에서 사용자가 직접 켠 제외 플래그나
  * 수입 자동 제외 규칙이 다시 덮어써지며 무한 루프가 되는 것을 막기 위해서다.
+ * costType도 제외한다 — 원본 항목에 없는 값이라 넣으면 대시보드에서 고른 구분이 곧바로 원복된다.
  */
 function mirrorSignature(t: Transaction): string {
   return [
     t.id, t.date.getTime(), t.amount, t.category, t.paymentMethod,
-    t.costType, t.description, t.note ?? '', t.memberId ?? ''
+    t.description, t.note ?? '', t.memberId ?? ''
   ].join('|')
 }
 
@@ -233,7 +243,7 @@ function syncMirrorToDashboard(): void {
     const merged = desired.map((t) => {
       const old = oldById.get(t.id)
       if (!old) return t
-      return { ...old, ...t, excluded: old.excluded === true ? true : t.excluded }
+      return mergeMirror(old, t, useTaxonomies().isIncomeCategory)
     })
 
     transactionsRepo.state.value = [...current.filter((t) => !isIncomeExpenseMirror(t)), ...merged]

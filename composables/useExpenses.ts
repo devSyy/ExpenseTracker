@@ -35,7 +35,9 @@ import type {
 import { localOnly } from '~/utils/syncEngine'
 import { storage } from '~/utils/storage'
 import { housingRepo } from '~/repositories/housingRepository'
-import { applyLoanSplits, splitKey } from '~/utils/housingLedger'
+import { applyLoanSplits, detachTxRecords, reattachTxRecords, splitKey, type TxHousingRecords } from '~/utils/housingLedger'
+import { mirrorPatch, type IePatch } from '~/utils/ieMirror'
+import { carryUserEdits, matchReplaced } from '~/utils/replaceCarry'
 
 interface Filters {
   year: 'all' | number
@@ -934,22 +936,20 @@ watch(
 type EditablePatch = Partial<Pick<Transaction, 'category' | 'paymentMethod' | 'costType' | 'note'>>
 
 /**
- * 수입/지출 관리에서 미러링된 거래(ieSourceId)의 카테고리·결제수단·비고 편집을 **원본 항목에 되돌려 쓴다.**
+ * 수입/지출 관리에서 미러링된 거래(ieSourceId)의 카테고리(와 그에 따른 수입/지출 구분)·결제수단·비고 편집을 **원본 항목에 되돌려 쓴다.**
  * 미러는 원본에서 매번 다시 만들어지므로(syncMirrorToDashboard) 대시보드 쪽만 고치면 즉시 원복된다.
  * 편집 함수가 배열을 교체하기 직전에 prev → next 차이를 넘기면 된다. 미러가 아닌 행은 건드리지 않는다.
  */
 function propagateToIncomeExpense(prev: Transaction[], next: Transaction[]): void {
   const before = new Map(prev.filter((t) => t.ieSourceId).map((t) => [t.id, t]))
   if (before.size === 0) return
-  const patches = new Map<string, { category?: string; paymentMethod?: string; note?: string }>()
+  const patches = new Map<string, IePatch>()
+  const { isIncomeCategory } = useTaxonomies()
   for (const t of next) {
     const o = before.get(t.id)
     if (!o || !t.ieSourceId || o === t) continue
-    const p: { category?: string; paymentMethod?: string; note?: string } = {}
-    if (t.category !== o.category) p.category = t.category
-    if (t.paymentMethod !== o.paymentMethod) p.paymentMethod = t.paymentMethod
-    if ((t.note ?? '') !== (o.note ?? '')) p.note = t.note ?? ''
-    if (Object.keys(p).length) patches.set(t.ieSourceId, p)
+    const p = mirrorPatch(o, t, isIncomeCategory)
+    if (p) patches.set(t.ieSourceId, p)
   }
   if (patches.size === 0) return
   incomeExpenseRepo.state.value = incomeExpenseRepo.state.value.map((e) => {
@@ -1366,11 +1366,14 @@ function restoreRemoved(
   doomedIe: IncomeExpenseItem[],
   ieSnapshot: IncomeExpenseItem[],
   snapshot: Transaction[],
-  afterDelete: Transaction[]
+  afterDelete: Transaction[],
+  housing: TxHousingRecords | null
 ): { ok: boolean; restored: number; reason?: string } {
   const prevTx = transactions.value
   const prevIe = incomeExpenseRepo.state.value
+  const prevHousing = housingRepo.state.value
   try {
+    if (housing) housingRepo.state.value = reattachTxRecords(prevHousing, housing)
     // 1) 미러 원본을 먼저 되살린다 — 미러 동기화가 대시보드 행을 새로 만든다
     if (doomedIe.length > 0) {
       const back = new Map(doomedIe.map((e) => [e.id, e]))
@@ -1388,12 +1391,14 @@ function restoreRemoved(
     if (!saved.ok) {
       transactions.value = prevTx
       incomeExpenseRepo.state.value = prevIe
+      if (housing) housingRepo.state.value = prevHousing
       return { ok: false, restored: 0, reason: saved.reason ?? '저장에 실패했습니다.' }
     }
     return { ok: true, restored: doomed.length }
   } catch (e) {
     transactions.value = prevTx
     incomeExpenseRepo.state.value = prevIe
+    if (housing) housingRepo.state.value = prevHousing
     return { ok: false, restored: 0, reason: (e as Error).message }
   }
 }
@@ -1404,13 +1409,19 @@ function countMirrored(ids: readonly string[]): number {
   return transactions.value.reduce((n, t) => n + (set.has(t.id) && t.ieSourceId ? 1 : 0), 0)
 }
 
+/** 지울 거래 중 대출 상환 분할·주택 비용이 걸린 거래 수 — 그 기록도 함께 지워진다고 미리 알린다 */
+function countHousingLinked(ids: readonly string[]): number {
+  return detachTxRecords(housingRepo.state.value, ids).txCount
+}
+
 /**
  * 거래를 영구 삭제한다. 삭제 직후에만 결과의 undo()로 되살릴 수 있다 (화면을 떠나면 방법이 없다).
  *
- * 두 가지를 함께 처리한다:
+ * 세 가지를 함께 처리한다:
  *  1) 수입/지출 관리에서 미러링된 거래(ieSourceId 보유)는 **원본 항목까지** 지운다.
  *     대시보드 쪽만 지우면 미러 동기화가 곧바로 되살리기 때문이다.
- *  2) 삭제 결과를 즉시 저장소에 반영한다 — 지운 거래가 새로고침 후 되살아나지 않도록.
+ *  2) 거래에 걸린 대출 상환 분할·납부 기록·주택 비용도 지운다 (주택 계산에 없는 거래가 남지 않게).
+ *  3) 삭제 결과를 즉시 저장소에 반영한다 — 지운 거래가 새로고침 후 되살아나지 않도록.
  * 저장에 실패하면 메모리 상태를 원래대로 되돌려 화면과 저장소가 어긋나지 않게 한다.
  */
 function removeTransactions(ids: string[]): RemoveResult {
@@ -1423,6 +1434,9 @@ function removeTransactions(ids: string[]): RemoveResult {
   if (doomed.length === 0) return noop
 
   const ieSnapshot = incomeExpenseRepo.state.value
+  const housingSnapshot = housingRepo.state.value
+  const housing = detachTxRecords(housingSnapshot, doomed.map((t) => t.id))
+  const restoreHousing = () => { if (housing.txCount > 0) housingRepo.state.value = housingSnapshot }
   try {
     // 1) 미러 거래의 원본부터 제거 (동기화가 되살리지 못하게 먼저)
     const ieIds = new Set(doomed.map((t) => t.ieSourceId).filter((x): x is string => Boolean(x)))
@@ -1434,7 +1448,8 @@ function removeTransactions(ids: string[]): RemoveResult {
       incomeExpenseRepo.state.value = nextIe
     }
 
-    // 2) 대시보드 거래 제거
+    // 2) 대시보드 거래와 딸린 주택 기록 제거
+    if (housing.txCount > 0) housingRepo.state.value = housing.state
     transactions.value = transactions.value.filter((t) => !targets.has(t.id))
 
     // 3) 즉시 영속화 — 실패하면 전부 원복
@@ -1442,6 +1457,7 @@ function removeTransactions(ids: string[]): RemoveResult {
     if (!saved.ok) {
       transactions.value = snapshot
       incomeExpenseRepo.state.value = ieSnapshot
+      restoreHousing()
       return { ok: false, removed: 0, removedFromIncomeExpense: 0, reason: saved.reason ?? '저장에 실패했습니다.' }
     }
 
@@ -1450,7 +1466,7 @@ function removeTransactions(ids: string[]): RemoveResult {
     let undone = false
     const undo = () => {
       if (undone) return { ok: true, restored: 0 }
-      const r = restoreRemoved(doomed, doomedIe, ieSnapshot, snapshot, afterDelete)
+      const r = restoreRemoved(doomed, doomedIe, ieSnapshot, snapshot, afterDelete, housing.txCount > 0 ? housing.removed : null)
       if (r.ok) undone = true
       return r
     }
@@ -1458,6 +1474,7 @@ function removeTransactions(ids: string[]): RemoveResult {
   } catch (e) {
     transactions.value = snapshot
     incomeExpenseRepo.state.value = ieSnapshot
+    restoreHousing()
     return { ok: false, removed: 0, removedFromIncomeExpense: 0, reason: (e as Error).message }
   }
 }
@@ -1554,7 +1571,7 @@ function setSavingsWithdrawal(id: string, category: Category, on: boolean): { ok
   const snapshot = transactions.value
   const next = snapshot.map((t) => {
     if (t.id !== id) return t
-    const moved = t.category === name ? { ...t } : withCategory(t, name)
+    const moved: Transaction = t.category === name ? { ...t } : { ...withCategory(t, name), categoryManual: true }
     if (on) moved.savingsWithdrawal = true
     else delete moved.savingsWithdrawal
     return moved
@@ -1684,14 +1701,17 @@ function addTransaction(input: NewTransactionInput): Transaction | null {
   const category = chosen || mapped || ruleHit?.category || picked || '기타'
   // 규칙의 결제수단은 사용자가 결제수단을 고르지 않았을 때(기본값)만 채운다
   const paymentMethod = (pickedPayment && pickedPayment !== '기타결제' ? pickedPayment : ruleHit?.paymentMethod) || pickedPayment || '기타결제'
-  // 규칙이 카테고리를 정했으면 고정/변동도 그 카테고리를 따른다 (사용자가 '고정비'를 고른 경우는 존중)
-  const costType: CostType = input.costType === '고정비' ? '고정비' : ruleHit ? costTypeForCategory(category) : '변동비'
+  // 매핑·규칙이 카테고리를 정했으면 고정/변동도 그 카테고리를 따른다 (사용자가 '고정비'를 고른 경우는 존중).
+  // 카테고리를 직접 골랐으면 폼의 구분을 그대로 쓴다 — 폼이 카테고리에 맞춰 채우고 사용자가 바꿀 수 있다
+  const costType: CostType = input.costType === '고정비' ? '고정비'
+    : mapped || ruleHit ? costTypeForCategory(category) : input.costType ?? costTypeForCategory(category)
 
   const id = `manual-${d.getTime()}-${Math.random().toString(36).slice(2, 8)}`
   const fam = useFamily()
   const tx: Transaction = {
     id, date: d, description, amount: Math.abs(amt),
-    category: classifyCategory(category, description),
+    // 내용 기반 분류('출금 내역' → 입출금)는 사용자가 카테고리를 고르지 않았을 때만 적용한다
+    category: chosen || classifyCategory(category, description),
     paymentMethod, costType,
     note: input.note?.trim() || undefined,
     // 업로드와 같은 대상 — 주 멤버가 체크 해제돼 있으면 체크된 가족 중 첫 번째.
@@ -1753,12 +1773,15 @@ export interface MemberSaveResult {
   skipped: number
   /** replace 모드에서 지우지 않고 남긴 직접 입력 거래 수 */
   kept: number
+  /** replace 모드에서 사용자가 고친 내용을 새 행으로 옮긴 거래 수 */
+  carried: number
   reason?: string
 }
 
 /**
  * 업로드된 임시 거래를 "해당 멤버에게만" 영속화한다.
- * - replace: 그 멤버의 기존 업로드 거래를 새 데이터로 교체 (다른 멤버 데이터는 그대로)
+ * - replace: 그 멤버의 기존 업로드 거래를 새 데이터로 교체 (다른 멤버 데이터는 그대로).
+ *   파일에 같은 거래가 있으면 id와 직접 고친 내용을 이어받는다 (utils/replaceCarry.ts)
  * - append : 그 멤버의 기존 거래에 추가 (날짜·내용·금액·부호·결제수단이 같은 행은 기존 건수만큼 건너뜀 — 업로드 원본 값 기준)
  * 두 모드 모두 직접 입력한 거래는 남기고, 같은 거래가 파일에 있으면 파일 쪽 행을 건너뛴다 (utils/directEntry.ts)
  */
@@ -1768,7 +1791,7 @@ function saveMemberTransactions(
   name: string,
   mode: SaveMode = 'replace'
 ): MemberSaveResult {
-  const empty: MemberSaveResult = { ok: false, count: 0, total: transactions.value.length, replaced: 0, skipped: 0, kept: 0 }
+  const empty: MemberSaveResult = { ok: false, count: 0, total: transactions.value.length, replaced: 0, skipped: 0, kept: 0, carried: 0 }
   if (!memberId) {
     return { ...empty, reason: '가족 구성원이 선택되지 않았습니다.' }
   }
@@ -1784,19 +1807,23 @@ function saveMemberTransactions(
   // 분류 규칙 표시(autoRuleId)는 여기서 떼어 내 새 id 기준으로 모아 둔다 — 저장이 성공하면 태그·적용 횟수에 반영.
   const stamp = Date.now().toString(36)
   const ruleOf = new Map<string, string>()
-  const newIdOf = new Map<string, string>(incoming.map((t, i) => [t.id, `${memberId}::${stamp}::${i}`]))
-  const tagged: Transaction[] = (incoming as (Transaction & AutoRuleMarked)[]).map((t, i) => {
+  const direct = existing.filter(isDirectEntry)
+  const uploaded = existing.filter((t) => !isDirectEntry(t))
+  // 교체: 기존 거래와 같은 행은 기존 id를 이어받는다 — 태그·대출 분할·주택 비용이 id로 이어져 있다
+  const oldOf = mode === 'replace' ? matchReplaced(uploaded, incoming) : new Map<string, Transaction>()
+  const oldById = new Map([...oldOf.values()].map((t) => [t.id, t]))
+  const newIdOf = new Map<string, string>(incoming.map((t, i) => [t.id, oldOf.get(t.id)?.id ?? `${memberId}::${stamp}::${i}`]))
+  const tagged: Transaction[] = (incoming as (Transaction & AutoRuleMarked)[]).map((t) => {
     const { tx, ruleId } = unmark(t)
-    const id = `${memberId}::${stamp}::${i}`
-    if (ruleId) ruleOf.set(id, ruleId)
+    const id = newIdOf.get(tx.id)!
+    // 사용자가 카테고리를 직접 고른 거래에는 규칙 결과를 쓰지 않는다
+    if (ruleId && !oldById.get(id)?.categoryManual) ruleOf.set(id, ruleId)
     // 환불 짝이 가리키는 상대 id도 새 id로 옮긴다 (안 옮기면 짝 정리가 상대를 '삭제됨'으로 보고 표시를 푼다)
     const peer = tx.refundPeer ? newIdOf.get(tx.refundPeer) : undefined
     const peers = tx.refundPeers?.map((p) => newIdOf.get(p)).filter((p): p is string => !!p)
     return { ...tx, memberId, id, ...(tx.refundPeer ? { refundPeer: peer } : {}), ...(tx.refundPeers ? { refundPeers: peers } : {}) }
   })
 
-  const direct = existing.filter(isDirectEntry)
-  const uploaded = existing.filter((t) => !isDirectEntry(t))
   let fresh = tagged
   let skipped = 0
   if (mode === 'append') {
@@ -1810,7 +1837,16 @@ function saveMemberTransactions(
   skipped += matched.size
   const replaced = mode === 'append' ? 0 : uploaded.length
   const kept = mode === 'append' ? 0 : direct.length
-  const mine = [...(mode === 'append' ? uploaded : []), ...result.direct, ...result.added]
+  // 직접 입력 거래와의 비교는 파일 원본 값으로 끝냈으므로, 고친 내용은 여기서 옮긴다
+  let carried = 0
+  const added = result.added.map((t) => {
+    const old = oldById.get(t.id)
+    if (!old) return t
+    const next = carryUserEdits(old, t, isIncomeTransaction)
+    if (next !== t) carried++
+    return next
+  })
+  const mine = [...(mode === 'append' ? uploaded : []), ...result.direct, ...added]
 
   const merged = [...others, ...mine].sort((a, b) => a.date.getTime() - b.date.getTime())
   const r = repoSaveTransactions(merged, name || fileName.value, {
@@ -1831,7 +1867,7 @@ function saveMemberTransactions(
   // 중복으로 건너뛴 행은 저장되지 않았으므로 빠진다
   commitAutoRuleEffects(new Map(mine.filter((t) => ruleOf.has(t.id)).map((t) => [t.id, ruleOf.get(t.id)!])))
 
-  return { ok: true, count: mine.length, total: merged.length, replaced, skipped, kept }
+  return { ok: true, count: mine.length, total: merged.length, replaced, skipped, kept, carried }
 }
 
 // ── 영속화 ──
@@ -1950,6 +1986,7 @@ export function useExpenses() {
     setLocalCurrency,
     removeTransactions,
     countMirrored,
+    countHousingLinked,
     warnings,
     detectedColumns,
     fileName,
