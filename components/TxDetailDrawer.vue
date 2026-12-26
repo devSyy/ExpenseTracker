@@ -149,6 +149,12 @@ function saveNote() { emit('save-note', noteText.value.trim()) ; message.value =
               </label>
             </section>
 
+            <!-- 나누기 — 결제 한 건을 여러 카테고리로 -->
+            <TxSplitEditor v-if="isDashboardTx" :tx-id="txId" @message="(k, t) => (message = { kind: k, text: t })" />
+
+            <!-- 환불 입력 — 이 결제에 연결 -->
+            <TxRefundEditor v-if="isDashboardTx" :tx-id="txId" @message="(k, t) => (message = { kind: k, text: t })" />
+
             <!-- 주택: 대출 상환 분할 · 보유비용 연결 (주택이 등록돼 있을 때만) -->
             <HousingTxHousingLink v-if="txId" :tx-id="txId" @message="(k, t) => (message = { kind: k, text: t })" />
 

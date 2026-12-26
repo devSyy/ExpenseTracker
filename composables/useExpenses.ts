@@ -19,7 +19,7 @@ import { useTaxonomies } from '~/composables/useTaxonomies'
 import { useFamily } from '~/composables/useFamily'
 import { useAutoRules } from '~/composables/useAutoRules'
 import { useTxMeta } from '~/composables/useTxMeta'
-import { applyCoreEdit, autoExcludeTargets, mergeUndoDelete, planRelated, type CoreEdit, type RelatedPlan } from '~/utils/txTable'
+import { applyCoreEdit, autoExcludeTargets, isBulkProtected, mergeUndoDelete, planRelated, type CoreEdit, type RelatedPlan } from '~/utils/txTable'
 import { progressCutoff, withinCutoff, cutoffSuffix, type DayCutoff } from '~/utils/periodCompare'
 import { mirroredInflowIds, signedSavingsAmount } from '~/utils/savingsWithdrawal'
 import { dropMatchedRows, isDirectEntry, matchDirectEntries } from '~/utils/directEntry'
@@ -36,6 +36,8 @@ import { localOnly } from '~/utils/syncEngine'
 import { storage } from '~/utils/storage'
 import { housingRepo } from '~/repositories/housingRepository'
 import { applyLoanSplits, detachTxRecords, reattachTxRecords, splitKey, type TxHousingRecords } from '~/utils/housingLedger'
+import { baseTxId, expandParts, partRows, partsError, remapParts, type TxPart } from '~/utils/txSplit'
+import { applyManualRefunds, refundedAmounts } from '~/utils/manualRefund'
 import { mirrorPatch, type IePatch } from '~/utils/ieMirror'
 import { carryUserEdits, matchReplaced } from '~/utils/replaceCarry'
 
@@ -56,7 +58,17 @@ const transactions = transactionsRepo.state
  * 이자 행은 '대출이자'(지출), 원금 행은 '대출원금상환'(이체)라 원금이 지출로 잡히지 않는다.
  * 거래 목록 표시는 원본(transactions·filteredAll)을 쓰고, 합계·차트·보고서는 이 목록을 쓴다.
  */
-const calcTransactions = computed<Transaction[]>(() => applyLoanSplits(transactions.value, housingRepo.state.value.txSplits))
+const calcTransactions = computed<Transaction[]>(() => toCalcRows(transactions.value))
+
+/** 원래 결제 id → 직접 입력한 환불 합계. 필터와 무관하게 전체 거래로 센다 (환불이 다른 달이어도 원래 결제에서 뺀다) */
+const manualRefunded = computed(() => refundedAmounts(transactions.value))
+
+/** 목록 → 계산용 행: 수동 환불과 카테고리 나누기, 주택 원리금 분할을 반영한다. keep은 나눠서 생긴 몫에만 적용한다 */
+function toCalcRows(list: Transaction[], keep?: (t: Transaction) => boolean): Transaction[] {
+  const loans = housingRepo.state.value.txSplits
+  const isLoan = (t: Transaction) => !!loans[splitKey(t.id)]
+  return applyLoanSplits(expandParts(applyManualRefunds(list, manualRefunded.value, isLoan), costTypeForCategory, keep, isLoan), loans)
+}
 
 // 비영속 상태
 const warnings = ref<string[]>([])
@@ -362,14 +374,14 @@ const accountInflowIds = computed<Set<string>>(() =>
 
 /** 지출 유형 카테고리지만 '음수 = 지출' 계좌에 들어온 입금이라 지출로 세지 않는 거래인지 */
 export function isAccountInflow(t: Transaction): boolean {
-  return accountInflowIds.value.has(t.id) && useTaxonomies().categoryType(t.category) === '지출'
+  return accountInflowIds.value.has(baseTxId(t.id)) && useTaxonomies().categoryType(t.category) === '지출'
 }
 
 export function flowKind(t: Transaction): FlowKind | null {
   const type = useTaxonomies().categoryType(t.category)
   if (type === '이체' || type === '충전' || isRefundOffset(t)) return null
   // '음수 = 지출' 계좌의 입금(양수)은 지출 카테고리여도 쓴 돈이 아니다 (수입·저축 카테고리는 아래 규칙대로)
-  if (type === '지출' && accountInflowIds.value.has(t.id)) return null
+  if (type === '지출' && accountInflowIds.value.has(baseTxId(t.id))) return null
   // 설정에서 '지출제외'를 켠 수입 카테고리는 수입 합계에서 뺀다 (지출은 filtered 쪽에서 isExcluded로 거른다).
   // 저축은 지출제외를 켜도 저축 집계(저축 구성)에 그대로 들어간다 — 지출제외는 '지출 계산'에서만 뺀다는 뜻이다.
   if (type === '수입' && isCategoryExcluded(t)) return null
@@ -430,7 +442,8 @@ const filteredAll = computed<Transaction[]>(() => {
   return transactions.value.filter((t) => {
     if (filters.year !== 'all' && t.year !== filters.year) return false
     if (filters.month !== 'all' && t.month !== filters.month) return false
-    return matchesNonPeriodFilters(t, hiddenCats, q)
+    // 나눈 거래는 몫 하나라도 조건에 맞으면 보인다
+    return partRows(t, costTypeForCategory).some((p) => matchesNonPeriodFilters(p, hiddenCats, q))
   })
 })
 
@@ -444,8 +457,14 @@ const filteredAll = computed<Transaction[]>(() => {
  * 음수 금액 거래는 저축 유형이 아니면 '지출'로 남는다 (음수 = 지출 규칙, flowKind 참고).
  * 덕분에 집계 컴포넌트를 따로 수정하지 않아도 모든 계산이 자동으로 같은 규칙을 존중한다.
  */
-/** filteredAll + 원리금 분할 반영 — 지출·수입·저축 계산은 모두 이 목록에서 시작한다 */
-const filteredAllCalc = computed<Transaction[]>(() => applyLoanSplits(filteredAll.value, housingRepo.state.value.txSplits))
+/** filteredAll + 나누기·원리금 분할 반영(나눈 거래는 필터에 맞는 몫만) — 지출·수입·저축 계산은 모두 이 목록에서 시작한다 */
+const filteredAllCalc = computed<Transaction[]>(() => toCalcRows(filteredAll.value, calcFilter()))
+
+/** 나눈 몫 하나가 현재 상단 필터에 맞는지 판정하는 함수 — 표의 합계 푸터도 이것을 써서 KPI와 같은 값을 낸다 */
+function calcFilter(): (part: Transaction) => boolean {
+  const { hiddenCats, q } = filterContext()
+  return (part) => matchesNonPeriodFilters(part, hiddenCats, q)
+}
 
 const filtered = computed<Transaction[]>(() =>
   filteredAllCalc.value.filter((t) => !isExcluded(t) && flowKind(t) === '지출')
@@ -1005,6 +1024,59 @@ function editTransactionCore(id: string, edit: CoreEdit): { ok: boolean; changed
   return { ok: true, changed: r.changed }
 }
 
+/** 이 거래에 직접 입력한 환불의 합계 */
+function refundedOf(id: string): number {
+  return manualRefunded.value.get(id) ?? 0
+}
+
+/** 이 거래에 환불을 입력할 수 없는 이유 — 입력할 수 있으면 null */
+function refundBlockReason(t: Transaction): string | null {
+  if (flowKind(t) !== '지출' || t.category === REFUND_CATEGORY) return '지출 거래에만 환불을 입력할 수 있습니다'
+  if (housingRepo.state.value.txSplits[splitKey(t.id)]) return '대출 상환 분할(원금·이자)이 걸린 거래입니다'
+  return null
+}
+
+/** 원래 결제에 연결된 환불 거래를 추가한다 (전액·일부). 원래 결제의 금액은 바꾸지 않는다 */
+function addRefund(originId: string, input: { date: Date; amount: number; description?: string; paymentMethod?: string; note?: string; memberId?: string }): { ok: boolean; id?: string; reason?: string } {
+  const o = transactions.value.find((t) => t.id === originId)
+  if (!o) return { ok: false, reason: '원래 결제를 찾지 못했습니다' }
+  const blocked = refundBlockReason(o)
+  if (blocked) return { ok: false, reason: blocked }
+  const left = o.amount - refundedOf(originId)
+  if (!Number.isFinite(input.amount) || input.amount <= 0) return { ok: false, reason: '환불 금액은 0보다 커야 합니다' }
+  if (input.amount > left) return { ok: false, reason: `환불할 수 있는 금액은 ${left.toLocaleString('ko-KR')}원까지입니다` }
+  if (input.date.getTime() < new Date(o.date.getFullYear(), o.date.getMonth(), o.date.getDate()).getTime()) return { ok: false, reason: '환불 날짜가 결제일보다 빠릅니다' }
+  const id = `manual-${input.date.getTime()}-${Math.random().toString(36).slice(2, 8)}`
+  const tx: Transaction = {
+    id, date: input.date, description: input.description?.trim() || `${o.description} 환불`, amount: input.amount, category: REFUND_CATEGORY,
+    paymentMethod: input.paymentMethod || o.paymentMethod, costType: costTypeForCategory(REFUND_CATEGORY), memberId: input.memberId || o.memberId, refundOf: originId,
+    ...(input.note?.trim() ? { note: input.note.trim() } : {}),
+    ...deriveFields(input.date)
+  }
+  transactions.value = [...transactions.value, tx].sort((a, b) => a.date.getTime() - b.date.getTime())
+  return { ok: true, id }
+}
+
+/** 이 거래를 나눌 수 없는 이유 — 나눌 수 있으면 null */
+function splitBlockReason(t: Transaction): string | null {
+  if (t.ieSourceId) return '수입/지출 관리에서 입력한 거래는 그 화면에서 두 건으로 나눠 입력해 주세요'
+  if (flowKind(t) !== '지출' || t.category === REFUND_CATEGORY) return '지출 거래만 나눌 수 있습니다'
+  if (housingRepo.state.value.txSplits[splitKey(t.id)]) return '대출 상환 분할(원금·이자)이 걸린 거래입니다'
+  return null
+}
+
+/** 거래를 카테고리별로 나누거나(parts) 나누기를 푼다(null). 거래의 금액·카테고리는 바꾸지 않는다 */
+function setSplits(id: string, parts: TxPart[] | null): { ok: boolean; reason?: string } {
+  const t = transactions.value.find((x) => x.id === id)
+  if (!t) return { ok: false, reason: '거래를 찾지 못했습니다' }
+  const reason = parts ? splitBlockReason(t) ?? partsError(t.amount, parts) : null
+  if (reason) return { ok: false, reason }
+  const { splits: _drop, ...rest } = t
+  const next: Transaction = parts ? { ...rest, splits: parts.map((p) => ({ category: p.category, amount: p.amount })) } : rest
+  transactions.value = transactions.value.map((x) => (x.id === id ? next : x))
+  return { ok: true }
+}
+
 function updateByDescription(description: string, patch: EditablePatch): number {
   if (!description) return 0
   let count = 0
@@ -1286,6 +1358,60 @@ function setOneOff(id: string, on: boolean): boolean {
   arr[idx] = (on ? { ...rest, oneOff: true } : rest) as Transaction
   transactions.value = arr
   return true
+}
+
+/** 여러 거래의 일회성 표시를 한 번에 켜거나 끈다. 바뀐 건수를 돌려준다 */
+function setOneOffMany(ids: readonly string[], on: boolean): number {
+  const targets = new Set(ids)
+  let count = 0
+  const next = transactions.value.map((t) => {
+    if (!targets.has(t.id) || (t.oneOff === true) === on) return t
+    count++
+    const { oneOff: _drop, ...rest } = t
+    return (on ? { ...rest, oneOff: true } : rest) as Transaction
+  })
+  if (count > 0) transactions.value = next
+  return count
+}
+
+/**
+ * 여러 거래의 결제수단을 한 번에 바꾼다. 카테고리 매핑은 한 건 변경(updatePaymentMethod)과 같은 규칙으로 따라간다.
+ * 바뀐 건수와, 그중 매핑으로 카테고리까지 바뀐 건수를 돌려준다.
+ */
+function updatePaymentMany(ids: readonly string[], paymentMethod: PaymentMethod): { changed: number; recategorized: number } {
+  const name = (paymentMethod ?? '').trim()
+  const targets = new Set(ids)
+  const out = { changed: 0, recategorized: 0 }
+  if (!name || targets.size === 0) return out
+  const mapped = mappedCategoryOf(name)
+  const next = transactions.value.map((t) => {
+    if (!targets.has(t.id) || t.paymentMethod === name) return t
+    out.changed++
+    const follow = mapped && mapped !== t.category && mappingAppliesTo(t) && !isBulkProtected(t)
+    if (follow) out.recategorized++
+    return { ...(follow ? withCategory(t, mapped) : t), paymentMethod: name }
+  })
+  if (out.changed > 0) { propagateToIncomeExpense(transactions.value, next); transactions.value = next }
+  return out
+}
+
+/**
+ * 일괄 편집을 실행하고 되돌리는 함수를 함께 돌려준다.
+ * 되돌리기는 편집 뒤 손대지 않은 거래만 편집 전으로 돌린다 — 그 사이 다시 고친 거래는 지킨다 (utils/txTable.ts mergeUndoDelete).
+ */
+function withUndo<T>(run: () => T): { result: T; undo: () => void } {
+  const before = transactions.value
+  const result = run()
+  const after = transactions.value
+  return {
+    result,
+    undo: () => {
+      const cur = transactions.value
+      const next = mergeUndoDelete(cur, before, after, new Set())
+      propagateToIncomeExpense(cur, next)
+      transactions.value = next
+    }
+  }
 }
 
 // ── 선불 자산(지역화폐) 사용 표시 ──
@@ -1616,8 +1742,10 @@ function remapCategory(from: Category, to: Category): number {
   if (from === to) return 0
   let count = 0
   const next = transactions.value.map((t) => {
-    if (t.category === from) { count++; return withCategory(t, to) }
-    return t
+    const parted = remapParts(t, from, to)
+    if (parted.category === from) { count++; return withCategory(parted, to) }
+    if (parted !== t) count++
+    return parted
   })
   if (count > 0) transactions.value = next
   return count
@@ -1653,7 +1781,7 @@ function reapplyDescriptionRules(): number {
 }
 
 function countByCategory(name: Category): number {
-  return transactions.value.reduce((n, t) => n + (t.category === name ? 1 : 0), 0)
+  return transactions.value.reduce((n, t) => n + (t.category === name || t.splits?.some((p) => p.category === name) ? 1 : 0), 0)
 }
 function countByPayment(name: PaymentMethod): number {
   return transactions.value.reduce((n, t) => n + (t.paymentMethod === name ? 1 : 0), 0)
@@ -1778,6 +1906,38 @@ export interface MemberSaveResult {
   reason?: string
 }
 
+/** 업로드 저장 계획 — 저장(saveMemberTransactions)과 저장 전 미리보기(previewMemberSave)가 같은 계산을 쓴다 */
+interface MemberSavePlan {
+  others: Transaction[]
+  mine: Transaction[]
+  ruleOf: Map<string, string>
+  /** 새로 들어가는 거래 (기존 거래의 id를 이어받지 않은 행) */
+  created: Transaction[]
+  /** 교체 저장에서 파일에 없어 사라지는 기존 업로드 거래 */
+  removed: Transaction[]
+  /** 교체 저장에서 기존 거래와 같은 것으로 이어진 행 수 (고친 내용을 옮긴 행 포함) */
+  same: number
+  replaced: number
+  skipped: number
+  kept: number
+  carried: number
+}
+
+export interface MemberSavePreview {
+  created: number
+  same: number
+  carried: number
+  skipped: number
+  kept: number
+  removed: Transaction[]
+}
+
+/** 지금 저장하면 무엇이 바뀌는지 — 상태를 바꾸지 않는다 */
+function previewMemberSave(memberId: string, incoming: Transaction[], mode: SaveMode): MemberSavePreview {
+  const p = planMemberSave(memberId, incoming, mode)
+  return { created: p.created.length, same: p.same, carried: p.carried, skipped: p.skipped, kept: p.kept, removed: p.removed }
+}
+
 /**
  * 업로드된 임시 거래를 "해당 멤버에게만" 영속화한다.
  * - replace: 그 멤버의 기존 업로드 거래를 새 데이터로 교체 (다른 멤버 데이터는 그대로).
@@ -1798,7 +1958,30 @@ function saveMemberTransactions(
   if (!Array.isArray(incoming) || incoming.length === 0) {
     return { ...empty, reason: '저장할 데이터가 없습니다.' }
   }
+  const { others, mine, ruleOf, replaced, skipped, kept, carried } = planMemberSave(memberId, incoming, mode)
+  const merged = [...others, ...mine].sort((a, b) => a.date.getTime() - b.date.getTime())
+  const r = repoSaveTransactions(merged, name || fileName.value, {
+    memberId,
+    fileName: name,
+    count: mine.length
+  })
+  if (!r.ok) {
+    return { ...empty, reason: r.reason ?? '저장에 실패했습니다.' }
+  }
 
+  transactions.value = merged
+  fileName.value = name || fileName.value
+  loadedAt.value = new Date()
+  lastSavedAt.value = new Date()
+  registerDiscoveredTaxonomies(mine)
+  markSaved()   // 방금 저장한 배열이 곧 메모리 상태다
+  // 중복으로 건너뛴 행은 저장되지 않았으므로 빠진다
+  commitAutoRuleEffects(new Map(mine.filter((t) => ruleOf.has(t.id)).map((t) => [t.id, ruleOf.get(t.id)!])))
+
+  return { ok: true, count: mine.length, total: merged.length, replaced, skipped, kept, carried }
+}
+
+function planMemberSave(memberId: string, incoming: Transaction[], mode: SaveMode): MemberSavePlan {
   const others = transactions.value.filter((t) => ownerOf(t) !== memberId)
   const existing = transactions.value.filter((t) => ownerOf(t) === memberId)
 
@@ -1847,27 +2030,14 @@ function saveMemberTransactions(
     return next
   })
   const mine = [...(mode === 'append' ? uploaded : []), ...result.direct, ...added]
-
-  const merged = [...others, ...mine].sort((a, b) => a.date.getTime() - b.date.getTime())
-  const r = repoSaveTransactions(merged, name || fileName.value, {
-    memberId,
-    fileName: name,
-    count: mine.length
-  })
-  if (!r.ok) {
-    return { ...empty, reason: r.reason ?? '저장에 실패했습니다.' }
+  const addedIds = new Set(added.map((t) => t.id))
+  const created = added.filter((t) => !oldById.has(t.id))
+  return {
+    others, mine, ruleOf, created,
+    removed: mode === 'append' ? [] : uploaded.filter((t) => !addedIds.has(t.id)),
+    same: added.length - created.length,
+    replaced, skipped, kept, carried
   }
-
-  transactions.value = merged
-  fileName.value = name || fileName.value
-  loadedAt.value = new Date()
-  lastSavedAt.value = new Date()
-  registerDiscoveredTaxonomies(mine)
-  markSaved()   // 방금 저장한 배열이 곧 메모리 상태다
-  // 중복으로 건너뛴 행은 저장되지 않았으므로 빠진다
-  commitAutoRuleEffects(new Map(mine.filter((t) => ruleOf.has(t.id)).map((t) => [t.id, ruleOf.get(t.id)!])))
-
-  return { ok: true, count: mine.length, total: merged.length, replaced, skipped, kept, carried }
 }
 
 // ── 영속화 ──
@@ -1983,6 +2153,9 @@ export function useExpenses() {
     setExcludedMany,
     oneOffIds,
     setOneOff,
+    setOneOffMany,
+    updatePaymentMany,
+    withUndo,
     setLocalCurrency,
     removeTransactions,
     countMirrored,
@@ -2020,6 +2193,13 @@ export function useExpenses() {
     savingsAmountOf,
     updateCategoryMany,
     editTransactionCore,
+    splitBlockReason,
+    refundedOf,
+    refundBlockReason,
+    addRefund,
+    setSplits,
+    toCalcRows,
+    calcFilter,
     remapCategory,
     remapPayment,
     reapplyDescriptionRules,
@@ -2032,6 +2212,7 @@ export function useExpenses() {
     directCountOfMember,
     memberMeta,
     saveMemberTransactions,
+    previewMemberSave,
     saveToStorage,
     loadFromStorage,
     exportSnapshot,

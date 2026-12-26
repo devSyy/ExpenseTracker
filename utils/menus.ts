@@ -14,11 +14,13 @@ export interface MenuDef {
 
 export const MENU_DEFS: readonly MenuDef[] = [
   { key: '/', label: '대시보드', locked: true },
+  { key: '/transactions', label: '거래내역' },
   { key: '/income-expense', label: '수입/지출' },
   { key: '/recurring', label: '정기 거래' },
   { key: '/rules', label: '분류 규칙' },
   { key: '/data-check', label: '데이터 점검' },
   { key: '/spending-goals', label: '지출 목표/추이' },
+  { key: '/stats', label: '통계' },
   { key: '/assets', label: '자산 현황', group: '자산' },
   { key: '/savings', label: '예금/적금', group: '자산' },
   { key: '/housing', label: '주택', group: '자산' },

@@ -65,6 +65,7 @@ const EXPLICIT: Record<string, Omit<KeyConfig, 'key'>> = {
   'deduction:state:v1': { mode: 'doc' },
   // 기기별 보기 설정 — 동기화하지 않음
   'expense:txTableView:v1': { mode: 'local' },
+  'expense:savedFilters:v1': { mode: 'local' },
   'expense:menuVisibility:v1': { mode: 'local' }
 }
 

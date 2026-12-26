@@ -65,6 +65,8 @@ export function carryUserEdits(old: Transaction, fresh: Transaction, isIncome: (
     p.excluded = true // 수입의 제외는 자동으로 켜진 것이라 옮기지 않는다
   }
   if (old.oneOff) p.oneOff = true
+  // 나누기는 금액에 묶여 있다 — 금액이 그대로일 때만 옮긴다
+  if (old.splits && !freshPaired && (p.amount ?? fresh.amount) === old.amount) p.splits = old.splits
   // 환불 행의 비고는 분류기가 쓴 것이라(원본 카테고리) 옮기지 않는다
   if (old.note && old.note !== fresh.note && !old.refund) p.note = old.note
 

@@ -4,6 +4,7 @@ import { useExpenses } from '~/composables/useExpenses'
 import { useFamily } from '~/composables/useFamily'
 import { useTaxonomies } from '~/composables/useTaxonomies'
 import { useCards } from '~/composables/useCards'
+import { baseTxId } from '~/utils/txSplit'
 import { inPeriod, inactiveUploads, periodToFilters } from '~/utils/cardLink'
 import type TransactionsTable from '~/components/TransactionsTable.vue'
 
@@ -15,7 +16,7 @@ const isHiddenCategory = (name: string) => categories.value.some((c) => c.name =
 // 구성 팝업의 상위 거래를 누르면 아래 거래내역 표에서 그 행으로 이동해 강조한다
 const txTable = ref<InstanceType<typeof TransactionsTable> | null>(null)
 function showTx(id: string) {
-  const t = filteredAll.value.find((x) => x.id === id)
+  const t = filteredAll.value.find((x) => x.id === baseTxId(id))
   if (t) txTable.value?.focusTx(t)
 }
 

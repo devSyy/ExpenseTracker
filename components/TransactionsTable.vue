@@ -8,8 +8,10 @@ import { useExpenses, type UpdateScope } from '~/composables/useExpenses'
 import { useTaxonomies } from '~/composables/useTaxonomies'
 import { useLocalCurrency } from '~/composables/useLocalCurrency'
 import { useFamily } from '~/composables/useFamily'
-import { useTxMeta } from '~/composables/useTxMeta'
+import { useTxMeta, normalizeTag } from '~/composables/useTxMeta'
 import { useCards } from '~/composables/useCards'
+import { fromRelativePeriod, toRelativePeriod, type FilterValues, type SavedFilter } from '~/utils/savedFilters'
+import { isRowClick } from '~/composables/useOpenTx'
 import { isLocalCurrencyTx } from '~/utils/localCurrency'
 import { formatDate, formatKRW, parseInputDate } from '~/utils/format'
 import { downloadTransactionsXlsx } from '~/utils/exportTransactions'
@@ -37,8 +39,8 @@ import {
   type StatusFilter
 } from '~/utils/txTable'
 import { parseCategoryOption, withdrawOptionValue } from '~/utils/savingsWithdrawal'
-import { txTableViewRepo, housingRepo, VISIBLE_ROW_OPTIONS, PAGE_SIZE_OPTIONS, type VisibleRows } from '~/repositories'
-import { applyLoanSplits } from '~/utils/housingLedger'
+import { txTableViewRepo, VISIBLE_ROW_OPTIONS, PAGE_SIZE_OPTIONS, type VisibleRows } from '~/repositories'
+import { baseTxId, validParts } from '~/utils/txSplit'
 
 const {
   filtered,
@@ -66,7 +68,15 @@ const {
   relatedPlanOf,
   updateCategoryScoped,
   updateCategoryMany,
+  setOneOffMany,
+  updatePaymentMany,
+  withUndo,
   editTransactionCore,
+  toCalcRows,
+  calcFilter,
+  refundedOf,
+  refundBlockReason,
+  addRefund,
   setSavingsWithdrawal,
   isSavingsWithdrawal,
   addTransaction,
@@ -80,6 +90,7 @@ const {
 const { activeMemberIds, activeMembers, members, resolveEntryMember } = useFamily()
 const {
   categoryNames,
+  paymentNames,
   visibleCategoryNames,
   visiblePaymentNames,
   visibleIncomeCategoryNames,
@@ -137,10 +148,12 @@ function chipTone(name: string): ChipTone {
   if (isTransferCategory(name) || isChargeCategory(name)) return 'neutral'
   return 'out'
 }
+/** 거래의 카테고리 — 나눈 거래는 몫마다의 카테고리 */
+const categoriesOf = (t: Transaction): string[] => validParts(t)?.map((p) => p.category) ?? [t.category]
 const categoryChips = computed<Array<{ name: string; count: number; tone: ChipTone }>>(() => {
   const counts = new Map<string, number>()
   for (const t of cardRows.value) {
-    counts.set(t.category, (counts.get(t.category) ?? 0) + 1)
+    for (const c of categoriesOf(t)) counts.set(c, (counts.get(c) ?? 0) + 1)
   }
   // 선택된 칩은 지금 결과에 거래가 없어도(기간을 바꿨을 때 등) 0건으로 남겨 둔다 —
   // 목록에서 사라지면 필터는 걸린 채 칩이 안 보여 "표시할 거래가 없습니다"의 이유를 알 수도, 풀 수도 없다.
@@ -154,7 +167,7 @@ const categoryChips = computed<Array<{ name: string; count: number; tone: ChipTo
 // FiltersBar(전역) 위에 칩 필터를 한 번 더 적용한 결과
 const chipFiltered = computed<Transaction[]>(() => {
   if (selectedCategories.value.size === 0) return cardRows.value
-  return cardRows.value.filter((t) => selectedCategories.value.has(t.category))
+  return cardRows.value.filter((t) => categoriesOf(t).some((c) => selectedCategories.value.has(c)))
 })
 
 // ── 테이블 로컬 검색 ──
@@ -165,7 +178,7 @@ const tableSearch = ref<string>('')
 
 function clearTableSearch() { tableSearch.value = '' }
 
-const { tagsOf } = useTxMeta()
+const { tagsOf, tags: tagMap, addTagsMany, setTags } = useTxMeta()
 const searchTokens = computed(() => searchTerms(tableSearch.value))
 
 function matchesSearch(t: Transaction): boolean {
@@ -174,7 +187,7 @@ function matchesSearch(t: Transaction): boolean {
   const haystack = [
     t.description, t.category, t.paymentMethod, t.costType,
     t.note ?? '', String(t.amount), formatDate(t.date),
-    ...tagsOf(t.id).map((tag) => `#${tag}`)
+    ...tagsOf(t.id).map((tag) => `#${tag}`), ...(validParts(t) ?? []).map((p) => p.category)
   ].join(' ').toLowerCase()
   // 모든 토큰이 포함되어야 매치 (AND)
   return matchesTerms(haystack, searchTokens.value)
@@ -314,6 +327,42 @@ function clearAdvanced() {
   advMembers.value = new Set()
 }
 
+// ── 저장한 필터 ── 상단 필터와 표 안 필터를 한 묶음으로 읽고 적용한다 (저장·목록은 SavedFiltersMenu)
+function currentFilter(): FilterValues {
+  return {
+    ...toRelativePeriod(filters.year, filters.month, new Date()),
+    category: filters.category, payment: filters.payment, costType: filters.costType, search: filters.search,
+    categories: [...selectedCategories.value], tableSearch: tableSearch.value,
+    amountMin: advAmountMin.value, amountMax: advAmountMax.value, dateFrom: advDateFrom.value, dateTo: advDateTo.value,
+    payments: [...advPayments.value], status: advStatus.value, members: [...memberFilter.value]
+  }
+}
+function applySavedFilter(f: SavedFilter) {
+  const v = f.values
+  // 그 사이 이름이 바뀌었거나 지워진 항목은 빼고 적용한다 — 그대로 걸면 결과가 비는 이유를 알 수 없다
+  const missing: string[] = []
+  const known = (list: string[], names: readonly string[]) => list.filter((n) => names.includes(n) || (missing.push(n), false))
+  Object.assign(filters, fromRelativePeriod(v, new Date()), {
+    category: v.category === 'all' ? 'all' : known([v.category], categoryNames.value)[0] ?? 'all',
+    payment: v.payment === 'all' ? 'all' : known([v.payment], paymentNames.value)[0] ?? 'all',
+    costType: v.costType, search: v.search
+  })
+  selectedCategories.value = new Set(known(v.categories, categoryNames.value))
+  tableSearch.value = v.tableSearch
+  advAmountMin.value = v.amountMin
+  advAmountMax.value = v.amountMax
+  advDateFrom.value = v.dateFrom
+  advDateTo.value = v.dateTo
+  advPayments.value = new Set(known(v.payments, paymentNames.value))
+  advStatus.value = v.status
+  advMembers.value = new Set(v.members.filter((id) => memberById.value.has(id)))
+  page.value = 1
+  if (missing.length > 0) flashMsg(`'${f.name}' 필터를 적용했습니다 — 지금 없는 항목(${missing.join(', ')})은 뺐습니다`, 'err')
+}
+function onFilterMessage(text: string, undo?: () => void) {
+  flashMsg(text, 'ok', undo ? { label: '되돌리기', run: undo } : undefined)
+}
+
 /** 상태 필터 판정 — useExpenses의 집계 규칙과 같은 기준을 쓴다 */
 function matchesStatus(t: Transaction): boolean {
   switch (advStatus.value) {
@@ -446,6 +495,43 @@ onMounted(() => {
   measureTableRows()
 })
 onBeforeUnmount(() => rowObserver?.disconnect())
+
+// ── 휴대폰 목록 보기 ──
+// 표는 최소 폭이 880px라 휴대폰에서는 옆으로 밀어야 금액이 보인다. 640px 이하에서는 같은 거래를 두 줄 목록으로 그린다.
+// 정렬·필터·페이지·선택·편집 함수는 표와 같은 것을 쓴다. '표로 보기'로 되돌릴 수 있고 고른 값은 보기 설정에 저장된다.
+const isNarrow = ref(false)
+let narrowQuery: MediaQueryList | null = null
+const syncNarrow = () => { isNarrow.value = narrowQuery?.matches === true }
+onMounted(() => {
+  narrowQuery = window.matchMedia('(max-width: 640px)')
+  narrowQuery.addEventListener('change', syncNarrow)
+  syncNarrow()
+})
+onBeforeUnmount(() => narrowQuery?.removeEventListener('change', syncNarrow))
+const listMode = computed(() => isNarrow.value && txTableViewRepo.state.value.mobileList)
+function toggleMobileList() {
+  txTableViewRepo.state.value = { ...txTableViewRepo.state.value, mobileList: !txTableViewRepo.state.value.mobileList }
+}
+/** 목록에서 펼친 거래 — 결제수단·구분·지출 제외는 펼쳤을 때만 보인다 */
+const openRowId = ref<string | null>(null)
+function toggleRow(e: Event, id: string) {
+  if (isRowClick(e)) openRowId.value = openRowId.value === id ? null : id
+}
+/** 목록 보기의 정렬 선택 — 표 머리글이 없으므로 select로 고른다 */
+const sortChoice = computed<string>({
+  get: () => `${sortKey.value}:${sortDir.value}`,
+  set: (v) => {
+    const [k, d] = v.split(':') as [SortKey, SortDir]
+    txTableViewRepo.state.value = { ...txTableViewRepo.state.value, sortKey: k, sortDir: d }
+  }
+})
+const SORT_CHOICES = [
+  ['date:desc', '최근 날짜순'], ['date:asc', '오래된 날짜순'], ['amount:desc', '큰 금액순'], ['amount:asc', '작은 금액순'],
+  ['description:asc', '내용 가나다순'], ['category:asc', '카테고리순'], ['paymentMethod:asc', '결제수단순'], ['costType:asc', '구분순']
+] as const
+const sortChoices = computed(() =>
+  SORT_CHOICES.some(([v]) => v === sortChoice.value) ? SORT_CHOICES : [...SORT_CHOICES, [sortChoice.value, '표에서 고른 정렬'] as const]
+)
 const tableSizeVars = computed<Record<string, string | number>>(() => ({
   '--tx-visible-rows': visibleRows.value,
   ...(measuredRowH.value ? { '--tx-row-h': `${measuredRowH.value}px` } : {}),
@@ -552,7 +638,9 @@ function onPageInput(e: Event) {
 // 가려진 거래일 수 있다 — 그때는 표 단계 필터만 풀고 찾는다 (전역 기간·멤버 필터는 그대로).
 const focusedTxId = ref<string | null>(null)
 let focusTimer: ReturnType<typeof setTimeout> | null = null
-async function focusTx(t: Transaction, opts: { scroll?: boolean } = {}) {
+async function focusTx(row: Transaction, opts: { scroll?: boolean } = {}) {
+  // 합계 팝업의 행이 나눈 몫이면 원래 거래로 이동한다
+  const t = { id: baseTxId(row.id) }
   if (!tableFiltered.value.some((x) => x.id === t.id)) {
     if (!filteredAll.value.some((x) => x.id === t.id)) return
     clearTableSearch()
@@ -672,7 +760,10 @@ function footBucket(t: Transaction): FootBucket | null {
  */
 const footItems = computed<Record<FootBucket, Transaction[]>>(() => {
   const out: Record<FootBucket, Transaction[]> = { expense: [], income: [], excluded: [], offset: [] }
-  for (const t of applyLoanSplits(tableFiltered.value, housingRepo.state.value.txSplits)) {
+  // 카테고리로 거르는 중이면 나눈 거래는 그 카테고리의 몫만 센다
+  const chips = selectedCategories.value, matches = calcFilter()
+  const inFilter = (p: Transaction) => (chips.size === 0 || chips.has(p.category)) && matches(p)
+  for (const t of toCalcRows(tableFiltered.value, inFilter)) {
     const b = footBucket(t)
     if (b) out[b].push(t)
   }
@@ -1051,9 +1142,9 @@ function applyCostType(id: string, value: CostType, scope: UpdateScope) {
   void followEdited(id)
 }
 
-// ───────── 삭제 모드 ─────────
+// ───────── 선택 모드 (삭제 · 일괄 편집) ─────────
 //
-// 평소에는 존재하지 않는 기능이다. '삭제' 버튼을 눌러야 선택 체크박스 컬럼이 나타나고,
+// 평소에는 존재하지 않는 기능이다. '선택' 버튼을 눌러야 선택 체크박스 컬럼이 나타나고,
 // 모드를 끄면 표는 원래 모습·동작 그대로 돌아간다(선택 상태도 비운다).
 // 선택은 id 기준이라 정렬·필터·페이지를 옮겨도 유지되지만, 목록에서 사라진 id는 정리한다.
 const deleteMode = ref(false)
@@ -1114,16 +1205,75 @@ function onBulkCategory() {
   const rows = transactions.value.filter((t) => selected.has(t.id))
   const targets = rows.filter((t) => !isBulkProtected(t)).map((t) => t.id)
   const skipped = rows.length - targets.length
-  const skipNote = skipped > 0 ? ` (환불·저축 인출 ${skipped.toLocaleString('ko-KR')}건은 제외)` : ''
-  const n = updateCategoryMany(targets, category)
+  const skipNote = skipped > 0 ? ` (환불·저축 인출·나눈 거래 ${skipped.toLocaleString('ko-KR')}건은 제외)` : ''
+  const { result: n, undo } = withUndo(() => updateCategoryMany(targets, category))
   bulkCategory.value = ''
   if (n === 0) {
     flashMsg(`바꿀 거래가 없습니다 — 이미 '${category}'이거나 제외 대상입니다${skipNote}`, 'err')
     return
   }
-  selectedForDelete.value = new Set()
-  deleteMode.value = false
-  flashMsg(`${n.toLocaleString('ko-KR')}건을 '${category}'(으)로 바꿨습니다${skipNote} — 저장 버튼으로 반영하세요`)
+  flashBulk(`${n.toLocaleString('ko-KR')}건을 '${category}'(으)로 바꿨습니다${skipNote}`, undo)
+}
+
+/** 일괄 편집 결과 알림 — 되돌리기 버튼을 붙인다. 선택은 유지해 이어서 다른 항목도 바꿀 수 있다 */
+function flashBulk(text: string, undo: () => void) {
+  selectRev.value++
+  flashMsg(`${text} — 저장 버튼으로 반영하세요`, 'ok', {
+    label: '되돌리기',
+    run: () => { undo(); selectRev.value++; flashMsg('일괄 변경을 되돌렸습니다') }
+  })
+}
+const cnt = (n: number) => n.toLocaleString('ko-KR')
+
+const bulkPayment = ref('')
+function onBulkPayment() {
+  const name = bulkPayment.value
+  bulkPayment.value = ''
+  if (!name) return
+  const { result: r, undo } = withUndo(() => updatePaymentMany([...selectedForDelete.value], name))
+  if (r.changed === 0) { flashMsg(`바꿀 거래가 없습니다 — 이미 '${name}'입니다`, 'err'); return }
+  flashBulk(`${cnt(r.changed)}건의 결제수단을 '${name}'(으)로 바꿨습니다${r.recategorized > 0 ? ` (매핑된 카테고리도 ${cnt(r.recategorized)}건 변경)` : ''}`, undo)
+}
+
+const bulkFlag = ref('')
+/** 지출 제외·일회성 켜고 끄기 */
+function onBulkFlag() {
+  const action = bulkFlag.value
+  bulkFlag.value = ''
+  const ids = [...selectedForDelete.value]
+  const LABELS: Record<string, string> = { exclude: '지출 계산에서 제외', include: '지출 계산에 포함', oneOff: '일회성으로 표시', regular: '일회성 표시 해제' }
+  if (!LABELS[action]) return
+  const { result: n, undo } = withUndo(() =>
+    action === 'exclude' || action === 'include' ? setExcludedMany(ids, action === 'exclude').changed : setOneOffMany(ids, action === 'oneOff')
+  )
+  const skipped = ids.length - n
+  if (n === 0) { flashMsg('바꿀 거래가 없습니다 — 이미 같은 상태이거나 바꿀 수 없는 거래(수입·이체 등)입니다', 'err'); return }
+  flashBulk(`${cnt(n)}건 ${LABELS[action]}${skipped > 0 ? ` (이미 같은 상태이거나 대상이 아닌 ${cnt(skipped)}건은 그대로)` : ''}`, undo)
+}
+
+const bulkTag = ref('')
+/** 선택한 거래에 태그를 덧붙인다. 태그는 거래와 따로 바로 저장된다 — 되돌리면 그 사이 바뀌지 않은 거래의 태그만 원래대로 */
+function onBulkTag() {
+  const add = bulkTag.value.split(/[,\s]+/).map(normalizeTag).filter(Boolean)
+  const ids = [...selectedForDelete.value]
+  if (add.length === 0 || ids.length === 0) return
+  const before = new Map(ids.map((id) => [id, tagsOf(id)]))
+  const prev = tagMap.value
+  addTagsMany(new Map(ids.map((id) => [id, add])))
+  bulkTag.value = ''
+  if (tagMap.value === prev) { flashMsg('이미 모두 붙어 있는 태그입니다', 'err'); return }
+  const after = new Map(ids.map((id) => [id, tagsOf(id)]))
+  const changed = ids.filter((id) => after.get(id) !== before.get(id))
+  flashMsg(`${cnt(changed.length)}건에 ${add.map((t) => `#${t}`).join(' ')} 태그를 붙였습니다`, 'ok', {
+    label: '되돌리기',
+    run: () => {
+      for (const id of changed) if (tagsOf(id) === after.get(id)) setTags(id, before.get(id)!)
+      flashMsg('붙인 태그를 되돌렸습니다')
+    }
+  })
+}
+function onBulkTagEnter(e: KeyboardEvent) {
+  if (!e.isComposing && e.keyCode !== 229) onBulkTag()
 }
 
 function onDeleteSelected() {
@@ -1272,6 +1422,15 @@ function onSubmitAdd() {
   // '0099-01-01'이 1999년으로 바뀌어 들어가지 않도록 연도·없는 날짜를 거른다
   if (!parseInputDate(draft.value.date)) { addError.value = '날짜가 올바르지 않습니다 (1900~2999년)'; return }
   if (!Number.isFinite(amt) || amt <= 0) { addError.value = '금액은 양수여야 합니다'; return }
+  if (draft.value.category === REFUND_CATEGORY && refundOrigin.value) {
+    const r = addRefund(refundOrigin.value, {
+      date: parseInputDate(draft.value.date)!, amount: amt, description: draft.value.description,
+      paymentMethod: draft.value.paymentMethod, note: draft.value.note, memberId: draft.value.memberId
+    })
+    if (!r.ok) { addError.value = r.reason ?? '환불을 추가하지 못했습니다'; return }
+    afterAdd(transactions.value.find((t) => t.id === r.id)!)
+    return
+  }
   const tx = addTransaction({
     date: draft.value.date,
     description: draft.value.description,
@@ -1283,6 +1442,11 @@ function onSubmitAdd() {
     memberId: draft.value.memberId
   })
   if (!tx) { addError.value = '추가에 실패했습니다'; return }
+  afterAdd(tx)
+}
+
+function afterAdd(tx: Transaction) {
+  refundOrigin.value = ''
   if (keepAdding.value) {
     // 계속 입력 — 날짜·카테고리·결제수단·구분·올린 사람은 그대로 두고 내용·금액·메모만 비운다 (같은 날 여러 건 입력용)
     draft.value = { ...draft.value, description: '', amount: 0, note: '' }
@@ -1291,6 +1455,31 @@ function onSubmitAdd() {
     showAddForm.value = false
   }
   void revealAdded(tx)
+}
+
+// 카테고리가 '환불'이면 원래 결제를 고를 수 있다 (고르지 않으면 예전처럼 단독 환불 거래로 추가)
+const refundOrigin = ref('')
+const refundSearch = ref('')
+const refundCandidates = computed<Transaction[]>(() => {
+  if (!showAddForm.value || draft.value.category !== REFUND_CATEGORY) return []
+  const terms = searchTerms(refundSearch.value)
+  const out: Transaction[] = []
+  for (let i = transactions.value.length - 1; i >= 0 && out.length < 50; i--) {
+    const t = transactions.value[i]!
+    if (formatDate(t.date) > draft.value.date || refundedOf(t.id) >= t.amount || refundBlockReason(t)) continue
+    if (matchesTerms([t.description, String(t.amount), formatKRW(t.amount), formatDate(t.date)].join(' ').toLowerCase(), terms)) out.push(t)
+  }
+  return out
+})
+watch(refundCandidates, (list) => { if (refundOrigin.value && !list.some((t) => t.id === refundOrigin.value)) refundOrigin.value = '' })
+function onPickRefundOrigin() {
+  const o = transactions.value.find((t) => t.id === refundOrigin.value)
+  if (!o) return
+  draft.value.amount = o.amount - refundedOf(o.id)
+  draft.value.paymentMethod = o.paymentMethod
+  if (!draft.value.description.trim()) draft.value.description = `${o.description} 환불`
+  // 결제수단 매핑이 카테고리를 바꾸지 않게 환불로 되돌린다
+  void nextTick(() => { draft.value.category = REFUND_CATEGORY })
 }
 
 /** '추가 후 계속 입력' — 폼을 닫지 않는다 */
@@ -1387,6 +1576,8 @@ const txCount = computed(() => transactions.value.length)
 // ── 태그 · 메모 서랍 ──
 const metaTarget = ref<Transaction | null>(null)
 const metaOpen = ref(false)
+const splitLabel = (t: Transaction) => { const p = validParts(t) ?? []; return `${p[0]?.category ?? ''} 외 ${p.length - 1}` }
+const splitTitle = (t: Transaction) => (validParts(t) ?? []).map((p) => `${p.category} ${formatKRW(p.amount)}`).join(' · ')
 function openMeta(t: Transaction) { metaTarget.value = t; metaOpen.value = true }
 function saveMetaNote(v: string) {
   const t = metaTarget.value
@@ -1449,43 +1640,17 @@ function saveMetaCore(v: { date: Date; amount: number; description: string }): {
         <button type="button" class="btn-action btn-action-add" @click="toggleAddForm">
           {{ showAddForm ? '× 닫기' : '+ 추가' }}
         </button>
-        <!-- 삭제 모드 토글 — 모드를 켜야 선택 체크박스 컬럼이 나타난다 -->
+        <!-- 선택 모드 토글 — 모드를 켜야 선택 체크박스 컬럼이 나타난다 -->
         <button
           type="button"
-          :class="['btn-action', deleteMode ? 'btn-action-delete-on' : 'btn-action-delete']"
+          :class="['btn-action', deleteMode ? 'btn-action-add' : '']"
           :disabled="txCount === 0 && !deleteMode"
-          :title="deleteMode ? '삭제 모드를 끕니다 (선택은 모두 해제됩니다)' : '삭제하거나 카테고리를 한 번에 바꿀 거래를 선택합니다'"
+          :title="deleteMode ? '선택 모드를 끕니다 (선택은 모두 해제됩니다)' : '여러 거래를 골라 삭제하거나 카테고리·결제수단·태그·지출 제외·일회성을 한 번에 바꿉니다'"
+          data-test="select-mode"
           @click="toggleDeleteMode"
         >
-          {{ deleteMode ? '× 삭제 취소' : '삭제' }}
+          {{ deleteMode ? '× 선택 취소' : '선택' }}
         </button>
-        <button
-          v-if="deleteMode"
-          type="button"
-          class="btn-action btn-action-delete-confirm"
-          :disabled="selectedForDelete.size === 0"
-          :title="selectedForDelete.size === 0
-            ? '삭제할 거래를 먼저 선택하세요'
-            : `선택한 ${selectedForDelete.size}건을 영구 삭제합니다`"
-          @click="onDeleteSelected"
-        >
-          선택 삭제{{ selectedForDelete.size > 0 ? ` (${selectedForDelete.size})` : '' }}
-        </button>
-        <!-- 같은 선택으로 카테고리를 한 번에 바꾼다 — 고르는 즉시 적용(저장은 따로) -->
-        <select
-          v-if="deleteMode"
-          v-model="bulkCategory"
-          class="rounded-md border-slate-300 text-sm h-9"
-          :disabled="selectedForDelete.size === 0"
-          :title="selectedForDelete.size === 0 ? '카테고리를 바꿀 거래를 먼저 선택하세요' : `선택한 ${selectedForDelete.size}건의 카테고리를 바꿉니다`"
-          data-test="bulk-category"
-          @change="onBulkCategory"
-        >
-          <option value="" disabled>선택 카테고리 변경…</option>
-          <optgroup v-for="g in bulkCategoryGroups" :key="g.label" :label="g.label">
-            <option v-for="c in g.names" :key="`b-${g.label}-${c}`" :value="c">{{ catLabel(c) }}</option>
-          </optgroup>
-        </select>
         <button
           type="button"
           class="btn-action btn-action-export"
@@ -1530,6 +1695,37 @@ function saveMetaCore(v: { date: Date; amount: number; description: string }): {
         </div>
       </div>
     </div>
+
+    <!-- 선택 모드 도구줄 — 고르는 즉시 적용되고(저장은 따로) 알림에서 되돌릴 수 있다 -->
+    <fieldset v-if="deleteMode" :disabled="selectedForDelete.size === 0" class="bulk-bar" data-test="bulk-bar">
+      <span class="tabular-nums text-xs font-semibold text-slate-700">{{ cnt(selectedForDelete.size) }}건 선택</span>
+      <select v-model="bulkCategory" class="bulk-ctl" aria-label="선택한 거래 카테고리 변경" data-test="bulk-category" @change="onBulkCategory">
+        <option value="" disabled>카테고리…</option>
+        <optgroup v-for="g in bulkCategoryGroups" :key="g.label" :label="g.label">
+          <option v-for="c in g.names" :key="`b-${g.label}-${c}`" :value="c">{{ catLabel(c) }}</option>
+        </optgroup>
+      </select>
+      <select v-model="bulkPayment" class="bulk-ctl" aria-label="선택한 거래 결제수단 변경" data-test="bulk-payment" @change="onBulkPayment">
+        <option value="" disabled>결제수단…</option>
+        <option v-for="p in visiblePaymentNames" :key="p" :value="p">{{ p }}</option>
+      </select>
+      <select v-model="bulkFlag" class="bulk-ctl" aria-label="선택한 거래 지출 제외·일회성 변경" data-test="bulk-flag" @change="onBulkFlag">
+        <option value="" disabled>제외·일회성…</option>
+        <option value="exclude">지출 제외</option>
+        <option value="include">지출 제외 해제</option>
+        <option value="oneOff">일회성 표시</option>
+        <option value="regular">일회성 해제</option>
+      </select>
+      <span class="flex items-center gap-1">
+        <input v-model="bulkTag" type="text" class="bulk-ctl w-28" placeholder="태그 추가" aria-label="선택한 거래에 붙일 태그" data-test="bulk-tag" @keydown.enter.prevent="onBulkTagEnter" />
+        <button type="button" class="btn-action" :disabled="!bulkTag.trim()" @click="onBulkTag">붙이기</button>
+      </span>
+      <button type="button" class="btn-action btn-action-delete-confirm ml-auto" @click="onDeleteSelected">선택 삭제</button>
+    </fieldset>
+    <label v-if="deleteMode && listMode" class="mb-2 flex items-center gap-1.5 text-xs text-slate-600">
+      <input type="checkbox" class="delete-check" :checked="allPageSelected" :indeterminate="somePageSelected" @change="toggleDeleteSelectAll(($event.target as HTMLInputElement).checked)" />
+      이 페이지 {{ cnt(visible.length) }}건 모두 선택
+    </label>
 
     <p v-if="exportError" class="mb-3 text-sm rounded-md bg-red-50 text-red-700 px-3 py-2">
       {{ exportError }}
@@ -1594,7 +1790,8 @@ function saveMetaCore(v: { date: Date; amount: number; description: string }): {
         <button type="button" class="underline ml-0.5" @click="filters.search = ''">지우기</button>
       </span>
 
-      <div class="ml-auto flex items-center gap-1.5">
+      <div class="ml-auto flex flex-wrap items-center gap-1.5">
+        <SavedFiltersMenu :current="currentFilter" :member-name="(id) => memberById.get(id)?.name ?? ''" @apply="applySavedFilter" @message="onFilterMessage" />
         <button
           type="button"
           :class="['tool-btn', showAdvanced || advActiveCount > 0 ? 'tool-btn-on' : '']"
@@ -1849,6 +2046,16 @@ function saveMetaCore(v: { date: Date; amount: number; description: string }): {
           <button type="button" class="btn-action" @click="toggleAddForm">{{ keepAdding ? '닫기' : '취소' }}</button>
         </div>
       </div>
+      <div v-if="draft.category === REFUND_CATEGORY" class="mt-2 rounded-md bg-violet-50 p-2 text-xs text-violet-900" data-test="refund-link">
+        <div class="font-semibold">어떤 결제의 환불인가요? <span class="font-normal">(고르면 그 결제의 지출에서 환불액을 뺍니다)</span></div>
+        <div class="mt-1.5 flex flex-wrap gap-2">
+          <input v-model="refundSearch" type="text" placeholder="가맹점·금액으로 찾기" aria-label="원래 결제 찾기" class="w-40 rounded-md border-slate-300 text-xs" @keydown.enter.stop.prevent />
+          <select v-model="refundOrigin" aria-label="원래 결제" class="min-w-0 flex-1 rounded-md border-slate-300 text-xs" @change="onPickRefundOrigin">
+            <option value="">연결 안 함</option>
+            <option v-for="t in refundCandidates" :key="t.id" :value="t.id">{{ formatDate(t.date) }} · {{ t.description }} · {{ formatKRW(t.amount - refundedOf(t.id)) }}</option>
+          </select>
+        </div>
+      </div>
       <div v-if="addError" class="mt-2 text-xs text-rose-600">{{ addError }}</div>
       <div v-if="draftCategoryHidden" class="mt-2 text-[11px] text-amber-600">
         <b>{{ draft.category }}</b>은(는) 숨긴 카테고리라 추가해도 거래내역과 합계에 보이지 않습니다 — 설정에서 숨김을 풀면 다시 보입니다.
@@ -1866,8 +2073,107 @@ function saveMetaCore(v: { date: Date; amount: number; description: string }): {
       많은 행을 스크롤 시 어떤 컬럼인지 항상 보이도록.
       max-height는 viewport 비례로 두어 큰 모니터에선 더 많은 행이 보인다.
      -->
-    <div class="tx-card-body -mx-1 px-1">
-      <table ref="tableEl" class="tx-table w-full text-sm" :style="{ minWidth: tableMinWidthPx + 'px', '--tx-min-rest': tableMinRestPx + 'px' }">
+    <div v-if="isNarrow" class="mb-2 flex items-center justify-between gap-2 text-xs">
+      <label v-if="listMode" class="flex items-center gap-1.5 text-slate-500">
+        정렬
+        <select v-model="sortChoice" class="rounded-md border-slate-300 py-1 pr-7 text-xs">
+          <option v-for="[v, label] in sortChoices" :key="v" :value="v">{{ label }}</option>
+        </select>
+      </label>
+      <button type="button" class="tool-btn ml-auto" data-test="mobile-list-toggle" @click="toggleMobileList">{{ listMode ? '표로 보기' : '목록으로 보기' }}</button>
+    </div>
+    <div :class="['tx-card-body -mx-1 px-1', listMode ? 'tx-list-mode' : '']">
+      <!-- 휴대폰 목록 — 첫 줄 내용·금액, 둘째 줄 날짜·카테고리·결제수단. 누르면 나머지 편집칸이 펼쳐진다 -->
+      <ul v-if="listMode" class="tx-list" data-test="tx-list">
+        <li
+          v-for="t in visible"
+          :key="t.id"
+          :data-tx-id="t.id"
+          :class="['tx-li', focusedTxId === t.id ? 'tx-li-focused' : '', isUserExcluded(t) ? 'bg-slate-50' : '']"
+          @click="toggleRow($event, t.id)"
+        >
+          <div class="flex items-center gap-2">
+            <input
+              v-if="deleteMode"
+              type="checkbox"
+              class="delete-check"
+              :checked="selectedForDelete.has(t.id)"
+              :aria-label="`${t.description} 선택`"
+              @change="toggleDeleteSelection(t.id, ($event.target as HTMLInputElement).checked)"
+            />
+            <span :class="['flex-1 min-w-0 truncate text-sm font-medium', isUserExcluded(t) ? 'text-slate-400' : 'text-slate-900']">{{ t.description }}</span>
+            <span
+              :class="['shrink-0 text-sm font-semibold tabular-nums', isRefundCategory(t) ? 'text-violet-600 line-through' : isIncomeCategory(t.category) && !isNegativeAmount(t) ? 'text-blue-600' : isUserExcluded(t) ? 'text-slate-400' : 'text-slate-900']"
+            >{{ isNegativeAmount(t) ? '-' : '' }}{{ formatKRW(t.amount) }}</span>
+          </div>
+          <div class="mt-1 flex items-center gap-1.5 text-[11px] text-slate-500">
+            <span class="tabular-nums shrink-0">{{ formatDate(t.date).slice(5) }}</span>
+            <button v-if="validParts(t)" type="button" class="split-cell" @click="openMeta(t)">나눔 · {{ splitLabel(t) }}</button>
+            <select
+              v-else
+              :key="`${t.id}:${categoryOptionValue(t)}:${selectRev}`"
+              class="cell-select tx-li-cat bg-slate-100 text-slate-700"
+              :value="pendingCategory && pendingCategory.field === 'category' && pendingCategory.id === t.id ? pendingCategory.value : categoryOptionValue(t)"
+              :aria-label="`${t.description} 카테고리`"
+              @change="onChangeCategory(t.id, ($event.target as HTMLSelectElement).value)"
+            >
+              <option v-if="!visibleCategoryNames.includes(t.category)" :value="categoryOptionValue(t)">{{ catLabel(t.category) }} (숨김/외부)</option>
+              <template v-for="g in draftCategoryGroups" :key="g.label">
+                <optgroup v-if="g.label !== '숨김'" :label="g.label">
+                  <option v-for="c in g.names" :key="c" :value="c">{{ catLabel(c) }}</option>
+                </optgroup>
+              </template>
+              <optgroup v-if="visibleSavingsCategoryNames.length > 0" label="저축 인출">
+                <option v-for="c in visibleSavingsCategoryNames" :key="`w-${c}`" :value="withdrawOptionValue(c)">{{ c }} 인출</option>
+              </optgroup>
+            </select>
+            <span class="truncate min-w-0">{{ t.paymentMethod }}</span>
+            <span v-if="isUserExcluded(t)" class="tx-badge tx-badge-excluded">제외</span>
+            <span v-if="refundedOf(t.id) > 0" class="tx-badge tx-badge-canceled">{{ refundedOf(t.id) >= t.amount ? '환불됨' : '일부 환불' }}</span>
+            <TxMetaButton :id="t.id" class="ml-auto" @open="openMeta(t)" />
+          </div>
+          <div v-if="openRowId === t.id" class="mt-2 grid grid-cols-2 gap-2 text-xs text-slate-600" data-test="tx-li-detail">
+            <label>결제수단
+              <select :key="`${t.id}:mpm:${selectRev}`" class="mt-0.5 w-full rounded-md border-slate-300 py-1 text-xs" :value="t.paymentMethod" @change="onChangePayment(t.id, ($event.target as HTMLSelectElement).value)">
+                <option v-if="!visiblePaymentNames.includes(t.paymentMethod)" :value="t.paymentMethod">{{ t.paymentMethod }} (숨김/외부)</option>
+                <option v-for="p in visiblePaymentNames" :key="p" :value="p">{{ p }}</option>
+              </select>
+            </label>
+            <label>구분
+              <select :key="`${t.id}:mct:${selectRev}`" class="mt-0.5 w-full rounded-md border-slate-300 py-1 text-xs" :value="t.costType" @change="onChangeCostType(t.id, ($event.target as HTMLSelectElement).value)">
+                <option v-for="ct in COST_TYPES" :key="ct" :value="ct">{{ ct }}</option>
+              </select>
+            </label>
+            <label class="flex items-center gap-1.5">
+              <input
+                type="checkbox"
+                class="exclude-check"
+                :key="`${t.id}:mex:${selectRev}`"
+                :checked="isExcluded(t)"
+                :disabled="isIncomeCategory(t.category) || isNeutralCategory(t.category) || isCategoryExcluded(t)"
+                @change="onToggleExcluded(t.id, ($event.target as HTMLInputElement).checked)"
+              />
+              지출 제외
+            </label>
+            <label v-if="localCurrency.showControl(t)" class="flex items-center gap-1.5">
+              <input type="checkbox" :key="`${t.id}:mlc:${selectRev}`" :checked="isLocalCurrencyTx(t)" @change="onToggleLocalCurrency(t, ($event.target as HTMLInputElement).checked)" />
+              지역화폐 사용
+            </label>
+            <span v-if="showMembers && memberOf(t)" class="truncate">올린 사람 {{ memberOf(t)!.name }}</span>
+          </div>
+          <div v-if="pendingCategory && pendingCategory.id === t.id" class="mt-2 rounded-lg bg-amber-50 p-2 text-xs text-amber-900">
+            {{ pendingCategory.current }} → <b>{{ pendingCategory.value }}</b> · 어디까지 바꿀까요?
+            <div class="mt-1.5 flex flex-wrap gap-1.5">
+              <button type="button" class="btn-action btn-action-add" @click="applyPending('single')">이 거래만</button>
+              <button type="button" class="btn-action btn-action-bulk" @click="applyPending('related')">관련 거래 {{ pendingCategory.relatedCount.toLocaleString('ko-KR') }}건 모두</button>
+              <button type="button" class="btn-action" @click="cancelCategoryEdit">취소</button>
+            </div>
+          </div>
+        </li>
+        <li v-if="visible.length === 0" class="py-8 text-center text-slate-400 text-sm">표시할 거래가 없습니다.</li>
+      </ul>
+      <!-- 목록 보기에서는 머리글·행을 그리지 않고 합계 푸터만 쓴다 -->
+      <table ref="tableEl" class="tx-table w-full text-sm" :style="listMode ? {} : { minWidth: tableMinWidthPx + 'px', '--tx-min-rest': tableMinRestPx + 'px' }">
         <!--
           컬럼 폭 고정 (table-layout: fixed).
           이 colgroup이 각 컬럼의 폭을 결정하므로, 셀 내용(내역 길이·카테고리 이름·금액 자릿수·
@@ -1875,7 +2181,7 @@ function saveMetaCore(v: { date: Date; amount: number; description: string }): {
           폭을 조정할 일이 생기면 여기 한 곳만 고치면 된다.
           '내용'은 고정 폭이고, 남는 폭은 '카테고리'와 '결제수단'이 나눠 가진다.
         -->
-        <colgroup>
+        <colgroup v-if="!listMode">
           <col v-if="deleteMode" class="col-select" />
           <col v-if="showCol('date')" class="col-date" />
           <col class="col-desc" />
@@ -1886,7 +2192,7 @@ function saveMetaCore(v: { date: Date; amount: number; description: string }): {
           <col class="col-amount" />
           <col v-if="showCol('exclude')" class="col-exclude" />
         </colgroup>
-        <thead class="sticky top-0 z-10 bg-white">
+        <thead v-if="!listMode" class="sticky top-0 z-10 bg-white">
           <tr class="text-left text-xs text-slate-500 uppercase border-b border-slate-200">
             <th v-if="deleteMode" class="py-2 pr-2 text-center align-middle">
               <input
@@ -1987,7 +2293,7 @@ function saveMetaCore(v: { date: Date; amount: number; description: string }): {
             </th>
           </tr>
         </thead>
-        <tbody>
+        <tbody v-if="!listMode">
           <template v-for="t in visible" :key="t.id">
           <tr :data-tx-id="t.id" :class="[
             'border-b border-slate-100 hover:bg-slate-50/60',
@@ -2068,6 +2374,13 @@ function saveMetaCore(v: { date: Date; amount: number; description: string }): {
                     title="지출 계산에서 제외된 거래입니다 (목록에는 그대로 남습니다)"
                   >제외</span>
 
+                  <!-- 직접 입력한 환불이 연결된 원래 결제 — 합계에는 뺀 금액이 들어간다 -->
+                  <span
+                    v-if="refundedOf(t.id) > 0"
+                    class="tx-badge tx-badge-canceled"
+                    :title="`환불 ${formatKRW(refundedOf(t.id))} — 지출 합계에는 ${formatKRW(Math.max(0, t.amount - refundedOf(t.id)))}만 들어갑니다`"
+                  >{{ refundedOf(t.id) >= t.amount ? '환불됨' : '일부 환불' }}</span>
+
                   <!-- 지역화폐 사용 — 카드 소비가 아니라 선불 자산에서 쓴 돈 (원본 카드 거래는 그대로) -->
                   <span
                     v-if="isLocalCurrencyTx(t)"
@@ -2082,7 +2395,9 @@ function saveMetaCore(v: { date: Date; amount: number; description: string }): {
 
             <!-- 카테고리: 인라인 select (chip 스타일) — 숨김 항목은 옵션에서 제외하되 현재값은 보존 -->
             <td v-if="showCol('category')" class="py-2 pr-3">
+              <button v-if="validParts(t)" type="button" class="split-cell" :title="splitTitle(t)" @click="openMeta(t)">나눔 · {{ splitLabel(t) }}</button>
               <select
+                v-else
                 :key="`${t.id}:${categoryOptionValue(t)}:${selectRev}`"
                 :class="[
                   'cell-select bg-slate-100 text-slate-700',
@@ -2747,6 +3062,40 @@ function saveMetaCore(v: { date: Date; amount: number; description: string }): {
   box-shadow: 0 0 0 2px rgb(253 230 138);
 }
 
+/* 나눈 거래의 카테고리 칸 — 누르면 상세에서 고친다 */
+.split-cell {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 2px 10px;
+  border-radius: 9999px;
+  background: rgb(239 246 255);
+  color: rgb(29 78 216);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+/* 선택 모드 도구줄 */
+.bulk-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: rgb(239 246 255);
+}
+.bulk-bar:disabled > :not(:first-child) { opacity: 0.5; }
+.bulk-ctl {
+  height: 34px;
+  border-radius: 6px;
+  border-color: rgb(203 213 225);
+  font-size: 13px;
+  max-width: 11rem;
+}
+
 /* 삭제 선택 체크박스 */
 .delete-check {
   width: 15px;
@@ -2804,18 +3153,6 @@ function saveMetaCore(v: { date: Date; amount: number; description: string }): {
 }
 
 /* 삭제 모드 버튼 — .btn-action 뒤에 와야 기본 배경/글자색을 덮어쓴다 */
-.btn-action-delete {
-  color: rgb(190 18 60);
-  border-color: rgb(253 164 175);
-}
-.btn-action-delete:hover:not(:disabled) {
-  background: rgb(255 241 242);
-}
-.btn-action-delete-on {
-  background: rgb(255 241 242);
-  color: rgb(159 18 57);
-  border-color: rgb(251 113 133);
-}
 .btn-action-delete-confirm {
   background: rgb(225 29 72);
   border-color: rgb(225 29 72);
@@ -3251,6 +3588,13 @@ function saveMetaCore(v: { date: Date; amount: number; description: string }): {
 @media (max-width: 360px) {
   .tx-card { --tx-desc-w: 140px; }
 }
+
+/* 휴대폰 목록 보기 — 표 높이·최소 폭 규칙을 풀고 페이지 전체가 자연스럽게 스크롤된다 */
+.tx-card-body.tx-list-mode { height: auto; min-height: 0; overflow: visible; }
+.tx-list-mode .tx-table { min-width: 0 !important; }
+.tx-li { padding: 9px 4px; border-bottom: 1px solid rgb(241 245 249); }
+.tx-li-focused { animation: tx-focus-flash 2.4s ease-out; }
+.tx-li-cat { width: auto; max-width: 9.5rem; flex: 0 1 auto; }
 
 /* 소형 폰 (iPhone SE · 갤럭시 A 소형 등) */
 @media (max-width: 360px) {

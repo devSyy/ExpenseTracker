@@ -260,7 +260,6 @@ function toggleCollapsed() {
 
 // 메뉴 아이템 공통 클래스
 const navItem = 'flex items-center gap-3 px-3 py-2 rounded-lg text-sm text-slate-600 hover:text-slate-900 hover:bg-slate-50 transition-colors'
-const navItemDisabled = 'flex items-center gap-3 px-3 py-2 rounded-lg text-sm text-slate-400 cursor-not-allowed select-none'
 const navSub = 'block px-3 py-1.5 rounded-md text-xs text-slate-500 hover:text-slate-900 hover:bg-slate-50 transition-colors'
 </script>
 
@@ -447,6 +446,11 @@ const navSub = 'block px-3 py-1.5 rounded-md text-xs text-slate-500 hover:text-s
           <span class="collapsible-text">대시보드</span>
         </NuxtLink>
 
+        <NuxtLink v-if="isVisible('/transactions')" to="/transactions" :class="navItem" active-class="bg-brand-50 text-brand-700 font-semibold" title="거래내역">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="flex-shrink-0"><path d="M8 6h13M8 12h13M8 18h13"/><path d="M3 6h.01M3 12h.01M3 18h.01"/></svg>
+          <span class="collapsible-text">거래내역</span>
+        </NuxtLink>
+
         <NuxtLink v-if="isVisible('/income-expense')" to="/income-expense" :class="navItem" active-class="bg-brand-50 text-brand-700 font-semibold" title="수입/지출">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="flex-shrink-0"><circle cx="12" cy="12" r="10"/><path d="M16 8h-6a2 2 0 0 0 0 4h4a2 2 0 0 1 0 4H8"/><path d="M12 6v2M12 16v2"/></svg>
           <span class="collapsible-text">수입/지출</span>
@@ -470,10 +474,10 @@ const navSub = 'block px-3 py-1.5 rounded-md text-xs text-slate-500 hover:text-s
           <span class="collapsible-text">지출 목표/추이</span>
         </NuxtLink>
 
-        <span :class="navItemDisabled" title="통계 (준비 중)">
+        <NuxtLink v-if="isVisible('/stats')" to="/stats" :class="navItem" active-class="bg-brand-50 text-brand-700 font-semibold" title="통계">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="flex-shrink-0"><path d="M3 17l6-6 4 4 8-8"/><path d="M14 7h7v7"/></svg>
           <span class="collapsible-text">통계</span>
-        </span>
+        </NuxtLink>
 
         <!-- 자산 (그룹) -->
         <div v-if="isGroupVisible('자산')" class="mt-2">
