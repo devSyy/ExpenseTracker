@@ -6,11 +6,12 @@ import { computed } from 'vue'
 import { useMemberUploads } from '~/composables/useMemberUploads'
 import { useExpenses } from '~/composables/useExpenses'
 import { useFamily } from '~/composables/useFamily'
+import { formatDate, formatKRW } from '~/utils/format'
 
 const props = defineProps<{ memberId: string }>()
 
 const { uploadOf, handleFile, loadSample, save, reset, ACCEPT_ATTR } = useMemberUploads()
-const { countOfMember, directCountOfMember, memberMeta } = useExpenses()
+const { countOfMember, directCountOfMember, memberMeta, previewMemberSave } = useExpenses()
 const { members } = useFamily()
 
 const upload = computed(() => uploadOf(props.memberId))
@@ -35,6 +36,13 @@ function onReset() {
 }
 
 const canSave = computed(() => upload.value.status === 'ready' && upload.value.transactions.length > 0)
+/** 저장 전 비교 — 저장과 같은 계산(planMemberSave)이라 저장 결과 건수와 항상 같다 */
+const preview = computed(() =>
+  canSave.value ? previewMemberSave(props.memberId, upload.value.transactions, upload.value.saveMode) : null
+)
+const removedAmount = computed(() => (preview.value?.removed ?? []).reduce((s, t) => s + (Number(t.amount) || 0), 0))
+const n = (v: number) => v.toLocaleString('ko-KR')
+
 const canReset = computed(() => upload.value.status !== 'idle')
 
 function fmtTime(iso: string): string {
@@ -120,6 +128,27 @@ function fmtTime(iso: string): string {
           저장하기
         </button>
       </div>
+    </div>
+
+    <!-- 저장 전 비교 미리보기 -->
+    <div v-if="preview" class="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 text-xs text-slate-600" data-test="save-preview">
+      <div class="font-semibold text-slate-800">지금 저장하면</div>
+      <ul class="mt-1.5 flex flex-wrap gap-x-4 gap-y-1 tabular-nums">
+        <li>신규 <b class="text-slate-900">{{ n(preview.created) }}건</b></li>
+        <li v-if="upload.saveMode === 'replace'">기존과 같음 <b class="text-slate-900">{{ n(preview.same) }}건</b><template v-if="preview.carried > 0"> (직접 고친 내용 {{ n(preview.carried) }}건 유지)</template></li>
+        <li v-if="preview.skipped > 0">중복이라 건너뜀 <b class="text-slate-900">{{ n(preview.skipped) }}건</b></li>
+        <li v-if="preview.kept > 0">직접 입력 유지 <b class="text-slate-900">{{ n(preview.kept) }}건</b></li>
+      </ul>
+      <details v-if="preview.removed.length > 0" class="mt-2 rounded-md bg-rose-50 px-2.5 py-2 text-rose-800" data-test="save-preview-removed">
+        <summary class="cursor-pointer font-semibold">⚠ 파일에 없어 삭제되는 기존 거래 {{ n(preview.removed.length) }}건 · {{ formatKRW(removedAmount) }}</summary>
+        <ul class="mt-1.5 max-h-48 overflow-y-auto space-y-0.5 tabular-nums">
+          <li v-for="t in preview.removed.slice(0, 100)" :key="t.id" class="flex gap-2">
+            <span class="shrink-0">{{ formatDate(t.date) }}</span><span class="flex-1 truncate">{{ t.description }}</span><span class="shrink-0">{{ formatKRW(t.amount) }}</span>
+          </li>
+          <li v-if="preview.removed.length > 100">외 {{ n(preview.removed.length - 100) }}건</li>
+        </ul>
+        <p class="mt-1.5">기존 거래를 남기려면 위에서 <b>추가 저장</b>을 고르세요.</p>
+      </details>
     </div>
 
     <!-- 저장 결과 메시지 -->

@@ -1778,6 +1778,38 @@ export interface MemberSaveResult {
   reason?: string
 }
 
+/** 업로드 저장 계획 — 저장(saveMemberTransactions)과 저장 전 미리보기(previewMemberSave)가 같은 계산을 쓴다 */
+interface MemberSavePlan {
+  others: Transaction[]
+  mine: Transaction[]
+  ruleOf: Map<string, string>
+  /** 새로 들어가는 거래 (기존 거래의 id를 이어받지 않은 행) */
+  created: Transaction[]
+  /** 교체 저장에서 파일에 없어 사라지는 기존 업로드 거래 */
+  removed: Transaction[]
+  /** 교체 저장에서 기존 거래와 같은 것으로 이어진 행 수 (고친 내용을 옮긴 행 포함) */
+  same: number
+  replaced: number
+  skipped: number
+  kept: number
+  carried: number
+}
+
+export interface MemberSavePreview {
+  created: number
+  same: number
+  carried: number
+  skipped: number
+  kept: number
+  removed: Transaction[]
+}
+
+/** 지금 저장하면 무엇이 바뀌는지 — 상태를 바꾸지 않는다 */
+function previewMemberSave(memberId: string, incoming: Transaction[], mode: SaveMode): MemberSavePreview {
+  const p = planMemberSave(memberId, incoming, mode)
+  return { created: p.created.length, same: p.same, carried: p.carried, skipped: p.skipped, kept: p.kept, removed: p.removed }
+}
+
 /**
  * 업로드된 임시 거래를 "해당 멤버에게만" 영속화한다.
  * - replace: 그 멤버의 기존 업로드 거래를 새 데이터로 교체 (다른 멤버 데이터는 그대로).
@@ -1798,7 +1830,30 @@ function saveMemberTransactions(
   if (!Array.isArray(incoming) || incoming.length === 0) {
     return { ...empty, reason: '저장할 데이터가 없습니다.' }
   }
+  const { others, mine, ruleOf, replaced, skipped, kept, carried } = planMemberSave(memberId, incoming, mode)
+  const merged = [...others, ...mine].sort((a, b) => a.date.getTime() - b.date.getTime())
+  const r = repoSaveTransactions(merged, name || fileName.value, {
+    memberId,
+    fileName: name,
+    count: mine.length
+  })
+  if (!r.ok) {
+    return { ...empty, reason: r.reason ?? '저장에 실패했습니다.' }
+  }
 
+  transactions.value = merged
+  fileName.value = name || fileName.value
+  loadedAt.value = new Date()
+  lastSavedAt.value = new Date()
+  registerDiscoveredTaxonomies(mine)
+  markSaved()   // 방금 저장한 배열이 곧 메모리 상태다
+  // 중복으로 건너뛴 행은 저장되지 않았으므로 빠진다
+  commitAutoRuleEffects(new Map(mine.filter((t) => ruleOf.has(t.id)).map((t) => [t.id, ruleOf.get(t.id)!])))
+
+  return { ok: true, count: mine.length, total: merged.length, replaced, skipped, kept, carried }
+}
+
+function planMemberSave(memberId: string, incoming: Transaction[], mode: SaveMode): MemberSavePlan {
   const others = transactions.value.filter((t) => ownerOf(t) !== memberId)
   const existing = transactions.value.filter((t) => ownerOf(t) === memberId)
 
@@ -1847,27 +1902,14 @@ function saveMemberTransactions(
     return next
   })
   const mine = [...(mode === 'append' ? uploaded : []), ...result.direct, ...added]
-
-  const merged = [...others, ...mine].sort((a, b) => a.date.getTime() - b.date.getTime())
-  const r = repoSaveTransactions(merged, name || fileName.value, {
-    memberId,
-    fileName: name,
-    count: mine.length
-  })
-  if (!r.ok) {
-    return { ...empty, reason: r.reason ?? '저장에 실패했습니다.' }
+  const addedIds = new Set(added.map((t) => t.id))
+  const created = added.filter((t) => !oldById.has(t.id))
+  return {
+    others, mine, ruleOf, created,
+    removed: mode === 'append' ? [] : uploaded.filter((t) => !addedIds.has(t.id)),
+    same: added.length - created.length,
+    replaced, skipped, kept, carried
   }
-
-  transactions.value = merged
-  fileName.value = name || fileName.value
-  loadedAt.value = new Date()
-  lastSavedAt.value = new Date()
-  registerDiscoveredTaxonomies(mine)
-  markSaved()   // 방금 저장한 배열이 곧 메모리 상태다
-  // 중복으로 건너뛴 행은 저장되지 않았으므로 빠진다
-  commitAutoRuleEffects(new Map(mine.filter((t) => ruleOf.has(t.id)).map((t) => [t.id, ruleOf.get(t.id)!])))
-
-  return { ok: true, count: mine.length, total: merged.length, replaced, skipped, kept, carried }
 }
 
 // ── 영속화 ──
@@ -2032,6 +2074,7 @@ export function useExpenses() {
     directCountOfMember,
     memberMeta,
     saveMemberTransactions,
+    previewMemberSave,
     saveToStorage,
     loadFromStorage,
     exportSnapshot,
