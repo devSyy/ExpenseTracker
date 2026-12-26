@@ -38,8 +38,8 @@ import {
   type StatusFilter
 } from '~/utils/txTable'
 import { parseCategoryOption, withdrawOptionValue } from '~/utils/savingsWithdrawal'
-import { txTableViewRepo, housingRepo, VISIBLE_ROW_OPTIONS, PAGE_SIZE_OPTIONS, type VisibleRows } from '~/repositories'
-import { applyLoanSplits } from '~/utils/housingLedger'
+import { txTableViewRepo, VISIBLE_ROW_OPTIONS, PAGE_SIZE_OPTIONS, type VisibleRows } from '~/repositories'
+import { baseTxId, validParts } from '~/utils/txSplit'
 
 const {
   filtered,
@@ -71,6 +71,8 @@ const {
   updatePaymentMany,
   withUndo,
   editTransactionCore,
+  toCalcRows,
+  calcFilter,
   setSavingsWithdrawal,
   isSavingsWithdrawal,
   addTransaction,
@@ -141,10 +143,12 @@ function chipTone(name: string): ChipTone {
   if (isTransferCategory(name) || isChargeCategory(name)) return 'neutral'
   return 'out'
 }
+/** 거래의 카테고리 — 나눈 거래는 몫마다의 카테고리 */
+const categoriesOf = (t: Transaction): string[] => validParts(t)?.map((p) => p.category) ?? [t.category]
 const categoryChips = computed<Array<{ name: string; count: number; tone: ChipTone }>>(() => {
   const counts = new Map<string, number>()
   for (const t of cardRows.value) {
-    counts.set(t.category, (counts.get(t.category) ?? 0) + 1)
+    for (const c of categoriesOf(t)) counts.set(c, (counts.get(c) ?? 0) + 1)
   }
   // 선택된 칩은 지금 결과에 거래가 없어도(기간을 바꿨을 때 등) 0건으로 남겨 둔다 —
   // 목록에서 사라지면 필터는 걸린 채 칩이 안 보여 "표시할 거래가 없습니다"의 이유를 알 수도, 풀 수도 없다.
@@ -158,7 +162,7 @@ const categoryChips = computed<Array<{ name: string; count: number; tone: ChipTo
 // FiltersBar(전역) 위에 칩 필터를 한 번 더 적용한 결과
 const chipFiltered = computed<Transaction[]>(() => {
   if (selectedCategories.value.size === 0) return cardRows.value
-  return cardRows.value.filter((t) => selectedCategories.value.has(t.category))
+  return cardRows.value.filter((t) => categoriesOf(t).some((c) => selectedCategories.value.has(c)))
 })
 
 // ── 테이블 로컬 검색 ──
@@ -178,7 +182,7 @@ function matchesSearch(t: Transaction): boolean {
   const haystack = [
     t.description, t.category, t.paymentMethod, t.costType,
     t.note ?? '', String(t.amount), formatDate(t.date),
-    ...tagsOf(t.id).map((tag) => `#${tag}`)
+    ...tagsOf(t.id).map((tag) => `#${tag}`), ...(validParts(t) ?? []).map((p) => p.category)
   ].join(' ').toLowerCase()
   // 모든 토큰이 포함되어야 매치 (AND)
   return matchesTerms(haystack, searchTokens.value)
@@ -593,7 +597,9 @@ function onPageInput(e: Event) {
 // 가려진 거래일 수 있다 — 그때는 표 단계 필터만 풀고 찾는다 (전역 기간·멤버 필터는 그대로).
 const focusedTxId = ref<string | null>(null)
 let focusTimer: ReturnType<typeof setTimeout> | null = null
-async function focusTx(t: Transaction, opts: { scroll?: boolean } = {}) {
+async function focusTx(row: Transaction, opts: { scroll?: boolean } = {}) {
+  // 합계 팝업의 행이 나눈 몫이면 원래 거래로 이동한다
+  const t = { id: baseTxId(row.id) }
   if (!tableFiltered.value.some((x) => x.id === t.id)) {
     if (!filteredAll.value.some((x) => x.id === t.id)) return
     clearTableSearch()
@@ -713,7 +719,10 @@ function footBucket(t: Transaction): FootBucket | null {
  */
 const footItems = computed<Record<FootBucket, Transaction[]>>(() => {
   const out: Record<FootBucket, Transaction[]> = { expense: [], income: [], excluded: [], offset: [] }
-  for (const t of applyLoanSplits(tableFiltered.value, housingRepo.state.value.txSplits)) {
+  // 카테고리로 거르는 중이면 나눈 거래는 그 카테고리의 몫만 센다
+  const chips = selectedCategories.value, matches = calcFilter()
+  const inFilter = (p: Transaction) => (chips.size === 0 || chips.has(p.category)) && matches(p)
+  for (const t of toCalcRows(tableFiltered.value, inFilter)) {
     const b = footBucket(t)
     if (b) out[b].push(t)
   }
@@ -1155,7 +1164,7 @@ function onBulkCategory() {
   const rows = transactions.value.filter((t) => selected.has(t.id))
   const targets = rows.filter((t) => !isBulkProtected(t)).map((t) => t.id)
   const skipped = rows.length - targets.length
-  const skipNote = skipped > 0 ? ` (환불·저축 인출 ${skipped.toLocaleString('ko-KR')}건은 제외)` : ''
+  const skipNote = skipped > 0 ? ` (환불·저축 인출·나눈 거래 ${skipped.toLocaleString('ko-KR')}건은 제외)` : ''
   const { result: n, undo } = withUndo(() => updateCategoryMany(targets, category))
   bulkCategory.value = ''
   if (n === 0) {
@@ -1487,6 +1496,8 @@ const txCount = computed(() => transactions.value.length)
 // ── 태그 · 메모 서랍 ──
 const metaTarget = ref<Transaction | null>(null)
 const metaOpen = ref(false)
+const splitLabel = (t: Transaction) => { const p = validParts(t) ?? []; return `${p[0]?.category ?? ''} 외 ${p.length - 1}` }
+const splitTitle = (t: Transaction) => (validParts(t) ?? []).map((p) => `${p.category} ${formatKRW(p.amount)}`).join(' · ')
 function openMeta(t: Transaction) { metaTarget.value = t; metaOpen.value = true }
 function saveMetaNote(v: string) {
   const t = metaTarget.value
@@ -2006,7 +2017,9 @@ function saveMetaCore(v: { date: Date; amount: number; description: string }): {
           </div>
           <div class="mt-1 flex items-center gap-1.5 text-[11px] text-slate-500">
             <span class="tabular-nums shrink-0">{{ formatDate(t.date).slice(5) }}</span>
+            <button v-if="validParts(t)" type="button" class="split-cell" @click="openMeta(t)">나눔 · {{ splitLabel(t) }}</button>
             <select
+              v-else
               :key="`${t.id}:${categoryOptionValue(t)}:${selectRev}`"
               class="cell-select tx-li-cat bg-slate-100 text-slate-700"
               :value="pendingCategory && pendingCategory.field === 'category' && pendingCategory.id === t.id ? pendingCategory.value : categoryOptionValue(t)"
@@ -2283,7 +2296,9 @@ function saveMetaCore(v: { date: Date; amount: number; description: string }): {
 
             <!-- 카테고리: 인라인 select (chip 스타일) — 숨김 항목은 옵션에서 제외하되 현재값은 보존 -->
             <td v-if="showCol('category')" class="py-2 pr-3">
+              <button v-if="validParts(t)" type="button" class="split-cell" :title="splitTitle(t)" @click="openMeta(t)">나눔 · {{ splitLabel(t) }}</button>
               <select
+                v-else
                 :key="`${t.id}:${categoryOptionValue(t)}:${selectRev}`"
                 :class="[
                   'cell-select bg-slate-100 text-slate-700',
@@ -2946,6 +2961,20 @@ function saveMetaCore(v: { date: Date; amount: number; description: string }): {
 /* 미저장 변경이 있을 때 저장 버튼을 눈에 띄게 */
 .btn-action-save-dirty {
   box-shadow: 0 0 0 2px rgb(253 230 138);
+}
+
+/* 나눈 거래의 카테고리 칸 — 누르면 상세에서 고친다 */
+.split-cell {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 2px 10px;
+  border-radius: 9999px;
+  background: rgb(239 246 255);
+  color: rgb(29 78 216);
+  font-size: 12px;
+  font-weight: 600;
 }
 
 /* 선택 모드 도구줄 */

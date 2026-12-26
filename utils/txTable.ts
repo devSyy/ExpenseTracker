@@ -56,10 +56,11 @@ export const NO_DESCRIPTION = '(내용 없음)'
  * 일괄 변경에서 **건드리면 안 되는** 거래인지.
  *  - '환불' 카테고리·환불 짝(원래 결제/환불 입금): 가맹점명이 원래 결제와 같은 경우가 많다. 일괄로 카테고리가 바뀌면
  *    환불 짝이 풀려 원래 결제와 음수 환불이 둘 다 지출로 잡힌다 (0원이어야 할 지출이 결제액의 2배가 된다).
+ *  - 나눈 거래: 카테고리가 몫마다 따로 있어 하나로 바꾸는 것이 의미가 없다 — 상세에서 고친다.
  *  - 저축 인출: 일부러 단건으로만 지정하는 표시다 — 일괄 경로로 카테고리가 바뀌면 표시가 풀려 납입으로 뒤집힌다.
  */
 export function isBulkProtected(t: Transaction): boolean {
-  return t.category === REFUND_CATEGORY || t.refund === true || !!t.refundPair || t.savingsWithdrawal === true
+  return t.category === REFUND_CATEGORY || t.refund === true || !!t.refundPair || t.savingsWithdrawal === true || !!t.splits
 }
 
 export interface RelatedPlan {

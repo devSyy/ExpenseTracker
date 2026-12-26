@@ -4,10 +4,12 @@
 // 행 안의 버튼·체크박스·입력칸을 누른 것은 이동이 아니라 그 컨트롤의 동작이다 → 행 클릭으로 보지 않는다.
 // 글자를 드래그해 고르는 중이면(복사하려는 것) 이동하지 않는다.
 
+import { baseTxId } from '~/utils/txSplit'
+
 /** 대시보드 거래내역에서 이 거래를 연다 */
 export function openDashboardTx(id: string | null | undefined): void {
   if (!id) return
-  navigateTo({ path: '/dashboard', query: { tx: id } })
+  navigateTo({ path: '/dashboard', query: { tx: baseTxId(id) } })
 }
 
 /**

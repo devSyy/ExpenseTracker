@@ -36,6 +36,7 @@ import { localOnly } from '~/utils/syncEngine'
 import { storage } from '~/utils/storage'
 import { housingRepo } from '~/repositories/housingRepository'
 import { applyLoanSplits, detachTxRecords, reattachTxRecords, splitKey, type TxHousingRecords } from '~/utils/housingLedger'
+import { baseTxId, expandParts, partRows, partsError, remapParts, type TxPart } from '~/utils/txSplit'
 import { mirrorPatch, type IePatch } from '~/utils/ieMirror'
 import { carryUserEdits, matchReplaced } from '~/utils/replaceCarry'
 
@@ -56,7 +57,13 @@ const transactions = transactionsRepo.state
  * 이자 행은 '대출이자'(지출), 원금 행은 '대출원금상환'(이체)라 원금이 지출로 잡히지 않는다.
  * 거래 목록 표시는 원본(transactions·filteredAll)을 쓰고, 합계·차트·보고서는 이 목록을 쓴다.
  */
-const calcTransactions = computed<Transaction[]>(() => applyLoanSplits(transactions.value, housingRepo.state.value.txSplits))
+const calcTransactions = computed<Transaction[]>(() => toCalcRows(transactions.value))
+
+/** 목록 → 계산용 행: 카테고리 나누기와 주택 원리금 분할을 반영한다. keep은 나눠서 생긴 몫에만 적용한다 */
+function toCalcRows(list: Transaction[], keep?: (t: Transaction) => boolean): Transaction[] {
+  const loans = housingRepo.state.value.txSplits
+  return applyLoanSplits(expandParts(list, costTypeForCategory, keep, (t) => !!loans[splitKey(t.id)]), loans)
+}
 
 // 비영속 상태
 const warnings = ref<string[]>([])
@@ -362,14 +369,14 @@ const accountInflowIds = computed<Set<string>>(() =>
 
 /** 지출 유형 카테고리지만 '음수 = 지출' 계좌에 들어온 입금이라 지출로 세지 않는 거래인지 */
 export function isAccountInflow(t: Transaction): boolean {
-  return accountInflowIds.value.has(t.id) && useTaxonomies().categoryType(t.category) === '지출'
+  return accountInflowIds.value.has(baseTxId(t.id)) && useTaxonomies().categoryType(t.category) === '지출'
 }
 
 export function flowKind(t: Transaction): FlowKind | null {
   const type = useTaxonomies().categoryType(t.category)
   if (type === '이체' || type === '충전' || isRefundOffset(t)) return null
   // '음수 = 지출' 계좌의 입금(양수)은 지출 카테고리여도 쓴 돈이 아니다 (수입·저축 카테고리는 아래 규칙대로)
-  if (type === '지출' && accountInflowIds.value.has(t.id)) return null
+  if (type === '지출' && accountInflowIds.value.has(baseTxId(t.id))) return null
   // 설정에서 '지출제외'를 켠 수입 카테고리는 수입 합계에서 뺀다 (지출은 filtered 쪽에서 isExcluded로 거른다).
   // 저축은 지출제외를 켜도 저축 집계(저축 구성)에 그대로 들어간다 — 지출제외는 '지출 계산'에서만 뺀다는 뜻이다.
   if (type === '수입' && isCategoryExcluded(t)) return null
@@ -430,7 +437,8 @@ const filteredAll = computed<Transaction[]>(() => {
   return transactions.value.filter((t) => {
     if (filters.year !== 'all' && t.year !== filters.year) return false
     if (filters.month !== 'all' && t.month !== filters.month) return false
-    return matchesNonPeriodFilters(t, hiddenCats, q)
+    // 나눈 거래는 몫 하나라도 조건에 맞으면 보인다
+    return partRows(t, costTypeForCategory).some((p) => matchesNonPeriodFilters(p, hiddenCats, q))
   })
 })
 
@@ -444,8 +452,14 @@ const filteredAll = computed<Transaction[]>(() => {
  * 음수 금액 거래는 저축 유형이 아니면 '지출'로 남는다 (음수 = 지출 규칙, flowKind 참고).
  * 덕분에 집계 컴포넌트를 따로 수정하지 않아도 모든 계산이 자동으로 같은 규칙을 존중한다.
  */
-/** filteredAll + 원리금 분할 반영 — 지출·수입·저축 계산은 모두 이 목록에서 시작한다 */
-const filteredAllCalc = computed<Transaction[]>(() => applyLoanSplits(filteredAll.value, housingRepo.state.value.txSplits))
+/** filteredAll + 나누기·원리금 분할 반영(나눈 거래는 필터에 맞는 몫만) — 지출·수입·저축 계산은 모두 이 목록에서 시작한다 */
+const filteredAllCalc = computed<Transaction[]>(() => toCalcRows(filteredAll.value, calcFilter()))
+
+/** 나눈 몫 하나가 현재 상단 필터에 맞는지 판정하는 함수 — 표의 합계 푸터도 이것을 써서 KPI와 같은 값을 낸다 */
+function calcFilter(): (part: Transaction) => boolean {
+  const { hiddenCats, q } = filterContext()
+  return (part) => matchesNonPeriodFilters(part, hiddenCats, q)
+}
 
 const filtered = computed<Transaction[]>(() =>
   filteredAllCalc.value.filter((t) => !isExcluded(t) && flowKind(t) === '지출')
@@ -1003,6 +1017,26 @@ function editTransactionCore(id: string, edit: CoreEdit): { ok: boolean; changed
   if (!r.ok) return { ok: false, changed: false, reason: r.reason }
   if (r.changed) transactions.value = r.list
   return { ok: true, changed: r.changed }
+}
+
+/** 이 거래를 나눌 수 없는 이유 — 나눌 수 있으면 null */
+function splitBlockReason(t: Transaction): string | null {
+  if (t.ieSourceId) return '수입/지출 관리에서 입력한 거래는 그 화면에서 두 건으로 나눠 입력해 주세요'
+  if (flowKind(t) !== '지출' || t.category === REFUND_CATEGORY) return '지출 거래만 나눌 수 있습니다'
+  if (housingRepo.state.value.txSplits[splitKey(t.id)]) return '대출 상환 분할(원금·이자)이 걸린 거래입니다'
+  return null
+}
+
+/** 거래를 카테고리별로 나누거나(parts) 나누기를 푼다(null). 거래의 금액·카테고리는 바꾸지 않는다 */
+function setSplits(id: string, parts: TxPart[] | null): { ok: boolean; reason?: string } {
+  const t = transactions.value.find((x) => x.id === id)
+  if (!t) return { ok: false, reason: '거래를 찾지 못했습니다' }
+  const reason = parts ? splitBlockReason(t) ?? partsError(t.amount, parts) : null
+  if (reason) return { ok: false, reason }
+  const { splits: _drop, ...rest } = t
+  const next: Transaction = parts ? { ...rest, splits: parts.map((p) => ({ category: p.category, amount: p.amount })) } : rest
+  transactions.value = transactions.value.map((x) => (x.id === id ? next : x))
+  return { ok: true }
 }
 
 function updateByDescription(description: string, patch: EditablePatch): number {
@@ -1670,8 +1704,10 @@ function remapCategory(from: Category, to: Category): number {
   if (from === to) return 0
   let count = 0
   const next = transactions.value.map((t) => {
-    if (t.category === from) { count++; return withCategory(t, to) }
-    return t
+    const parted = remapParts(t, from, to)
+    if (parted.category === from) { count++; return withCategory(parted, to) }
+    if (parted !== t) count++
+    return parted
   })
   if (count > 0) transactions.value = next
   return count
@@ -1707,7 +1743,7 @@ function reapplyDescriptionRules(): number {
 }
 
 function countByCategory(name: Category): number {
-  return transactions.value.reduce((n, t) => n + (t.category === name ? 1 : 0), 0)
+  return transactions.value.reduce((n, t) => n + (t.category === name || t.splits?.some((p) => p.category === name) ? 1 : 0), 0)
 }
 function countByPayment(name: PaymentMethod): number {
   return transactions.value.reduce((n, t) => n + (t.paymentMethod === name ? 1 : 0), 0)
@@ -2119,6 +2155,10 @@ export function useExpenses() {
     savingsAmountOf,
     updateCategoryMany,
     editTransactionCore,
+    splitBlockReason,
+    setSplits,
+    toCalcRows,
+    calcFilter,
     remapCategory,
     remapPayment,
     reapplyDescriptionRules,
