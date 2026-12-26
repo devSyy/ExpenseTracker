@@ -10,6 +10,7 @@ import { useLocalCurrency } from '~/composables/useLocalCurrency'
 import { useFamily } from '~/composables/useFamily'
 import { useTxMeta, normalizeTag } from '~/composables/useTxMeta'
 import { useCards } from '~/composables/useCards'
+import { fromRelativePeriod, toRelativePeriod, type FilterValues, type SavedFilter } from '~/utils/savedFilters'
 import { isRowClick } from '~/composables/useOpenTx'
 import { isLocalCurrencyTx } from '~/utils/localCurrency'
 import { formatDate, formatKRW, parseInputDate } from '~/utils/format'
@@ -89,6 +90,7 @@ const {
 const { activeMemberIds, activeMembers, members, resolveEntryMember } = useFamily()
 const {
   categoryNames,
+  paymentNames,
   visibleCategoryNames,
   visiblePaymentNames,
   visibleIncomeCategoryNames,
@@ -323,6 +325,42 @@ function clearAdvanced() {
   advPayments.value = new Set()
   advStatus.value = 'all'
   advMembers.value = new Set()
+}
+
+// ── 저장한 필터 ── 상단 필터와 표 안 필터를 한 묶음으로 읽고 적용한다 (저장·목록은 SavedFiltersMenu)
+function currentFilter(): FilterValues {
+  return {
+    ...toRelativePeriod(filters.year, filters.month, new Date()),
+    category: filters.category, payment: filters.payment, costType: filters.costType, search: filters.search,
+    categories: [...selectedCategories.value], tableSearch: tableSearch.value,
+    amountMin: advAmountMin.value, amountMax: advAmountMax.value, dateFrom: advDateFrom.value, dateTo: advDateTo.value,
+    payments: [...advPayments.value], status: advStatus.value, members: [...memberFilter.value]
+  }
+}
+function applySavedFilter(f: SavedFilter) {
+  const v = f.values
+  // 그 사이 이름이 바뀌었거나 지워진 항목은 빼고 적용한다 — 그대로 걸면 결과가 비는 이유를 알 수 없다
+  const missing: string[] = []
+  const known = (list: string[], names: readonly string[]) => list.filter((n) => names.includes(n) || (missing.push(n), false))
+  Object.assign(filters, fromRelativePeriod(v, new Date()), {
+    category: v.category === 'all' ? 'all' : known([v.category], categoryNames.value)[0] ?? 'all',
+    payment: v.payment === 'all' ? 'all' : known([v.payment], paymentNames.value)[0] ?? 'all',
+    costType: v.costType, search: v.search
+  })
+  selectedCategories.value = new Set(known(v.categories, categoryNames.value))
+  tableSearch.value = v.tableSearch
+  advAmountMin.value = v.amountMin
+  advAmountMax.value = v.amountMax
+  advDateFrom.value = v.dateFrom
+  advDateTo.value = v.dateTo
+  advPayments.value = new Set(known(v.payments, paymentNames.value))
+  advStatus.value = v.status
+  advMembers.value = new Set(v.members.filter((id) => memberById.value.has(id)))
+  page.value = 1
+  if (missing.length > 0) flashMsg(`'${f.name}' 필터를 적용했습니다 — 지금 없는 항목(${missing.join(', ')})은 뺐습니다`, 'err')
+}
+function onFilterMessage(text: string, undo?: () => void) {
+  flashMsg(text, 'ok', undo ? { label: '되돌리기', run: undo } : undefined)
 }
 
 /** 상태 필터 판정 — useExpenses의 집계 규칙과 같은 기준을 쓴다 */
@@ -1752,7 +1790,8 @@ function saveMetaCore(v: { date: Date; amount: number; description: string }): {
         <button type="button" class="underline ml-0.5" @click="filters.search = ''">지우기</button>
       </span>
 
-      <div class="ml-auto flex items-center gap-1.5">
+      <div class="ml-auto flex flex-wrap items-center gap-1.5">
+        <SavedFiltersMenu :current="currentFilter" :member-name="(id) => memberById.get(id)?.name ?? ''" @apply="applySavedFilter" @message="onFilterMessage" />
         <button
           type="button"
           :class="['tool-btn', showAdvanced || advActiveCount > 0 ? 'tool-btn-on' : '']"
