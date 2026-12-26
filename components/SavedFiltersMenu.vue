@@ -70,5 +70,6 @@ onBeforeUnmount(() => document.removeEventListener('mousedown', onOutside))
 
 <style scoped>
 .saved-pop { position: absolute; right: 0; top: calc(100% + 6px); z-index: 30; width: min(19rem, 82vw); padding: 8px; border-radius: 12px; border: 1px solid rgb(226 232 240); background: #fff; box-shadow: 0 10px 28px rgb(15 23 42 / 0.14); }
-@media (max-width: 640px) { .saved-pop { right: auto; left: 0; } }
+/* 휴대폰: 버튼 위치와 상관없이 화면 폭에 맞춘다 (top:auto = 버튼 바로 아래) */
+@media (max-width: 640px) { .saved-pop { position: fixed; left: 16px; right: 16px; top: auto; width: auto; margin-top: 6px; } }
 </style>
