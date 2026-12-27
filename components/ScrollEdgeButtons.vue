@@ -98,7 +98,7 @@ onBeforeUnmount(() => {
   transition: background 0.15s, opacity 0.2s;
 }
 .edge-btn:hover { background: rgba(15, 23, 42, 0.9); opacity: 1; }
-.edge-top { top: 8px; }
+.edge-top { top: calc(8px + var(--sync-alert-h, 0px)); }
 .edge-bottom { bottom: 8px; }
 
 .edge-fade-enter-active,

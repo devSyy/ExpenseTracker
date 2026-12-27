@@ -6,6 +6,8 @@
 //   IF-03 GET    /v1/spaces/:syncId/changes     변경분 조회 (seq 커서)
 //   IF-04 DELETE /v1/spaces/:syncId             공간 폐기
 
+import { isFreeLimitError, secondsUntilReset } from './freeLimit'
+
 export interface Env {
   DB: D1Database
   ALLOWED_ORIGINS: string
@@ -55,6 +57,12 @@ export default {
         return withHeaders(json({ code: e.code, message: e.message, ...e.extra }, e.status), cors)
       }
       console.error(e)
+      // 무료 일일 한도 초과 — 앱이 '언제부터 다시 되는지' 안내할 수 있게 일반 오류와 구분한다
+      if (isFreeLimitError(e)) {
+        return withHeaders(json({
+          code: 'FREE_LIMIT', message: '동기화 서버의 오늘 무료 사용량이 소진되었습니다', retryAfter: secondsUntilReset(Date.now())
+        }, 503), cors)
+      }
       return withHeaders(json({ code: 'SERVER_ERROR', message: '서버 오류' }, 500), cors)
     }
   },

@@ -70,7 +70,7 @@ beforeEach(async () => {
   pageSize = 500
   failChangesAt = null
   changesCalls = 0
-  Object.assign(syncStatus, { phase: 'idle', error: null, resync: null })
+  Object.assign(syncStatus, { phase: 'idle', error: null, resync: null, serverDownSince: null, failingSince: null })
   const id = generateAccessId()
   const d = await deriveAll(id, await generateAccessKey())
   encKey = d.encKey
@@ -289,4 +289,32 @@ test('진단: 보내지 않은 항목이 많아도 저장 키는 한 번만 읽�
   } finally {
     storage.getRaw = original
   }
+})
+
+test('실패가 이어지는 동안 시작 시각을 유지하고, 성공하면 지운다', async () => {
+  syncStatus.failingSince = 123
+  failChangesAt = 1
+  await eng.syncNow()
+  assert.equal(syncStatus.error?.code, 'HTTP_500')
+  assert.equal(syncStatus.failingSince, 123)
+  assert.notEqual(syncStatus.serverDownSince, null)
+  await eng.syncNow({ manual: true })
+  assert.equal(syncStatus.error, null)
+  assert.equal(syncStatus.failingSince, null)
+  assert.equal(syncStatus.serverDownSince, null)
+})
+
+test('무료 사용량 소진 응답은 서버 무응답과 구분한다', async () => {
+  const realFetch = globalThis.fetch
+  globalThis.fetch = (async () => new Response(JSON.stringify({ code: 'FREE_LIMIT', message: '소진', retryAfter: 1 }), { status: 503 })) as typeof fetch
+  try {
+    await eng.syncNow()
+  } finally {
+    globalThis.fetch = realFetch
+  }
+  assert.equal(syncStatus.error?.code, 'FREE_LIMIT')
+  assert.equal(syncStatus.serverDownSince, null)
+  assert.notEqual(syncStatus.failingSince, null)
+  await eng.syncNow({ manual: true })
+  assert.equal(syncStatus.error, null)
 })

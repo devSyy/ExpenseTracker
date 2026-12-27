@@ -572,7 +572,9 @@ const navSub = 'block px-3 py-1.5 rounded-md text-xs text-slate-500 hover:text-s
 
     <!-- 본문 -->
     <main class="flex-1 min-w-0">
-      <!-- 기기 동기화 서버 무응답 알림 — 본문 맨 위 -->
+      <!-- 백업 경고와 상단 바를 한 덩어리로 고정 — 스크롤해도 경고가 보이고 메뉴 버튼을 가리지 않는다 -->
+      <div class="sticky top-0 z-10">
+      <!-- 기기 동기화 불가 시 백업 경고 -->
       <SyncServerAlert :backup-state="backupState" @backup="onQuickBackup()" />
       <!--
         모바일 상단 바 (md 미만 전용).
@@ -581,7 +583,7 @@ const navSub = 'block px-3 py-1.5 rounded-md text-xs text-slate-500 hover:text-s
         사이드바가 오버레이라 닫혀 있는 동안 앱 제목이 어디에도 없었다. 햄버거 버튼만
         덩그러니 있어서 "여기가 무슨 화면인지" 알 수 없다.
 
-        스크롤해도 따라오도록 sticky로 고정한다. z-index는 10 — 사이드바(30)와
+        스크롤해도 따라오도록 위의 묶음을 sticky로 고정한다. z-index는 10 — 사이드바(30)와
         오버레이(20)보다 낮아서, 메뉴를 열면 이 바가 오버레이에 덮인다.
        -->
       <header class="mobile-topbar md:hidden">
@@ -607,6 +609,7 @@ const navSub = 'block px-3 py-1.5 rounded-md text-xs text-slate-500 hover:text-s
           <UpdateNotesButton />
         </div>
       </header>
+      </div>
       <slot />
       <footer class="px-fluid-6 pb-6 pt-2 text-xs text-slate-400 flex justify-between flex-wrap gap-2">
         <span>
@@ -629,9 +632,6 @@ const navSub = 'block px-3 py-1.5 rounded-md text-xs text-slate-500 hover:text-s
  * sticky라 목록을 길게 스크롤해도 따라온다.
  * ───────────────────────────────────────── */
 .mobile-topbar {
-  position: sticky;
-  top: 0;
-  z-index: 10;
   display: flex;
   align-items: center;
   gap: 10px;

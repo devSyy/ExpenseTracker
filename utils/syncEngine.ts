@@ -15,6 +15,7 @@ import { normalizeForSync, reloadRepository } from '~/repositories/createReposit
 import {
   applyChanges, clearSynced, configFor, extract, hashOf, isSyncedKey, syncedKeys, type Change
 } from './syncSchema'
+import { freeLimitResetText } from './syncIssue'
 import { deriveAll, keyStore, openSealed, recordId, seal, sha256Hex } from './syncCrypto'
 import { buildJoinLink, generateAccessId, generateAccessKey } from './syncCodec'
 
@@ -63,6 +64,8 @@ const MAX_BACKOFF_MS = 60_000
 const CLOCK_REBASE_MS = 10 * 60 * 1000
 /** 서버 요청 하나가 이 시간 안에 끝나지 않으면 응답 없음으로 본다 — 멈춘 요청이 동기화를 영영 붙잡지 않도록 */
 const REQUEST_TIMEOUT_MS = 30_000
+/** 무료 사용량 소진 중 재시도 간격의 상한 — 초기화가 늦어지거나 요금제가 바뀌어도 오래 멈춰 있지 않게 */
+const FREE_LIMIT_RETRY_MS = 30 * 60 * 1000
 
 export type ResyncReason = 'EPOCH_CHANGED' | 'GC_PASSED' | 'CURSOR_AHEAD'
 
@@ -81,7 +84,9 @@ export const syncStatus = reactive({
   /** 사용자 결정이 필요한 재동기화 (epoch 변경 + 미반영 변경 존재) */
   resync: null as null | { reason: ResyncReason; pending: number; epoch: number },
   /** 서버 무응답(연결 실패·시간 초과·429/5xx)이 이어지기 시작한 시각 — 서버가 응답하면 null */
-  serverDownSince: null as number | null
+  serverDownSince: null as number | null,
+  /** 원인과 관계없이 동기화 실패가 이어지기 시작한 시각 — 동기화에 성공하면 null */
+  failingSince: null as number | null
 })
 
 /**
@@ -336,7 +341,7 @@ export async function leaveSpace(): Promise<void> {
   await keyStore.clear().catch(() => undefined)
   Object.assign(syncStatus, {
     configured: false, syncId: '', phase: 'idle', lastSyncAt: null, pending: 0, held: [],
-    deferred: false, error: null, resync: null, serverDownSince: null
+    deferred: false, error: null, resync: null, serverDownSince: null, failingSince: null
   })
 }
 
@@ -362,7 +367,7 @@ async function activate(
   storage.remove(K_HELD)
   storage.remove(K_DIAG)
   storage.remove(K_PARKED)
-  Object.assign(syncStatus, { configured: true, syncId: id, error: null, resync: null, phase: 'idle', held: [], serverDownSince: null })
+  Object.assign(syncStatus, { configured: true, syncId: id, error: null, resync: null, phase: 'idle', held: [], serverDownSince: null, failingSince: null })
 }
 
 // ─────────────────────────────────────────── 동기화 실행
@@ -392,6 +397,7 @@ export async function syncNow(opts: { manual?: boolean } = {}): Promise<void> {
           backoff = 2000
           syncStatus.error = null
           syncStatus.serverDownSince = null
+          syncStatus.failingSince = null
           syncStatus.phase = 'idle'
         } catch (e) {
           rerun = false   // 실패했으면 오류 처리의 재시도 일정에 맡긴다
@@ -453,7 +459,7 @@ async function handleError(e: unknown): Promise<void> {
     if (e.status !== 429 && e.status < 500) syncStatus.serverDownSince = null
     if (e.status === 410 && e.reason) return startResync(e.reason, e.epoch ?? 1)
     if (e.status === 401) {
-      return setError('UNAUTHORIZED', '공간이 폐기되었거나 접속키가 바뀌었습니다. 이 기기를 해제한 뒤 다시 참여하세요.', 'blocked')
+      return setError('UNAUTHORIZED', '접속 정보가 더 이상 맞지 않습니다. 이 기기를 해제한 뒤 다시 참여하세요.', 'blocked')
     }
     if (e.code === 'CLOCK_SKEW') {
       return setError('CLOCK_SKEW', '기기 시계가 실제 시각보다 크게 앞서 있습니다. 시계를 맞춘 뒤 동기화 버튼을 누르세요.', 'blocked')
@@ -461,6 +467,11 @@ async function handleError(e: unknown): Promise<void> {
     if (e.code === 'TOO_MANY_ATTEMPTS') {
       setError(e.code, e.message, 'blocked', e.retryAfter)
       return scheduleRetry((e.retryAfter ?? 60) * 1000)
+    }
+    if (e.code === 'FREE_LIMIT') {
+      syncStatus.serverDownSince = null   // 서버는 살아 있다 — 무응답이 아니라 사용량 소진으로 알린다
+      setError(e.code, `동기화 서버의 오늘 무료 사용량이 소진되었습니다. ${freeLimitResetText(Date.now())}부터 자동으로 다시 동기화합니다.`, 'error')
+      return scheduleRetry(Math.min((e.retryAfter ?? Infinity) * 1000 + 5000, FREE_LIMIT_RETRY_MS))
     }
     if (e.status === 429 || e.status >= 500) {
       markServerDown()
@@ -485,6 +496,7 @@ function markServerDown(): void {
 
 function setError(code: string, message: string, phase: 'error' | 'blocked', retryAfter?: number): void {
   syncStatus.error = { code, message, retryAfter }
+  syncStatus.failingSince ??= Date.now()
   syncStatus.phase = phase
   updateDiag((d) => { d.errors = [...d.errors, { at: Date.now(), code, message }].slice(-10) })
 }
@@ -946,6 +958,8 @@ async function fullResync(epoch: number, keepPending: boolean): Promise<void> {
   }
   syncStatus.phase = 'idle'
   syncStatus.error = null
+  syncStatus.serverDownSince = null
+  syncStatus.failingSince = null
 }
 
 /** 동기화 대상 데이터와 shadow/outbox를 비운다 (미러 행 등 동기화 제외 항목은 남는다) */

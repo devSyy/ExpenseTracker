@@ -788,7 +788,7 @@ function onApply() {
       <!-- 좁은 화면(상단 바가 붙어 있는 md 미만)에서는 화면 아래에 띄워 엄지로 누르기 쉽게 한다 -->
       <div
         v-if="pickedIds.length"
-        class="fixed inset-x-3 bottom-3 z-30 md:sticky md:inset-x-auto md:bottom-auto md:top-2 md:z-20 mb-3 flex items-center gap-2 flex-wrap rounded-xl border border-brand-200 bg-white/95 backdrop-blur px-3 py-2 shadow-lg md:shadow-sm text-sm"
+        class="fixed inset-x-3 bottom-3 z-30 md:sticky md:inset-x-auto md:bottom-auto md:top-[calc(0.5rem+var(--sync-alert-h,0px))] md:z-20 mb-3 flex items-center gap-2 flex-wrap rounded-xl border border-brand-200 bg-white/95 backdrop-blur px-3 py-2 shadow-lg md:shadow-sm text-sm"
         data-test="bulk-bar"
       >
         <b class="text-brand-700">{{ pickedIds.length }}개 선택</b>
