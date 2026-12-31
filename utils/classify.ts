@@ -225,13 +225,15 @@ function fromSerial(n: number): Date | null {
  * 다양한 실제 파일 포맷의 날짜를 관대하게 파싱한다.
  * 지원: Date 객체 / 엑셀 시리얼 / "2026-01-05" / "2026.01.05" / "2026. 1. 5" /
  *      "2026/1/5" / "2026년 1월 5일" / "20260105" / "26-01-05" / 뒤에 시각이 붙은 형태
+ * 연도가 없는 날짜("01/05")는 null — 네이티브 파서에 맡기면 2001년이 된다. 연도를 채우려면 resolveMonthDay()를 쓴다.
+ * @param exactTime Date의 시각이 파일에 적힌 그대로인지. true면 23:58~23:59를 자정 오차로 보지 않는다.
  */
-export function toDate(raw: unknown): Date | null {
+export function toDate(raw: unknown, exactTime = false): Date | null {
   if (raw instanceof Date) {
     if (isNaN(raw.getTime())) return null
     // SheetJS(cellDates)가 KST 등에서 자정을 23:59:xx(전날)로 돌려주는 문제 보정:
     // 자정 직전 2분 안이면 다음 날 자정으로 올린다.
-    if (raw.getHours() === 23 && raw.getMinutes() >= 58) {
+    if (!exactTime && raw.getHours() === 23 && raw.getMinutes() >= 58) {
       return new Date(raw.getFullYear(), raw.getMonth(), raw.getDate() + 1)
     }
     return raw
@@ -250,7 +252,7 @@ export function toDate(raw: unknown): Date | null {
   if (typeof raw !== 'string') return null
 
   let s = raw.trim()
-  if (!s) return null
+  if (!s || lacksYear(s)) return null
 
   // "2026년 1월 5일" → "2026-1-5"
   s = s.replace(/(\d{1,4})\s*년\s*/g, '$1-').replace(/(\d{1,2})\s*월\s*/g, '$1-').replace(/(\d{1,2})\s*일/g, '$1')
@@ -284,6 +286,32 @@ export function toDate(raw: unknown): Date | null {
   const native = new Date(s)
   if (!isNaN(native.getTime())) return ymd(native.getFullYear(), native.getMonth() + 1, native.getDate())
 
+  return null
+}
+
+/** "01/05", "1-5", "01.05", "1월 5일" — 뒤에 요일 "(월)"·시각 "13:20"이 붙어도 된다 */
+const MONTH_DAY = /^(\d{1,2})\s*(?:[./-]|월)\s*(\d{1,2})\s*[.일]?\s*(?:\([^)]*\))?\s*(?:\d{1,2}:\d{2}.*)?$/
+
+/** 날짜 문자열에 연도가 없는지 ("01/05", "Dec 31"). 네이티브 파서는 이런 값을 2001년으로 읽는다 */
+export function lacksYear(raw: string): boolean {
+  const s = raw.trim()
+  if (MONTH_DAY.test(s)) return true
+  const day = s.replace(/\d{1,2}:\d{2}.*$/, '')
+  return /[a-z]{3}/i.test(day) && !/\d{4}/.test(day) && !/\d\D+\d{2}\D*$/.test(day)
+}
+
+/**
+ * 연도 없는 월/일 → 오늘을 넘지 않는 가장 최근 날짜. 거래내역은 이미 지난 기록이므로
+ * 2027년 1월에 읽은 "12/31"은 2026년, "01/05"는 (1/5이 지났다면) 2027년이다. 월/일 형식이 아니면 null.
+ */
+export function resolveMonthDay(raw: unknown, today: Date): Date | null {
+  const m = typeof raw === 'string' ? MONTH_DAY.exec(raw.trim()) : null
+  if (!m) return null
+  // 2/29는 최대 8년을 거슬러야 나온다 (2100년처럼 윤년을 건너뛰는 해)
+  for (let y = today.getFullYear(); y >= today.getFullYear() - 8; y--) {
+    const d = ymd(y, Number(m[1]), Number(m[2]))
+    if (d && d <= today) return d
+  }
   return null
 }
 

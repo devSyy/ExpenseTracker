@@ -11,14 +11,17 @@
 // 타입만 정적으로 가져오고, 실제 모듈은 파일을 파싱할 때 동적으로 불러온다.
 import type * as XLSXTypes from 'xlsx'
 import type { ParseResult, Transaction } from './types'
+import { formatDate } from './format'
 import { classifyRefunds, type RefundMatchOptions } from './refund'
 import {
   classifyCategory,
   detectColumns,
   detectHeaderRow,
   deriveFields,
+  lacksYear,
   normalizePaymentMethod,
   resolveCostType,
+  resolveMonthDay,
   toDate,
   toSignedAmount
 } from './classify'
@@ -114,9 +117,15 @@ interface SheetAttempt {
   skipped: { noDate: number; noAmount: number; blank: number }
   /** 음수 금액 행 수 */
   negatives: number
+  /** 연도가 없어 추정한 날짜들 */
+  guessedDates: Date[]
 }
 
-function attemptSheet(XLSX: typeof XLSXTypes, sheet: XLSXTypes.WorkSheet, sheetName: string, sheetIndex: number): SheetAttempt {
+/**
+ * @param rawSheet 텍스트 파일을 변환 없이 읽은 같은 시트. SheetJS는 CSV의 "01/05"를 2001년 날짜로, "01.05"를 숫자로 바꿔 버리므로
+ *   날짜 열만 원문을 함께 본다 (금액·내용은 기존 값을 그대로 쓴다 — 중복 판정 키가 바뀌지 않게).
+ */
+function attemptSheet(XLSX: typeof XLSXTypes, sheet: XLSXTypes.WorkSheet, sheetName: string, sheetIndex: number, now: Date, rawSheet?: XLSXTypes.WorkSheet): SheetAttempt {
   // 1) 전체를 AOA로 읽어 헤더 행을 찾는다.
   const aoa = XLSX.utils.sheet_to_json<unknown[]>(sheet, {
     header: 1,
@@ -135,12 +144,15 @@ function attemptSheet(XLSX: typeof XLSXTypes, sheet: XLSXTypes.WorkSheet, sheetN
     originRow = 0
   }
 
-  const rows = XLSX.utils.sheet_to_json<Record<string, unknown>>(sheet, {
+  const readRows = (ws: XLSXTypes.WorkSheet) => XLSX.utils.sheet_to_json<Record<string, unknown>>(ws, {
     defval: null,
     raw: true,
     blankrows: false,
     range: originRow + scan.index
   })
+  const rows = readRows(sheet)
+  const rawRows = rawSheet ? readRows(rawSheet) : []
+  const sameRows = rawRows.length === rows.length
 
   // 3) 실제 읽어온 키로 매핑을 다시 확정한다 (SheetJS의 중복/빈 헤더 처리 반영)
   const map = rows.length > 0 ? detectColumnsFromRows(rows) : scan.map
@@ -148,6 +160,7 @@ function attemptSheet(XLSX: typeof XLSXTypes, sheet: XLSXTypes.WorkSheet, sheetN
   const transactions: Transaction[] = []
   const skipped = { noDate: 0, noAmount: 0, blank: 0 }
   let negatives = 0
+  const guessedDates: Date[] = []
 
   rows.forEach((row, idx) => {
     const values = Object.values(row)
@@ -156,7 +169,12 @@ function attemptSheet(XLSX: typeof XLSXTypes, sheet: XLSXTypes.WorkSheet, sheetN
       return
     }
 
-    const d = toDate(map.date ? row[map.date] : null)
+    const cell = map.date ? row[map.date] : null
+    const rawCell = map.date && sameRows ? rawRows[idx]?.[map.date] : null
+    // 날짜의 원문 (텍스트 파일이거나, 엑셀에 글자로 적힌 날짜). 없으면 엑셀 날짜 셀이다
+    const text = typeof rawCell === 'string' ? rawCell : typeof cell === 'string' ? cell : null
+    const guessed = resolveMonthDay(text, now)
+    const d = guessed ?? (text !== null && lacksYear(text) ? null : toDate(cell, text !== null))
     // 부호를 보존해서 읽는다. 음수라는 '사실'만 기록하고,
     // 환불 분류는 파일 전체를 다 읽은 뒤 짝 맞추기로 결정한다.
     const signed = toSignedAmount(map.amount ? row[map.amount] : null)
@@ -165,6 +183,7 @@ function attemptSheet(XLSX: typeof XLSXTypes, sheet: XLSXTypes.WorkSheet, sheetN
     if (!d) { skipped.noDate++; return }
     if (amount <= 0) { skipped.noAmount++; return }   // 0원/빈 셀만 건너뛴다 (음수는 살린다)
     if (negativeAmount) negatives++
+    if (guessed) guessedDates.push(guessed)
 
     const description = String(map.description ? row[map.description] ?? '' : '').trim() || '(내용 없음)'
     const category = classifyCategory(map.category ? row[map.category] : '', description)
@@ -202,7 +221,8 @@ function attemptSheet(XLSX: typeof XLSXTypes, sheet: XLSXTypes.WorkSheet, sheetN
     transactions,
     totalRows: rows.length,
     skipped,
-    negatives
+    negatives,
+    guessedDates
   }
 }
 
@@ -227,7 +247,9 @@ function detectColumnsFromRows(rows: Record<string, unknown>[]): Record<string, 
 export async function parseExpenseFile(
   file: File,
   /** 환불 짝짓기 옵션 — 호출부(업로드 파이프라인)가 카테고리 유형 판정을 주입한다 */
-  refundOpts: RefundMatchOptions = {}
+  refundOpts: RefundMatchOptions = {},
+  /** 연도 없는 날짜의 연도를 정하는 기준일 */
+  now: Date = new Date()
 ): Promise<ParseResult> {
   const buffer = await file.arrayBuffer()
   const u8 = new Uint8Array(buffer)
@@ -239,6 +261,12 @@ export async function parseExpenseFile(
   // ── 워크북 읽기 ──
   const XLSX = await import('xlsx')
   let wb: XLSXTypes.WorkBook
+  let rawWb: XLSXTypes.WorkBook | undefined
+  const readText = (text: string) => {
+    wb = XLSX.read(text, { type: 'string', cellDates: true })
+    rawWb = XLSX.read(text, { type: 'string', raw: true })
+    return wb
+  }
   let encoding = ''
   try {
     if (isBinaryWorkbook(u8)) {
@@ -250,13 +278,13 @@ export async function parseExpenseFile(
       // CSV / TSV / HTML(.xls로 위장한 표) / SpreadsheetML — 직접 디코딩해서 넘긴다.
       const decoded = decodeText(u8)
       encoding = decoded.encoding
-      wb = XLSX.read(decoded.text, { type: 'string', cellDates: true })
+      wb = readText(decoded.text)
     }
   } catch (e) {
     // 텍스트로 실패했으면 바이너리로, 바이너리로 실패했으면 텍스트로 한 번 더 시도
     try {
       wb = isBinaryWorkbook(u8)
-        ? XLSX.read(decodeText(u8).text, { type: 'string', cellDates: true })
+        ? readText(decodeText(u8).text)
         : XLSX.read(u8, { type: 'array', cellDates: false })
     } catch {
       throw new Error(`파일 형식을 해석할 수 없습니다. (${(e as Error).message})`)
@@ -273,7 +301,7 @@ export async function parseExpenseFile(
     const sheet = wb.Sheets[name]
     if (!sheet) return
     try {
-      attempts.push(attemptSheet(XLSX, sheet, name, i))
+      attempts.push(attemptSheet(XLSX, sheet, name, i, now, rawWb?.Sheets[name]))
     } catch {
       /* 개별 시트 실패는 무시하고 다음 시트로 */
     }
@@ -304,6 +332,10 @@ export async function parseExpenseFile(
   }
   if (best.skipped.noDate > 0) {
     warnings.push(`날짜를 해석하지 못해 ${best.skipped.noDate.toLocaleString('ko-KR')}행을 건너뛰었습니다.`)
+  }
+  if (best.guessedDates.length > 0) {
+    const days = best.guessedDates.map((d) => formatDate(d)).sort()
+    warnings.push(`연도가 없는 날짜 ${days.length.toLocaleString('ko-KR')}행은 가장 최근의 지난 날짜로 보고 연도를 채웠습니다. (${days[0]} ~ ${days[days.length - 1]}) 다르면 파일의 날짜에 연도를 넣어 다시 올려 주세요.`)
   }
   if (best.skipped.noAmount > 0) {
     warnings.push(`금액이 없거나 0이어서 ${best.skipped.noAmount.toLocaleString('ko-KR')}행을 건너뛰었습니다.`)

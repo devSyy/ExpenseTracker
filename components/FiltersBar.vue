@@ -10,6 +10,7 @@
 import { computed, ref } from 'vue'
 import { useExpenses } from '~/composables/useExpenses'
 import { useTaxonomies } from '~/composables/useTaxonomies'
+import { monthForYear } from '~/utils/periodCompare'
 
 const {
   filters, availableYears, availableMonths, fileName,
@@ -22,6 +23,20 @@ const periodHidesEverything = computed(
   () => transactions.value.length > 0 && filteredAll.value.length === 0 && hasPeriodFilter.value
 )
 const { visibleCategoryNames, visiblePaymentNames } = useTaxonomies()
+
+// 연도를 직접 바꿀 때만 월을 맞춘다 — 저장한 필터·카드 링크가 정한 기간은 건드리지 않는다
+const selectedYear = computed({
+  get: () => filters.year,
+  set: (y) => {
+    filters.year = y
+    filters.month = monthForYear(filters.month, availableMonths.value)
+  }
+})
+// 거래가 없는 달이 선택돼 있어도(저장한 필터 등) 칸이 비어 보이지 않게 선택지에 넣는다
+const monthOptions = computed<number[]>(() => {
+  const cur = filters.month
+  return cur === 'all' || availableMonths.value.includes(cur) ? availableMonths.value : [...availableMonths.value, cur].sort((a, b) => a - b)
+})
 
 // "이번달" 빠른 선택: 현재 월 데이터로 연도+월을 한 번에 설정
 function selectThisMonth() {
@@ -74,7 +89,7 @@ function clearAdvanced() {
       <!-- 연도 -->
       <div class="min-w-[7rem] sm:min-w-[8rem] flex-1 sm:flex-none">
         <label class="kpi-label">연도</label>
-        <select v-model="filters.year" class="mt-1 w-full rounded-md border-slate-300 focus:border-brand-500 focus:ring-brand-500">
+        <select v-model="selectedYear" class="mt-1 w-full rounded-md border-slate-300 focus:border-brand-500 focus:ring-brand-500">
           <option value="all">전체</option>
           <option v-for="y in availableYears" :key="y" :value="y">{{ y }}년</option>
         </select>
@@ -93,7 +108,7 @@ function clearAdvanced() {
         <div class="mt-1 flex gap-1">
           <select v-model="filters.month" class="flex-1 min-w-0 rounded-md border-slate-300 focus:border-brand-500 focus:ring-brand-500">
             <option value="all">전체</option>
-            <option v-for="m in availableMonths" :key="m" :value="m">{{ m }}월</option>
+            <option v-for="m in monthOptions" :key="m" :value="m">{{ m }}월</option>
           </select>
           <button
             type="button"

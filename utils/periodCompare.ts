@@ -29,6 +29,14 @@ export function withinCutoff(t: { month: number; date: Date }, c: DayCutoff | nu
   return t.date.getDate() <= c.day
 }
 
+/**
+ * 연도를 바꾼 뒤에 쓸 월 — 새 연도에 거래가 없는 달이면 '전체'로 푼다.
+ * 그대로 두면 월 선택지에는 없는 조건이 남아 칸은 비어 보이고 거래는 0건이 된다.
+ */
+export function monthForYear(month: 'all' | number, availableMonths: readonly number[]): 'all' | number {
+  return month === 'all' || availableMonths.includes(month) ? month : 'all'
+}
+
 /** 잘라 센 기간을 라벨에 덧붙이는 문구 — 월 단위 "1~6일", 연 단위 "~11/6" */
 export function cutoffSuffix(c: DayCutoff | null, unit: 'month' | 'year'): string {
   if (!c) return ''
