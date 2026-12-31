@@ -8,6 +8,7 @@ import { useIncomeExpense } from '~/composables/useIncomeExpense'
 import { useTaxonomies } from '~/composables/useTaxonomies'
 import { useLocalCurrency } from '~/composables/useLocalCurrency'
 import { useRecurring } from '~/composables/useRecurring'
+import { usePaymentRefs } from '~/composables/usePaymentRefs'
 import { useCategoryRefs } from '~/composables/useCategoryRefs'
 import { useMenuVisibility } from '~/composables/useMenuVisibility'
 import { downloadBackup, importFromJSON, type ImportStrategy } from '~/utils/backup'
@@ -67,6 +68,7 @@ const {
 
 const { remapCategory: remapIeCategory, remapPayment: remapIePayment } = useIncomeExpense()
 const { countByPayment: countRecurringByPayment, remapPayment: remapRecurringPayment } = useRecurring()
+const { renamePaymentRefs, removePaymentRefs } = usePaymentRefs()
 const { countRules, renameRefs, removeRefs } = useCategoryRefs()
 const {
   countByCategory,
@@ -319,6 +321,7 @@ function commitEditPayment() {
   const moved = remapPayment(oldName, newName)
   remapIePayment(oldName, newName)
   remapRecurringPayment(oldName, newName)   // 앞으로 자동 입력될 거래도 새 이름으로
+  renamePaymentRefs(oldName, newName)       // 분류 규칙·저장한 필터·소득공제 구분·카드 연결도 같이
   notify('ok', moved > 0 ? `이름 변경됨 · 거래 ${moved}건 갱신` : '이름 변경됨')
   editingPayment.value = null
 }
@@ -341,6 +344,7 @@ function onRemovePayment(name: string) {
   const r = removePayment(name)
   if (!r.ok) return notify('err', r.reason ?? '삭제 실패')
   remapRecurringPayment(name, FALLBACK_PAYMENT)
+  removePaymentRefs(name)
   notify('ok', usage > 0 ? `삭제됨 · 거래 ${usage}건을 ${FALLBACK_PAYMENT}로 이동` : '삭제됨')
 }
 

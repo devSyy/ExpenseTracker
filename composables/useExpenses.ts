@@ -1740,6 +1740,7 @@ function planRefundReclassify(): ReclassifyResult {
 
 function remapCategory(from: Category, to: Category): number {
   if (from === to) return 0
+  if (filters.category === from) filters.category = to // 걸어 둔 필터가 옛 이름에 남아 목록이 비지 않게
   let count = 0
   const next = transactions.value.map((t) => {
     const parted = remapParts(t, from, to)
@@ -1753,6 +1754,7 @@ function remapCategory(from: Category, to: Category): number {
 
 function remapPayment(from: PaymentMethod, to: PaymentMethod): number {
   if (from === to) return 0
+  if (filters.payment === from) filters.payment = to // 걸어 둔 필터가 옛 이름에 남아 목록이 비지 않게
   let count = 0
   const next = transactions.value.map((t) => {
     if (t.paymentMethod === from) { count++; return { ...t, paymentMethod: to } }

@@ -3,7 +3,7 @@ import { autoRulesRepo, recurringRepo, unclassifiedCategoriesRepo } from '~/repo
 import { spendingGoalsRepo } from '~/repositories/spendingGoalsRepository'
 import { savedFiltersRepo } from '~/repositories/savedFiltersRepository'
 import { deductionRepo } from '~/repositories/deductionRepository'
-import { remapCategoryKeys, remapCategoryList, remapFilterCategory, remapRuleCategory } from '~/utils/categoryRefs'
+import { remapNameKeys, remapNameList, remapFilterCategory, remapRuleCategory } from '~/utils/categoryRefs'
 
 /** 이 카테고리로 입력·분류하는 정기 거래와 분류 규칙 수 */
 function countRules(name: string): number {
@@ -15,13 +15,13 @@ function apply(from: string, ruleTo: string, to: string | null): void {
   recurringRepo.state.value = remapRuleCategory(recurringRepo.state.value, from, ruleTo)
   autoRulesRepo.state.value = remapRuleCategory(autoRulesRepo.state.value, from, ruleTo)
   savedFiltersRepo.state.value = remapFilterCategory(savedFiltersRepo.state.value, from, to)
-  unclassifiedCategoriesRepo.state.value = remapCategoryList(unclassifiedCategoriesRepo.state.value, from, to)
+  unclassifiedCategoriesRepo.state.value = remapNameList(unclassifiedCategoriesRepo.state.value, from, to)
 
-  const map = remapCategoryKeys(deductionRepo.state.value.categoryMap, from, to)
+  const map = remapNameKeys(deductionRepo.state.value.categoryMap, from, to)
   if (map !== deductionRepo.state.value.categoryMap) deductionRepo.state.value = { ...deductionRepo.state.value, categoryMap: map }
 
   const budgets = spendingGoalsRepo.state.value.categories
-  const nextBudgets = budgets && remapCategoryKeys(budgets, from, to)
+  const nextBudgets = budgets && remapNameKeys(budgets, from, to)
   if (nextBudgets !== budgets) {
     spendingGoalsRepo.state.value = { ...spendingGoalsRepo.state.value, categories: nextBudgets }
     spendingGoalsRepo.save() // 자동 저장이 꺼진 저장소

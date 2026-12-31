@@ -8,6 +8,8 @@ import { useRecurring } from '../composables/useRecurring.ts'
 import { useLoans } from '../composables/useLoans.ts'
 import { useContracts } from '../composables/useContracts.ts'
 import { useCalendarSources } from '../composables/useCalendarSources.ts'
+import { usePaymentRefs } from '../composables/usePaymentRefs.ts'
+import { cardsRepo } from '../repositories/cardsRepository.ts'
 import { useCategoryRefs } from '../composables/useCategoryRefs.ts'
 import { familyRepo, defaultFamilyState } from '../repositories/familyRepository.ts'
 import { incomeExpenseRepo } from '../repositories/incomeExpenseRepository.ts'
@@ -21,7 +23,7 @@ import { deductionRepo } from '../repositories/deductionRepository.ts'
 import { normalizeSavedFilters } from '../utils/savedFilters.ts'
 import { eventsForMonth, upcomingEvents, type CalendarSources } from '../utils/calendarEvents.ts'
 import { currentTerm, renewedEnd, termMonths } from '../utils/contractRenewal.ts'
-import { remapCategoryKeys, remapCategoryList } from '../utils/categoryRefs.ts'
+import { remapNameKeys, remapNameList } from '../utils/categoryRefs.ts'
 import { addDaysYmd, dueDates, type RecurringRule } from '../utils/recurring.ts'
 import { nextLunarOccurrence, nextYearlyOccurrence, parseYmd, toYmd } from '../utils/schedule.ts'
 import { todayYmd } from '../utils/format.ts'
@@ -173,10 +175,10 @@ test('카테고리 삭제: 규칙은 기타로 옮기고 예산·필터 조건�
 })
 
 test('이름 바꾸기 도우미: 새 이름에 값이 있으면 지키고, 해당 없으면 받은 값을 그대로 돌려준다', () => {
-  assert.deepEqual(remapCategoryKeys({ a: 1, b: 2 }, 'a', 'b'), { b: 2 })
+  assert.deepEqual(remapNameKeys({ a: 1, b: 2 }, 'a', 'b'), { b: 2 })
   const list = ['x']
-  assert.equal(remapCategoryList(list, 'a', 'b'), list)
-  assert.deepEqual(remapCategoryList(['a', 'b'], 'a', 'b'), ['b'])
+  assert.equal(remapNameList(list, 'a', 'b'), list)
+  assert.deepEqual(remapNameList(['a', 'b'], 'a', 'b'), ['b'])
 })
 
 test('결제수단 이름 변경: 정기 거래가 새 이름으로 입력된다', () => {
@@ -188,6 +190,51 @@ test('결제수단 이름 변경: 정기 거래가 새 이름으로 입력된다
   rec.runDue({ today: '2027-01-05' })
   assert.equal(incomeExpenseRepo.state.value[0]!.paymentMethod, '신한 체크')
   assert.equal(rec.remapPayment('없는카드', '기타'), 0)
+})
+
+const seedPaymentRefs = () => {
+  const auto = (id: string, over = {}) => ({ id, keyword: id, mode: 'contains' as const, category: '식비', paymentMethod: '', tags: [], enabled: true, hits: 0, createdAt: '', ...over })
+  autoRulesRepo.state.value = [auto('a1', { paymentMethod: '신한카드' }), auto('a2', { whenPayments: ['신한카드', '현금'] }), auto('a3')]
+  savedFiltersRepo.state.value = normalizeSavedFilters([{ id: 'f1', name: '신한', values: { payment: '신한카드', payments: ['신한카드', '현금'] } }])
+  deductionRepo.state.value = { ...deductionRepo.state.value, paymentMap: { 신한카드: 'default' } }
+  const base = cardsRepo.state.value.cards[0]!
+  cardsRepo.state.value = { ...cardsRepo.state.value, cards: [{ ...base, id: 'k1', linkedPaymentMethods: ['신한카드', '현금'] }, { ...base, id: 'k2', linkedPaymentMethods: undefined }] }
+}
+
+test('결제수단 이름 변경: 분류 규칙·필터·소득공제 구분·카드 연결이 새 이름을 따라간다', () => {
+  seedPaymentRefs()
+  const untouched = autoRulesRepo.state.value[2]
+  usePaymentRefs().renamePaymentRefs('신한카드', '신한 체크')
+  const rules = autoRulesRepo.state.value
+  assert.equal(rules[0]!.paymentMethod, '신한 체크')
+  assert.equal('whenPayments' in rules[0]!, false, '없던 조건을 만들지 않는다')
+  assert.deepEqual(rules[1]!.whenPayments, ['신한 체크', '현금'])
+  assert.deepEqual(rules[2], untouched)
+  assert.equal(savedFiltersRepo.state.value[0]!.values.payment, '신한 체크')
+  assert.deepEqual(savedFiltersRepo.state.value[0]!.values.payments, ['신한 체크', '현금'])
+  assert.deepEqual(deductionRepo.state.value.paymentMap, { '신한 체크': 'default' })
+  assert.deepEqual(cardsRepo.state.value.cards.map((c) => c.linkedPaymentMethods), [['신한 체크', '현금'], undefined])
+})
+
+test('이름 변경: 거래내역에 걸어 둔 필터도 따라간다', () => {
+  ex.filters.payment = '신한카드'
+  ex.filters.category = '의료'
+  ex.remapPayment('신한카드', '신한 체크')
+  ex.remapPayment('다른카드', '기타결제')
+  ex.remapCategory('의료', '병원비')
+  assert.deepEqual([ex.filters.payment, ex.filters.category], ['신한 체크', '병원비'])
+  ex.filters.payment = 'all'
+  ex.filters.category = 'all'
+})
+
+test('결제수단 삭제: 규칙의 지정과 필터 조건은 풀고, 규칙 조건과 카드 연결은 남긴다', () => {
+  seedPaymentRefs()
+  usePaymentRefs().removePaymentRefs('신한카드')
+  assert.equal(autoRulesRepo.state.value[0]!.paymentMethod, '')
+  assert.deepEqual(autoRulesRepo.state.value[1]!.whenPayments, ['신한카드', '현금'])
+  assert.equal(savedFiltersRepo.state.value[0]!.values.payment, 'all')
+  assert.deepEqual(savedFiltersRepo.state.value[0]!.values.payments, ['현금'])
+  assert.deepEqual(cardsRepo.state.value.cards[0]!.linkedPaymentMethods, ['신한카드', '현금'])
 })
 
 // ── 6. 아직 오지 않은 기념일 ──

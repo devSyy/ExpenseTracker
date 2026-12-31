@@ -7,15 +7,15 @@ export function remapRuleCategory<T extends { category: string }>(rules: T[], fr
   return rules.some((r) => r.category === from) ? rules.map((r) => (r.category === from ? { ...r, category: to } : r)) : rules
 }
 
-/** 카테고리 이름이 키인 표. to가 null이면(삭제) 그 칸을 지운다. 새 이름에 이미 값이 있으면 그 값을 지킨다 */
-export function remapCategoryKeys<V>(map: Record<string, V>, from: string, to: string | null): Record<string, V> {
+/** 이름(카테고리·결제수단)이 키인 표. to가 null이면(삭제) 그 칸을 지운다. 새 이름에 이미 값이 있으면 그 값을 지킨다 */
+export function remapNameKeys<V>(map: Record<string, V>, from: string, to: string | null): Record<string, V> {
   if (!Object.hasOwn(map, from)) return map
   const { [from]: value, ...rest } = map
   return to === null || Object.hasOwn(rest, to) ? rest : { ...rest, [to]: value! }
 }
 
-/** 카테고리 이름 목록. to가 null이면 뺀다 */
-export function remapCategoryList(list: string[], from: string, to: string | null): string[] {
+/** 이름(카테고리·결제수단) 목록. to가 null이면 뺀다 */
+export function remapNameList(list: string[], from: string, to: string | null): string[] {
   if (!list.includes(from)) return list
   return [...new Set(list.flatMap((c) => (c !== from ? [c] : to === null ? [] : [to])))]
 }
@@ -28,7 +28,7 @@ export function remapFilterCategory(filters: SavedFilter[], from: string, to: st
     values: {
       ...f.values,
       category: f.values.category === from ? to ?? 'all' : f.values.category,
-      categories: remapCategoryList(f.values.categories, from, to)
+      categories: remapNameList(f.values.categories, from, to)
     }
   }))
 }
