@@ -72,6 +72,18 @@ function removeRule(id: string): boolean {
   return rules.value.length < before
 }
 
+/** 이 결제수단으로 입력하는 규칙 수 */
+function countByPayment(name: string): number {
+  return rules.value.filter((r) => r.paymentMethod === name).length
+}
+
+/** 결제수단 이름 변경·삭제를 규칙에 반영한다. 바뀐 규칙 수를 돌려준다 */
+function remapPayment(from: string, to: string): number {
+  const n = from === to ? 0 : countByPayment(from)
+  if (n > 0) rules.value = rules.value.map((r) => (r.paymentMethod === from ? { ...r, paymentMethod: to } : r))
+  return n
+}
+
 export interface RunResult { created: number; rules: number; titles: string[] }
 
 /**
@@ -114,5 +126,5 @@ const monthlyOut = computed(() => rules.value.filter((r) => r.enabled && r.kind 
 const monthlyIn = computed(() => rules.value.filter((r) => r.enabled && r.kind === '수입').reduce((s, r) => s + monthlyEquivalent(r), 0))
 
 export function useRecurring() {
-  return { rules, addRule, updateRule, removeRule, runDue, pendingCount, monthlyOut, monthlyIn, nextOccurrence, addDaysYmd }
+  return { rules, addRule, updateRule, removeRule, countByPayment, remapPayment, runDue, pendingCount, monthlyOut, monthlyIn, nextOccurrence, addDaysYmd }
 }

@@ -7,6 +7,7 @@ import { useExpenses } from '~/composables/useExpenses'
 import { useIncomeExpense } from '~/composables/useIncomeExpense'
 import { useTaxonomies } from '~/composables/useTaxonomies'
 import { useLocalCurrency } from '~/composables/useLocalCurrency'
+import { useRecurring } from '~/composables/useRecurring'
 import { useCategoryRefs } from '~/composables/useCategoryRefs'
 import { useMenuVisibility } from '~/composables/useMenuVisibility'
 import { downloadBackup, importFromJSON, type ImportStrategy } from '~/utils/backup'
@@ -65,6 +66,7 @@ const {
 } = useTaxonomies()
 
 const { remapCategory: remapIeCategory, remapPayment: remapIePayment } = useIncomeExpense()
+const { countByPayment: countRecurringByPayment, remapPayment: remapRecurringPayment } = useRecurring()
 const { countRules, renameRefs, removeRefs } = useCategoryRefs()
 const {
   countByCategory,
@@ -316,6 +318,7 @@ function commitEditPayment() {
   if (!r.ok) return notify('err', r.reason ?? '이름 변경 실패')
   const moved = remapPayment(oldName, newName)
   remapIePayment(oldName, newName)
+  remapRecurringPayment(oldName, newName)   // 앞으로 자동 입력될 거래도 새 이름으로
   notify('ok', moved > 0 ? `이름 변경됨 · 거래 ${moved}건 갱신` : '이름 변경됨')
   editingPayment.value = null
 }
@@ -326,15 +329,18 @@ function cancelEditPayment() {
 
 function onRemovePayment(name: string) {
   const usage = countByPayment(name)
+  const recurring = countRecurringByPayment(name)
+  const recurringNote = recurring > 0 ? `\n이 결제수단을 쓰는 정기 거래 ${recurring}건도 '${FALLBACK_PAYMENT}'로 바뀝니다.` : ''
   const msg = usage > 0
     ? `'${name}' 결제수단을 사용하는 거래가 ${usage}건 있습니다.\n해당 거래를 '${FALLBACK_PAYMENT}'로 옮긴 뒤 삭제할까요?`
     : `'${name}' 결제수단을 삭제할까요?`
-  if (!window.confirm(msg)) return
+  if (!window.confirm(msg + recurringNote)) return
 
   if (usage > 0) remapPayment(name, FALLBACK_PAYMENT)
   remapIePayment(name, FALLBACK_PAYMENT)
   const r = removePayment(name)
   if (!r.ok) return notify('err', r.reason ?? '삭제 실패')
+  remapRecurringPayment(name, FALLBACK_PAYMENT)
   notify('ok', usage > 0 ? `삭제됨 · 거래 ${usage}건을 ${FALLBACK_PAYMENT}로 이동` : '삭제됨')
 }
 

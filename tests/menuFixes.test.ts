@@ -179,6 +179,17 @@ test('이름 바꾸기 도우미: 새 이름에 값이 있으면 지키고, 해�
   assert.deepEqual(remapCategoryList(['a', 'b'], 'a', 'b'), ['b'])
 })
 
+test('결제수단 이름 변경: 정기 거래가 새 이름으로 입력된다', () => {
+  recurringRepo.state.value = [rule({ paymentMethod: '신한카드', generatedThrough: '2026-12-31' }), rule({ id: 'r2', enabled: false })]
+  assert.equal(rec.countByPayment('신한카드'), 1)
+  assert.equal(rec.remapPayment('신한카드', '신한 체크'), 1)
+  assert.deepEqual(rec.rules.value.map((r) => r.paymentMethod), ['신한 체크', '현금'])
+  assert.equal(rec.rules.value[0]!.generatedThrough, '2026-12-31', '처리 기준선은 그대로')
+  rec.runDue({ today: '2027-01-05' })
+  assert.equal(incomeExpenseRepo.state.value[0]!.paymentMethod, '신한 체크')
+  assert.equal(rec.remapPayment('없는카드', '기타'), 0)
+})
+
 // ── 6. 아직 오지 않은 기념일 ──
 test('기념일: 원래 날짜가 미래면 그 날짜가 첫 발생일', () => {
   const from = parseYmd('2027-01-01')!
