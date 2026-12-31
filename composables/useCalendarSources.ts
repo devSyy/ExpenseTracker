@@ -11,14 +11,14 @@ import { housingRepo } from '~/repositories/housingRepository'
 import { housingMilestones } from '~/utils/housingLedger'
 
 export function useCalendarSources() {
-  const { visibleLoans } = useLoans()
+  const { realLoans } = useLoans()
   const { products } = useSavings()
   const { contracts } = useContracts()
   const { anniversaries } = useAnniversaries()
   const { rules } = useRecurring()
 
   const sources = computed<CalendarSources>(() => ({
-    loans: visibleLoans.value.map((l) => ({
+    loans: realLoans.value.map((l) => ({
       id: l.id, product: l.product, institution: l.institution, payDay: (l as { payDay?: number | null }).payDay ?? null,
       monthlyPayment: l.monthlyPayment, maturityDate: l.maturityDate, status: l.status, balance: l.balance
     })),
@@ -28,13 +28,13 @@ export function useCalendarSources() {
     })),
     contracts: contracts.value.map((c) => ({
       id: c.id, title: c.title, counterparty: c.counterparty, startDate: c.startDate, endDate: c.endDate,
-      amount: c.amount, cycle: c.cycle, noticeDays: c.noticeDays, terminated: c.terminated
+      amount: c.amount, cycle: c.cycle, noticeDays: c.noticeDays, terminated: c.terminated, autoRenew: c.autoRenew
     })),
     anniversaries: anniversaries.value.map((a) => ({
       id: a.id, title: a.title, date: a.date, calendar: a.calendar, repeatYearly: a.repeatYearly, person: a.person
     })),
     recurring: rules.value,
-    milestones: housingMilestones(visibleLoans.value, housingRepo.state.value)
+    milestones: housingMilestones(realLoans.value, housingRepo.state.value)
   }))
 
   const eventsOf = (y: number, m: number): CalendarEvent[] => eventsForMonth(sources.value, y, m)

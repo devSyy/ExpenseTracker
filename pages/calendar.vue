@@ -2,7 +2,7 @@
 // 만기·납부 캘린더 — 대출 상환·만기, 예금/적금 납입·만기, 계약 결제·종료·통보 기한, 기념일, 정기 거래를 한 달력에 모아 본다.
 import { computed, ref } from 'vue'
 import { useCalendarSources } from '~/composables/useCalendarSources'
-import { EVENT_META, type EventType, type CalendarEvent } from '~/utils/calendarEvents'
+import { EVENT_META, upcomingEvents, type EventType, type CalendarEvent } from '~/utils/calendarEvents'
 import { todayYmd } from '~/utils/format'
 import { formatGrouped } from '~/utils/format'
 
@@ -60,17 +60,7 @@ const selectedEvents = computed(() => (selected.value ? byDate.value.get(selecte
 const critical = computed(() => events.value.filter((e) => ['loan-maturity', 'savings-maturity', 'contract-end', 'contract-notice'].includes(e.type)))
 
 // 다가오는 30일 (월 이동과 무관)
-const upcoming = computed(() => {
-  const out: CalendarEvent[] = []
-  const t = new Date()
-  for (let i = 0; i < 2; i++) {
-    const d = new Date(t.getFullYear(), t.getMonth() + i, 1)
-    out.push(...eventsOf(d.getFullYear(), d.getMonth() + 1))
-  }
-  const end = new Date(t.getFullYear(), t.getMonth(), t.getDate() + 30)
-  const endYmd = `${end.getFullYear()}-${String(end.getMonth() + 1).padStart(2, '0')}-${String(end.getDate()).padStart(2, '0')}`
-  return out.filter((e) => e.date >= today && e.date <= endYmd && !hiddenGroups.value.has(EVENT_META[e.type].group))
-})
+const upcoming = computed(() => upcomingEvents(eventsOf, today, 30).filter((e) => !hiddenGroups.value.has(EVENT_META[e.type].group)))
 function dday(date: string): string {
   const [y, m, d] = date.split('-').map(Number)
   const [ty, tm, td] = today.split('-').map(Number)

@@ -12,6 +12,7 @@ useHead({ title: '대출 현황 · 가계부' })
 const {
   state,
   visibleLoans,
+  isSample,
   activeLoans,
   loansByBalance,
   loansByRate,
@@ -77,6 +78,11 @@ function normPayDay(v: unknown): number | null {
   return Number.isFinite(n) && n >= 1 && n <= 31 ? n : null
 }
 
+/** 금리 칸을 비우면 v-model.number가 빈 문자열을 준다 */
+function rateError(rate: unknown): string | null {
+  return typeof rate === 'number' && Number.isFinite(rate) && rate >= 0 ? null : '금리를 입력하세요 (무이자면 0)'
+}
+
 function openAdd() {
   editingId.value = null
   adding.value = true
@@ -92,6 +98,8 @@ function cancelEdit() { editingId.value = null }
 function commitEdit() {
   if (!editingId.value) return
   if (!editDraft.type) { notify('err', '구분을 입력하세요'); return }
+  const err = rateError(editDraft.rate)
+  if (err) { notify('err', err); return }
   updateLoan(editingId.value, { ...editDraft, payDay: normPayDay(editDraft.payDay) })
   editingId.value = null
   notify('ok', withBackupHint('수정되었습니다'))
@@ -110,11 +118,15 @@ function onRemoveAll() {
 }
 function onAdd() {
   if (!newDraft.type || !newDraft.institution) { notify('err', '구분과 금융기관을 입력하세요'); return }
+  const err = rateError(newDraft.rate)
+  if (err) { notify('err', err); return }
   addLoan({ ...newDraft, payDay: normPayDay(newDraft.payDay) })
   Object.assign(newDraft, blankDraft())
   adding.value = false
   notify('ok', withBackupHint('대출이 추가되었습니다'))
 }
+
+const sampleCount = computed(() => visibleLoans.value.filter(isSample).length)
 
 // ── 포맷터 ──
 const fmtKRW = (n: number): string => formatGrouped(n, true)
@@ -370,6 +382,10 @@ function rateBarPct(rate: number): number {
         </div>
       </form>
 
+      <p v-if="sampleCount > 0" class="mb-3 rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-600">
+        처음 실행 시 들어간 <b>예시 대출 {{ sampleCount }}건</b>이 있습니다. 캘린더와 다음 달 전망에는 넣지 않습니다. 내용을 고치면 실제 대출로 계산하고, 필요 없으면 삭제하세요.
+      </p>
+
       <!-- 빈 상태 -->
       <div v-if="visibleLoans.length === 0 && !formOpen" class="py-14 text-center">
         <div class="text-slate-500 text-sm">등록된 대출이 없습니다.</div>
@@ -400,7 +416,7 @@ function rateBarPct(rate: number): number {
             >
               <td class="py-4 px-3"><span class="chip-type">{{ shortType(loan.type) }}</span></td>
               <td class="py-4 px-3 min-w-[10rem]">
-                <div class="font-bold text-slate-900">{{ loan.product || '-' }}</div>
+                <div class="font-bold text-slate-900">{{ loan.product || '-' }}<span v-if="isSample(loan)" class="ml-1.5 rounded bg-slate-100 px-1.5 py-0.5 text-[11px] font-bold text-slate-500">예시</span></div>
                 <div class="text-xs text-slate-500 mt-0.5">{{ loan.institution }}<template v-if="loan.note"> · {{ loan.note }}</template></div>
               </td>
               <td class="py-4 px-3 text-right min-w-[9rem]">

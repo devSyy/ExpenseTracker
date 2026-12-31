@@ -62,10 +62,12 @@ export function daysUntil(ymd: string | null | undefined, from: Date = todayStar
  *
  * 2월 29일은 평년에 존재하지 않으므로 2월 28일로 당겨 잡는다.
  * (다음 윤년까지 4년을 기다리게 하면 "다가오는 기념일" 목록에서 사라져 버린다)
+ * 원래 날짜가 아직 오지 않았으면 그 날짜가 첫 발생일이다.
  */
 export function nextYearlyOccurrence(ymd: string | null | undefined, from: Date = todayStart()): Date | null {
   const base = parseYmd(ymd)
   if (!base) return null
+  if (base.getTime() > from.getTime()) return base
 
   const month = base.getMonth()
   const day = base.getDate()
@@ -180,6 +182,8 @@ export function lunarToSolar(year: number, month: number, day: number, leap = fa
 export function nextLunarOccurrence(ymd: string | null | undefined, from: Date = todayStart()): Date | null {
   const l = toLunar(ymd)
   if (!l) return null
+  const base = parseYmd(ymd)
+  if (base && base.getTime() > from.getTime()) return base
   let best: Date | null = null
   for (const y of [from.getFullYear() - 1, from.getFullYear(), from.getFullYear() + 1]) {
     const s = lunarToSolar(y, l.month, l.day, l.leap)

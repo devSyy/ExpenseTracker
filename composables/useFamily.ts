@@ -166,6 +166,12 @@ function updateMember(id: string, patch: Partial<FamilyMember>): boolean {
   return true
 }
 
+/** 이 구성원을 지우면 그 사람의 데이터를 이어받을 구성원 — 기준 멤버, 기준 멤버를 지우면 남은 목록의 맨 위 */
+function heirOf(id: string): FamilyMember | null {
+  const rest = state.value.members.filter((m) => m.id !== id)
+  return rest.find((m) => m.id === baseMemberId.value) ?? rest[0] ?? null
+}
+
 function removeMember(id: string): boolean {
   if (state.value.members.length <= 1) return false
   const nextMembers = state.value.members.filter((m) => m.id !== id)
@@ -200,10 +206,18 @@ function resetToDefaultsHere() {
   state.value = defaultFamilyState()
 }
 
-/** 항목의 memberId를 active 필터에 통과시키는 헬퍼. memberId 없으면 primary 소속으로 간주. */
+/**
+ * 항목의 소속 구성원. memberId가 없으면 주 멤버, 삭제된 구성원이면 기준 멤버로 본다 (카드 명의자 utils/cardOwner.ts와 같은 규칙).
+ * 저장된 memberId는 바꾸지 않는다 — 삭제된 사람의 거래가 화면에서만 다른 구성원에게 합쳐진다.
+ */
+function resolveOwner(memberId: string | null | undefined): string | undefined {
+  if (!memberId) return state.value.primaryMemberId ?? undefined
+  return state.value.members.some((m) => m.id === memberId) ? memberId : baseMemberId.value ?? undefined
+}
+
+/** 항목이 화면에 표시 중인 구성원의 것인지 */
 function isMemberActive(memberId: string | null | undefined): boolean {
-  const id = memberId ?? state.value.primaryMemberId ?? ''
-  return activeMemberSet.value.has(id)
+  return activeMemberSet.value.has(resolveOwner(memberId) ?? '')
 }
 
 export function useFamily() {
@@ -224,6 +238,8 @@ export function useFamily() {
     memberName,
     isActive,
     isMemberActive,
+    resolveOwner,
+    heirOf,
     setFamilyName,
     setPrimary,
     setBaseMember,

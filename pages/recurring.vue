@@ -18,7 +18,7 @@ const { rules, addRule, updateRule, removeRule, runDue, pendingCount, monthlyOut
 const { incomeCategoryOptions, expenseCategoryOptions, PAYMENT_METHODS } = useIncomeExpense()
 const tax = useTaxonomies()
 const { contracts } = useContracts()
-const { visibleLoans } = useLoans()
+const { realLoans } = useLoans()
 
 const fmt = (n: number) => formatGrouped(n, true)
 const paymentOptions = computed(() => {
@@ -111,14 +111,14 @@ const suggestions = computed(() => {
   for (const c of contracts.value) {
     const cycle = CYCLE_OF[c.cycle]
     if (c.terminated || !cycle || !c.amount || c.amount <= 0 || taken.value.has(`contract:${c.id}`)) continue
-    if (c.endDate && c.endDate < todayYmd()) continue
+    if (c.endDate && c.endDate < todayYmd() && !c.autoRenew) continue
     const p = parse(c.startDate)
     out.push({
       key: `contract:${c.id}`, label: c.title, sub: `계약 · ${c.cycle} ${fmt(c.amount)}원`,
-      prefill: { title: c.title, amount: c.amount, cycle, day: p?.d ?? 1, startDate: c.startDate || todayYmd(), endDate: c.endDate, origin: `contract:${c.id}`, note: c.counterparty }
+      prefill: { title: c.title, amount: c.amount, cycle, day: p?.d ?? 1, startDate: c.startDate || todayYmd(), endDate: c.autoRenew ? '' : c.endDate, origin: `contract:${c.id}`, note: c.counterparty }
     })
   }
-  for (const l of visibleLoans.value) {
+  for (const l of realLoans.value) {
     if (l.status === '만기' || !(l.monthlyPayment > 0) || taken.value.has(`loan:${l.id}`)) continue
     const day = (l as { payDay?: number | null }).payDay || parse(l.maturityDate)?.d || 1
     out.push({

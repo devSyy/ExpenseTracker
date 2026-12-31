@@ -29,6 +29,8 @@ export interface RecurringRule {
   note: string
   /** 이 날짜(포함)까지는 이미 처리했다. 사용자가 생성된 거래를 지워도 다시 만들지 않기 위한 기준선 */
   generatedThrough: string
+  /** 사용을 끈 날 'YYYY-MM-DD'. 다시 켤 때 쉬던 기간을 건너뛰는 데 쓴다 */
+  pausedAt?: string
   /** 마지막으로 거래를 만든 시각(ISO) */
   lastRunAt: string
   /** 어디서 만들었는지(계약·대출 등에서 가져온 규칙의 중복 방지용) */

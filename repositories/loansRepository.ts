@@ -4,6 +4,16 @@ import type { Loan, LoanState } from '~/composables/useLoans'
 
 const KEY = 'loans:state:v1'
 
+const num = (v: unknown): number => {
+  const n = typeof v === 'string' && !v.trim() ? 0 : Number(v)
+  return Number.isFinite(n) ? n : 0
+}
+
+/** 비어 있거나 숫자가 아닌 금리·한도·월 상환액을 0으로 — 화면이 숫자로 가정하고 그리므로 하나라도 섞이면 대출 메뉴가 열리지 않는다 */
+export function normalizeLoan(l: Loan): Loan {
+  return { ...l, balance: num(l.balance), limit: num(l.limit), rate: num(l.rate), monthlyPayment: num(l.monthlyPayment) }
+}
+
 function isValidLoan(x: unknown): x is Loan {
   if (!x || typeof x !== 'object') return false
   const o = x as Record<string, unknown>
@@ -35,7 +45,7 @@ export const loansRepo = createRepository<LoanState>({
     const def = defaultLoanState()
     return {
       baseDate: typeof r.baseDate === 'string' ? r.baseDate : def.baseDate,
-      loans: Array.isArray(r.loans) ? r.loans.filter(isValidLoan) : def.loans
+      loans: Array.isArray(r.loans) ? r.loans.filter(isValidLoan).map(normalizeLoan) : def.loans
     }
   }
 })

@@ -416,7 +416,8 @@ function pct(v: ContractView): number {
               <td class="num text-[14px] text-slate-600">
                 <template v-if="v.contract.startDate || v.contract.endDate">
                   <div>{{ dot(v.contract.startDate) || '–' }} ~</div>
-                  <div>{{ v.contract.endDate ? dot(v.contract.endDate) : '무기한' }}</div>
+                  <div>{{ v.endDate ? dot(v.endDate) : '무기한' }}</div>
+                  <div v-if="v.renewals > 0" class="cp">자동 갱신 {{ v.renewals }}회</div>
                 </template>
                 <span v-else class="text-slate-400">–</span>
               </td>

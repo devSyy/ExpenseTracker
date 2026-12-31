@@ -1868,6 +1868,14 @@ function ownerOf(t: Transaction): string | undefined {
   return t.memberId ?? (useFamily().primaryMemberId.value ?? undefined)
 }
 
+/**
+ * 화면에 보일 올린 사람. 삭제된 구성원의 거래는 기준 멤버로 보여 준다.
+ * 저장(planMemberSave)은 ownerOf를 쓴다 — 여기처럼 합치면 기준 멤버의 '교체 저장'이 삭제된 구성원의 거래까지 지운다.
+ */
+function displayOwnerOf(t: Transaction): string | undefined {
+  return useFamily().resolveOwner(t.memberId)
+}
+
 /** 특정 멤버에게 귀속된 거래 목록 (메모리 기준 = 저장소와 동일) */
 function transactionsOf(memberId: string): Transaction[] {
   return transactions.value.filter((t) => ownerOf(t) === memberId)
@@ -2208,6 +2216,7 @@ export function useExpenses() {
     addTransaction,
     transactionsOf,
     ownerOf,
+    displayOwnerOf,
     countOfMember,
     directCountOfMember,
     memberMeta,

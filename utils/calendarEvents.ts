@@ -1,6 +1,7 @@
 // 만기·납부 캘린더 — 대출·예금/적금·계약·기념일·정기 거래의 날짜를 한 달 단위 이벤트로 펼친다. 순수 함수.
 import { lunarToSolar, toLunar } from './schedule'
-import { occurrences, lastDayOf, ymd, parse, type RecurringRule } from './recurring'
+import { renewedEnd } from './contractRenewal'
+import { addDaysYmd, occurrences, lastDayOf, ymd, parse, type RecurringRule } from './recurring'
 
 export type EventType =
   | 'loan-pay' | 'loan-maturity' | 'loan-milestone'
@@ -25,7 +26,7 @@ export interface CalendarEvent {
 export interface CalendarSources {
   loans: { id: string; product: string; institution: string; payDay?: number | null; monthlyPayment: number; maturityDate: string; status: string; balance: number }[]
   savings: { id: string; label: string; payDay: number | null; startDate: string; endDate: string; amount: number; installment: boolean }[]
-  contracts: { id: string; title: string; counterparty: string; startDate: string; endDate: string; amount: number | null; cycle: string; noticeDays: number | null; terminated: boolean }[]
+  contracts: { id: string; title: string; counterparty: string; startDate: string; endDate: string; amount: number | null; cycle: string; noticeDays: number | null; terminated: boolean; autoRenew?: boolean }[]
   anniversaries: { id: string; title: string; date: string; calendar: string; repeatYearly: boolean; person: string }[]
   recurring: RecurringRule[]
   /** 주택 대출 일정(고정금리 종료·수수료 면제·계획한 중도상환 등) — utils/housingLedger.ts housingMilestones */
@@ -65,6 +66,15 @@ export function eventsForMonth(src: CalendarSources, y: number, m: number): Cale
   const out: CalendarEvent[] = []
   const push = (e: Omit<CalendarEvent, 'rank'> & { rank?: number }) => out.push({ rank: 5, ...e })
 
+  const { from, to } = monthRange(y, m)
+  /**
+   * 계약·대출에서 가져온 정기 거래가 이 결제를 대신하는지. 같은 돈이므로 정기 거래 쪽만 남긴다 — 실제로 입력되는 금액과 날짜가 그쪽이다.
+   * 꺼진 규칙이나 기간이 지난 규칙은 대신하지 않는다.
+   */
+  const coveredByRule = (origin: string, date: string) => src.recurring.some((r) =>
+    r.enabled && r.kind === '지출' && r.origin === origin
+    && ((r.startDate <= date && (!r.endDate || date <= r.endDate)) || occurrences(r, from, to, 1).length > 0))
+
   // 대출
   for (const l of src.loans) {
     if (l.status === '만기' || !(l.balance > 0)) continue
@@ -73,7 +83,7 @@ export function eventsForMonth(src: CalendarSources, y: number, m: number): Cale
     if (l.monthlyPayment > 0 && mat) {
       const day = l.payDay && l.payDay > 0 ? l.payDay : mat.d
       const date = ymd(y, m, Math.min(day, lastDayOf(y, m)))
-      if (date <= l.maturityDate) {
+      if (date <= l.maturityDate && !coveredByRule(`loan:${l.id}`, date)) {
         push({ date, type: 'loan-pay', title: name, sub: '월 상환', amount: l.monthlyPayment, outflow: true, rank: 2 })
       }
     }
@@ -105,18 +115,20 @@ export function eventsForMonth(src: CalendarSources, y: number, m: number): Cale
     if (c.terminated) continue
     const sd = parse(c.startDate)
     if (sd && c.cycle === '일시') {
-      if (inMonth(c.startDate, y, m)) push({ date: c.startDate, type: 'contract-pay', title: c.title, sub: c.counterparty || '일시 결제', amount: c.amount, outflow: true, rank: 3 })
+      if (inMonth(c.startDate, y, m) && !coveredByRule(`contract:${c.id}`, c.startDate)) push({ date: c.startDate, type: 'contract-pay', title: c.title, sub: c.counterparty || '일시 결제', amount: c.amount, outflow: true, rank: 3 })
     } else if (sd && STEP[c.cycle]) {
-      const hit = monthlyHit(c.startDate, c.endDate, STEP[c.cycle], sd.d, y, m)
-      if (hit) push({ date: hit, type: 'contract-pay', title: c.title, sub: `${c.cycle} 결제${c.counterparty ? ' · ' + c.counterparty : ''}`, amount: c.amount, outflow: true, rank: 3 })
+      const hit = monthlyHit(c.startDate, c.autoRenew ? '' : c.endDate, STEP[c.cycle], sd.d, y, m)
+      if (hit && !coveredByRule(`contract:${c.id}`, hit)) push({ date: hit, type: 'contract-pay', title: c.title, sub: `${c.cycle} 결제${c.counterparty ? ' · ' + c.counterparty : ''}`, amount: c.amount, outflow: true, rank: 3 })
     }
     if (c.endDate && parse(c.endDate)) {
-      if (inMonth(c.endDate, y, m)) push({ date: c.endDate, type: 'contract-end', title: c.title, sub: '계약 종료', amount: null, outflow: false, rank: 1 })
-      if (c.noticeDays && c.noticeDays > 0) {
-        const e = parse(c.endDate)!
-        const nd = new Date(e.y, e.m - 1, e.d - c.noticeDays)
-        const notice = ymd(nd.getFullYear(), nd.getMonth() + 1, nd.getDate())
-        if (inMonth(notice, y, m)) push({ date: notice, type: 'contract-notice', title: c.title, sub: `종료 ${c.noticeDays}일 전 통보 기한`, amount: null, outflow: false, rank: 0 })
+      const noticeDays = c.noticeDays && c.noticeDays > 0 ? c.noticeDays : 0
+      const until = addDaysYmd(to, noticeDays)
+      // 자동 갱신 계약은 갱신될 때마다 종료일과 통보 기한이 다시 온다
+      for (let k = 0, end = c.endDate; end <= until; end = renewedEnd(c.startDate, c.endDate, ++k)) {
+        if (inMonth(end, y, m)) push({ date: end, type: 'contract-end', title: c.title, sub: c.autoRenew ? '자동 갱신' : '계약 종료', amount: null, outflow: false, rank: 1 })
+        const notice = addDaysYmd(end, -noticeDays)
+        if (noticeDays > 0 && inMonth(notice, y, m)) push({ date: notice, type: 'contract-notice', title: c.title, sub: `${c.autoRenew ? '갱신' : '종료'} ${noticeDays}일 전 통보 기한`, amount: null, outflow: false, rank: 0 })
+        if (!c.autoRenew) break
       }
     }
   }
@@ -138,13 +150,13 @@ export function eventsForMonth(src: CalendarSources, y: number, m: number): Cale
       dates.add(ymd(y, m, Math.min(base.d, lastDayOf(y, m))))
     }
     for (const d of dates) {
+      if (d < a.date) continue // 아직 오지 않은 기념일은 그 해부터
       const yrs = parse(d)!.y - base.y
       push({ date: d, type: 'anniversary', title: a.title, sub: [a.person, yrs > 0 && a.repeatYearly ? `${yrs}주년` : ''].filter(Boolean).join(' · '), amount: null, outflow: false, rank: 4 })
     }
   }
 
   // 정기 거래 규칙
-  const { from, to } = monthRange(y, m)
   for (const r of src.recurring) {
     if (!r.enabled) continue
     for (const d of occurrences(r, from, to, 40)) {
@@ -153,4 +165,15 @@ export function eventsForMonth(src: CalendarSources, y: number, m: number): Cale
   }
 
   return out.sort((a, b) => a.date.localeCompare(b.date) || a.rank - b.rank || a.title.localeCompare(b.title, 'ko'))
+}
+
+/** today부터 days일 뒤까지(양 끝 포함)의 이벤트. 1월 말처럼 30일이 세 달에 걸쳐도 빠뜨리지 않는다 */
+export function upcomingEvents(eventsOf: (y: number, m: number) => CalendarEvent[], today: string, days: number): CalendarEvent[] {
+  const s = parse(today)
+  if (!s) return []
+  const end = addDaysYmd(today, days)
+  const e = parse(end)!
+  const out: CalendarEvent[] = []
+  for (let i = s.y * 12 + s.m - 1; i <= e.y * 12 + e.m - 1; i++) out.push(...eventsOf(Math.floor(i / 12), (i % 12) + 1))
+  return out.filter((x) => x.date >= today && x.date <= end)
 }

@@ -84,8 +84,8 @@ const next12 = computed(() => {
   for (const p of paths.value) if (!p.error) for (const r of p.result.rows) if (r.date > today && r.date <= end) interest += r.interest
   return interest
 })
-// DSR은 대출 메뉴의 모든 대출(활성 멤버) 기준
-const debt = computed(() => annualDebtService(loans.visibleLoans.value, housing.state.value, loans.state.value.baseDate, today, opts.value))
+// DSR은 대출 메뉴의 모든 대출(활성 멤버, 예시 제외) 기준
+const debt = computed(() => annualDebtService(loans.realLoans.value, housing.state.value, loans.state.value.baseDate, today, opts.value))
 const income = computed(() => opts.value.annualIncome)
 const suggested = computed(() => salaryLast12(ie.transactions.value, today))
 const dsrValue = computed(() => dsr(debt.value.total, income.value))

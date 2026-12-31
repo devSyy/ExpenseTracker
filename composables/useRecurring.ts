@@ -33,13 +33,27 @@ function addRule(input: RecurringRuleInput): { ok: boolean; error?: string; rule
     // 과거 분을 만들지 않으려면 오늘(포함)까지를 이미 처리한 것으로 둔다
     generatedThrough: backfill ? '' : (rest.startDate > today ? '' : today),
     lastRunAt: '',
+    ...(rest.enabled ? {} : { pausedAt: today }),
     createdAt: new Date().toISOString()
   }
   rules.value = [...rules.value, rule]
   return { ok: true, rule }
 }
 
-function updateRule(id: string, patch: Partial<RecurringRule>): { ok: boolean; error?: string } {
+/**
+ * 사용을 끄고 켤 때의 처리 기준선. 다시 켜면 쉬던 기간은 건너뛰고 오늘 분부터 만든다.
+ * 끈 날 바로 다시 켜면(잘못 누른 경우) 아직 입력하지 않은 분이 사라지지 않게 그대로 둔다.
+ */
+function applyPause(prev: RecurringRule, next: RecurringRule, today: string): RecurringRule {
+  if (prev.enabled === next.enabled) return next
+  if (!next.enabled) return { ...next, pausedAt: today }
+  const { pausedAt, ...rest } = next
+  if (pausedAt === today) return rest
+  const yesterday = addDaysYmd(today, -1)
+  return { ...rest, generatedThrough: rest.generatedThrough > yesterday ? rest.generatedThrough : yesterday }
+}
+
+function updateRule(id: string, patch: Partial<RecurringRule>, today: string = todayYmd()): { ok: boolean; error?: string } {
   const idx = rules.value.findIndex((r) => r.id === id)
   if (idx === -1) return { ok: false, error: '규칙을 찾을 수 없습니다' }
   const merged = { ...rules.value[idx], ...patch }
@@ -47,7 +61,7 @@ function updateRule(id: string, patch: Partial<RecurringRule>): { ok: boolean; e
   if (err) return { ok: false, error: err }
   // 시작일을 앞당기면 그 사이 분도 처리 대상이 되도록 기준선을 풀지 않는다(의도치 않은 대량 생성 방지) — 필요하면 '과거분 생성'을 쓴다
   const next = rules.value.slice()
-  next[idx] = merged
+  next[idx] = applyPause(rules.value[idx], merged, today)
   rules.value = next
   return { ok: true }
 }
@@ -72,7 +86,7 @@ function runDue(opts: { onlyAuto?: boolean; ruleId?: string; today?: string } = 
     if (opts.ruleId && r.id !== opts.ruleId) return r
     if (opts.onlyAuto && !r.auto) return r
     const dates = dueDates(r, today)
-    // 처리 기준선은 항상 오늘로 올린다 — 도래한 날짜가 없어도, 이후 시작일을 당기거나 규칙을 켤 때 옛 분이 쏟아지지 않게
+    // 꺼진 규칙은 두고(다시 켤 때 applyPause가 기준선을 올린다), 켜진 규칙은 도래한 날짜가 없어도 오늘로 올린다 — 이후 시작일을 당겨도 옛 분이 쏟아지지 않게
     if (!r.enabled) return r
     let made = 0
     for (const date of dates) {

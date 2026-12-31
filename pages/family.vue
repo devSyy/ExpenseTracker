@@ -9,6 +9,7 @@ import {
   type FamilyMember
 } from '~/composables/useFamily'
 import { withBackupHint } from '~/utils/backupHint'
+import { useExpenses } from '~/composables/useExpenses'
 
 useHead({ title: '가족 관리 · 가계부' })
 
@@ -27,9 +28,12 @@ const {
   addMember,
   updateMember,
   removeMember,
+  heirOf,
   moveMember,
   resetToDefaults
 } = useFamily()
+
+const { countOfMember } = useExpenses()
 
 // ── 토스트 ──
 const toast = ref<{ kind: 'ok' | 'err'; text: string } | null>(null)
@@ -106,7 +110,10 @@ function onRemove(id: string, name: string) {
   if (members.value.length <= 1) {
     notify('err', '최소 한 명의 가족 구성원은 유지되어야 합니다'); return
   }
-  if (!window.confirm(`'${name}' 멤버를 삭제할까요?`)) return
+  const count = countOfMember(id)
+  const heir = heirOf(id)?.name ?? ''
+  const note = count > 0 ? `\n이 구성원의 거래 ${count.toLocaleString('ko-KR')}건은 지워지지 않고 앞으로 '${heir}'의 거래로 합산됩니다.` : ''
+  if (!window.confirm(`'${name}' 멤버를 삭제할까요?${note}`)) return
   if (removeMember(id)) notify('ok', withBackupHint(`'${name}' 삭제됨`))
 }
 

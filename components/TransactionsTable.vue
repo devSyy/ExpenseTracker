@@ -61,7 +61,7 @@ const {
   removeTransactions,
   countMirrored,
   countHousingLinked,
-  ownerOf,
+  displayOwnerOf: ownerOf,
   updateTransactions,
   updatePaymentMethod,
   mappedCategoryOf,
@@ -276,7 +276,7 @@ function togglePaymentChip(name: string) {
 }
 
 // ── 올린 구성원 ──
-// 거래의 소속(ownerOf: memberId, 없으면 주 멤버)을 보여 준다 — 실제로 쓴 사람이 아니라 올린 사람이다.
+// 거래의 소속(memberId, 없으면 주 멤버, 삭제된 구성원이면 기준 멤버)을 보여 준다 — 실제로 쓴 사람이 아니라 올린 사람이다.
 // 구성원이 1명이면 모든 행이 같은 이름이라 컬럼과 필터를 모두 숨긴다.
 const showMembers = computed(() => members.value.length > 1)
 const memberById = computed(() => new Map(members.value.map((m) => [m.id, m])))

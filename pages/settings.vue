@@ -7,6 +7,7 @@ import { useExpenses } from '~/composables/useExpenses'
 import { useIncomeExpense } from '~/composables/useIncomeExpense'
 import { useTaxonomies } from '~/composables/useTaxonomies'
 import { useLocalCurrency } from '~/composables/useLocalCurrency'
+import { useCategoryRefs } from '~/composables/useCategoryRefs'
 import { useMenuVisibility } from '~/composables/useMenuVisibility'
 import { downloadBackup, importFromJSON, type ImportStrategy } from '~/utils/backup'
 import { flushStorage } from '~/utils/storage'
@@ -64,6 +65,7 @@ const {
 } = useTaxonomies()
 
 const { remapCategory: remapIeCategory, remapPayment: remapIePayment } = useIncomeExpense()
+const { countRules, renameRefs, removeRefs } = useCategoryRefs()
 const {
   countByCategory,
   countByPayment,
@@ -158,6 +160,7 @@ function commitEditCategory() {
   // 거래에서 사용 중인 카테고리도 함께 갱신
   const moved = remapCategory(oldName, newName)
   remapIeCategory(oldName, newName)   // 수입/지출 관리에 직접 입력한 항목도 같이
+  renameRefs(oldName, newName)        // 정기 거래·분류 규칙·카테고리 예산·저장한 필터도 같이
   notify('ok', moved > 0 ? `이름 변경됨 · 거래 ${moved}건 갱신` : '이름 변경됨')
   editingCategory.value = null
 }
@@ -196,15 +199,18 @@ function onSortPaymentsAlpha() {
 
 function onRemoveCategory(name: string) {
   const usage = countByCategory(name)
+  const rules = countRules(name)
+  const ruleNote = rules > 0 ? `\n이 카테고리를 쓰는 정기 거래·분류 규칙 ${rules}건도 '${FALLBACK_CATEGORY}'로 바뀝니다.` : ''
   const msg = usage > 0
     ? `'${name}' 카테고리를 사용하는 거래가 ${usage}건 있습니다.\n해당 거래를 '${FALLBACK_CATEGORY}'로 옮긴 뒤 삭제할까요?`
     : `'${name}' 카테고리를 삭제할까요?`
-  if (!window.confirm(msg)) return
+  if (!window.confirm(msg + ruleNote)) return
 
   if (usage > 0) remapCategory(name, FALLBACK_CATEGORY)
   remapIeCategory(name, FALLBACK_CATEGORY)
   const r = removeCategory(name)
   if (!r.ok) return notify('err', r.reason ?? '삭제 실패')
+  removeRefs(name, FALLBACK_CATEGORY)
   notify('ok', usage > 0 ? `삭제됨 · 거래 ${usage}건을 ${FALLBACK_CATEGORY}로 이동` : '삭제됨')
 }
 

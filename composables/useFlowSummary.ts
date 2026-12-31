@@ -39,7 +39,7 @@ function toGroups(map: Map<string, Acc>, signed = false): FlowGroup[] {
 }
 
 function build() {
-const { filteredAllCalc, expenseTotal, incomeFiltered, filters, ownerOf } = useExpenses()
+const { filteredAllCalc, expenseTotal, incomeFiltered, filters, displayOwnerOf: ownerOf } = useExpenses()
 
 const buckets = computed(() => {
   const maps: Record<Bucket, Map<string, Acc>> = { 수입: new Map(), 지출: new Map(), 저축: new Map() }

@@ -36,11 +36,11 @@ const {
   entryCount
 } = useIncomeExpense()
 const { transactions: allDashboardTxs } = useExpenses()
-const { members, activeMembers, primaryMemberId, resolveEntryMember } = useFamily()
+const { members, activeMembers, resolveOwner, resolveEntryMember } = useFamily()
 
 // ── 올린 사람 ── 체크한 구성원이 2명 이상일 때만 고르고 보여 준다
 const showMembers = computed(() => activeMembers.value.length > 1)
-const ownerIdOf = (t: { memberId?: string }) => t.memberId ?? primaryMemberId.value ?? ''
+const ownerIdOf = (t: { memberId?: string }) => resolveOwner(t.memberId) ?? ''
 const ownerOf = (t: { memberId?: string }) => members.value.find((m) => m.id === ownerIdOf(t))
 
 /**

@@ -1,10 +1,11 @@
 // 대출 현황 컴포저블 — loansRepo 위의 계산·액션 레이어.
 import { createId } from '~/utils/id'
 import { computed } from 'vue'
-import { loansRepo, defaultLoanState } from '~/repositories/loansRepository'
+import { loansRepo, defaultLoanState, normalizeLoan } from '~/repositories/loansRepository'
 import { useFamily } from '~/composables/useFamily'
 import { categoryColors } from '~/utils/chartTheme'
 import { localOnly } from '~/utils/syncEngine'
+import { isSampleLoan } from '~/utils/sampleLoans'
 
 export type RepaymentMethod = '원리금균등' | '원금균등' | '만기일시상환' | '리볼빙'
 export type LoanStatus = '정상' | '연체' | '휴면' | '만기'
@@ -74,6 +75,12 @@ const visibleLoans = computed<Loan[]>(() => {
   const fam = useFamily()
   return state.value.loans.filter((l) => fam.isMemberActive(l.memberId))
 })
+
+/** 처음 실행 시 들어간 예시 대출 (utils/sampleLoans.ts) */
+const SAMPLE_LOANS = defaultLoanState().loans
+const isSample = (l: Loan) => isSampleLoan(l, SAMPLE_LOANS)
+/** 예시를 뺀 대출 — 실제로 나갈 돈을 계산하는 곳(캘린더·전망·정기 거래 제안·DSR)에서 쓴다 */
+const realLoans = computed(() => visibleLoans.value.filter((l) => !isSample(l)))
 
 /** 상환 중(= 만기 처리되지 않았고 잔액이 남은) 대출 */
 const activeLoans = computed(() => visibleLoans.value.filter((l) => l.status !== '만기' && l.balance > 0))
@@ -218,7 +225,7 @@ const scheduleRows = computed(() => {
 
 function addLoan(input: Omit<Loan, 'id'>): Loan {
   const fam = useFamily()
-  const loan: Loan = { ...input, id: createId('l_'), memberId: input.memberId ?? fam.primaryMemberId.value ?? undefined }
+  const loan = normalizeLoan({ ...input, id: createId('l_'), memberId: input.memberId ?? fam.primaryMemberId.value ?? undefined })
   state.value = { ...state.value, loans: [...state.value.loans, loan] }
   return loan
 }
@@ -227,7 +234,7 @@ function updateLoan(id: string, patch: Partial<Loan>): boolean {
   const idx = state.value.loans.findIndex((l) => l.id === id)
   if (idx === -1) return false
   const next = state.value.loans.slice()
-  next[idx] = { ...next[idx], ...patch }
+  next[idx] = normalizeLoan({ ...next[idx], ...patch })
   state.value = { ...state.value, loans: next }
   return true
 }
@@ -258,6 +265,8 @@ export function useLoans() {
   return {
     state,
     visibleLoans,
+    realLoans,
+    isSample,
     activeLoans,
     loansByBalance,
     loansByRate,

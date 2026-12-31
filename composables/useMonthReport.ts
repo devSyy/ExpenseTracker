@@ -12,7 +12,7 @@ import { detectCollectionGaps } from '~/utils/dataCheck'
 const memos = reportMemosRepo.state
 
 export function useMonthReport() {
-  const { transactions, calcTransactions, ownerOf } = useExpenses()
+  const { transactions, calcTransactions, displayOwnerOf: ownerOf } = useExpenses()
   const fam = useFamily()
   const tax = useTaxonomies()
 

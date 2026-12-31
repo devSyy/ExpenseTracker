@@ -10,6 +10,7 @@ import {
   type ContractCycle,
   type ContractKind
 } from '~/repositories/contractsRepository'
+import { currentTerm } from '~/utils/contractRenewal'
 import { daysUntil, elapsedRatio, makeId, parseYmd, todayStart, toYmd } from '~/utils/schedule'
 
 const contracts = contractsRepo.state
@@ -23,6 +24,10 @@ export type ContractStatus = '예정' | '진행중' | '임박' | '만료' | '해
 export interface ContractView {
   contract: Contract
   status: ContractStatus
+  /** 지금 계약 기간의 종료일. 자동 갱신 계약은 저장된 종료일이 지나면 다음 갱신일로 넘어간다. 무기한이면 빈 문자열 */
+  endDate: string
+  /** 지금까지 자동 갱신된 횟수 */
+  renewals: number
   /** 종료일까지 남은 일수. 무기한이면 null */
   daysLeft: number | null
   /** 갱신·해지 통보 기한 날짜 (종료일 − noticeDays). 없으면 null */
@@ -65,12 +70,15 @@ function statusOf(c: Contract, daysLeft: number | null, noticeDaysLeft: number |
 }
 
 function toView(c: Contract): ContractView {
-  const daysLeft = c.endDate ? daysUntil(c.endDate) : null
+  const term = c.autoRenew && !c.terminated && c.endDate
+    ? currentTerm(c.startDate, c.endDate, toYmd(todayStart()))
+    : { startDate: c.startDate, endDate: c.endDate, renewals: 0 }
+  const daysLeft = term.endDate ? daysUntil(term.endDate) : null
 
   let noticeDate: string | null = null
   let noticeDaysLeft: number | null = null
-  if (c.endDate && c.noticeDays !== null && c.noticeDays > 0) {
-    const end = parseYmd(c.endDate)
+  if (term.endDate && c.noticeDays !== null && c.noticeDays > 0) {
+    const end = parseYmd(term.endDate)
     if (end) {
       const d = new Date(end)
       d.setDate(d.getDate() - c.noticeDays)
@@ -81,11 +89,13 @@ function toView(c: Contract): ContractView {
 
   return {
     contract: c,
+    endDate: term.endDate,
+    renewals: term.renewals,
     status: statusOf(c, daysLeft, noticeDaysLeft),
     daysLeft,
     noticeDate,
     noticeDaysLeft,
-    progress: elapsedRatio(c.startDate, c.endDate),
+    progress: elapsedRatio(term.startDate, term.endDate),
     monthlyAmount: toMonthlyAmount(c.amount, c.cycle)
   }
 }
