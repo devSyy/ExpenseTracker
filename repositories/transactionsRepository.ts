@@ -81,7 +81,9 @@ export const transactionsRepo = createRepository<Transaction[]>({
     }
     return null
   },
-  autoPersist: false
+  autoPersist: false,
+  // 거래 편집은 모두 배열과 바뀐 항목을 새로 만들어 대입한다 (제자리 수정 금지)
+  shallow: true
 })
 
 export const transactionsMetaRepo = createRepository<MetaShape | null>({

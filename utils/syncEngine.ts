@@ -534,10 +534,15 @@ async function diffKeys(keysToScan: string[]): Promise<boolean> {
   // rid 계산(비동기)을 먼저 끝낸다. 아래 비교·기록은 await 없이 한 번에 실행해야
   // 그 사이 끝난 pull/push의 shadow·outbox 기록을 덮어쓰지 않는다(S-2)
   // 기다리는 동안 값이 또 바뀔 수 있으므로, 기다림 없이 한 바퀴를 돌 때까지 반복한다
+  // 마지막 바퀴에는 기다림이 없으므로 그때 읽은 값이 곧 현재 값이다 — 다시 파싱하지 않고 아래 비교에 쓴다
+  const current = new Map<string, { value: unknown; items: Map<string | null, unknown> }>()
   for (let fetched = true; fetched;) {
     fetched = false
     for (const key of keysToScan) {
-      for (const id of extract(configFor(key), storage.getRaw(key) ?? undefined).keys()) {
+      const value = storage.getRaw(key) ?? undefined
+      const items = extract(configFor(key), value)
+      current.set(key, { value, items })
+      for (const id of items.keys()) {
         if (ridCache.has(ridCacheKey(key, id))) continue
         await ridFor(key, id)
         fetched = true
@@ -554,12 +559,14 @@ async function diffKeys(keysToScan: string[]): Promise<boolean> {
 
   for (const key of keysToScan) {
     if (held.has(key)) continue
-    const value = storage.getRaw(key) ?? undefined
-    const items = extract(configFor(key), value)
+    const { value, items } = current.get(key)!
     const seen = new Set<string>()
-    // 정규화는 비용이 있어 필요할 때 키당 한 번만 계산한다
+    // 정규화는 비용이 있어 필요할 때만 한다 — 항목별로 나눌 수 있으면 그 항목만, 아니면 키 전체를 한 번만
+    const itemwise = configFor(key).itemwise === true
     let norm: Map<string | null, string> | null = null
-    const normOf = (id: string | null, h: string) => (norm ??= normalizedHashes(key, value)).get(id) ?? h
+    const normOf = (id: string | null, h: string) => itemwise
+      ? normalizedHashOf(key, id, items.get(id))
+      : (norm ??= normalizedHashes(key, value)).get(id) ?? h
 
     for (const [id, data] of items) {
       const rid = ridCache.get(ridCacheKey(key, id))!
@@ -665,14 +672,20 @@ async function pushBatches(rids: string[]): Promise<void> {
       const box = outbox()
       let shadowChanged = false
       let boxChanged = false
+      // 저장 키는 묶음당 한 번만 파싱한다 (이 블록에는 await가 없어 그사이 값이 바뀌지 않는다)
+      const itemsByKey = new Map<string, Map<string | null, unknown>>()
+      const itemsOf = (key: string) => {
+        let m = itemsByKey.get(key)
+        if (!m) itemsByKey.set(key, (m = extract(configFor(key), storage.getRaw(key) ?? undefined)))
+        return m
+      }
       for (const rid of batch) {
         if (!box.has(rid)) continue   // 그사이 pull에서 LWW로 빠졌다
         const s = shadow[rid]
         if (!s) { box.delete(rid); boxChanged = true; continue }
         let data: unknown | null = null
         if (!s.d) {
-          const value = storage.getRaw(s.k) ?? undefined
-          data = extract(configFor(s.k), value).get(s.id) ?? null
+          data = itemsOf(s.k).get(s.id) ?? null
           if (data == null) {
             // 기록 이후 사라졌다 → 삭제로 보낸다 (다음 diff도 같은 결론)
             shadow[rid] = { ...s, h: '', d: 1 }

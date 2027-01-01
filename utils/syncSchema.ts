@@ -22,6 +22,8 @@ export interface KeyConfig {
   include?: (item: Record<string, unknown>) => boolean
   /** 값이 없을 때 path 컨테이너를 새로 만드는 방법 */
   emptyContainer?: () => Record<string, unknown>
+  /** 정규화가 항목끼리 독립적이라 바뀐 항목만 따로 정규화해도 결과가 같다 (큰 목록의 변경 감지 비용을 줄인다) */
+  itemwise?: boolean
 }
 
 const EXPLICIT: Record<string, Omit<KeyConfig, 'key'>> = {
@@ -30,6 +32,7 @@ const EXPLICIT: Record<string, Omit<KeyConfig, 'key'>> = {
     mode: 'collection',
     idField: 'id',
     path: 'transactions',
+    itemwise: true,
     include: (t) => !(typeof t.ieSourceId === 'string' && t.ieSourceId !== ''),
     emptyContainer: () => ({ v: 1, savedAt: new Date().toISOString(), fileName: '', transactions: [] })
   },

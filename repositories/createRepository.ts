@@ -3,7 +3,7 @@
 // UI(컴포저블/페이지)는 storage를 직접 만지지 않고, 도메인별 Repository를 통해서만
 // 데이터를 읽고 쓴다. Repository는 reactive한 state를 노출하고, 옵션에 따라
 // 변경을 자동 영속화하거나(autoPersist:true) 명시적 save() 호출에서만 저장한다.
-import { ref, watch, type Ref } from 'vue'
+import { ref, shallowRef, watch, type Ref } from 'vue'
 import { storage } from '~/utils/storage'
 
 export interface RepositoryOptions<T> {
@@ -20,6 +20,13 @@ export interface RepositoryOptions<T> {
    * false: 명시적 save() 호출에서만 저장 (예: 엑셀 업로드처럼 명시 저장 UX).
    */
   autoPersist?: boolean
+  /**
+   * true면 state를 통째로 교체할 때만 변경을 감지한다(shallowRef). 항목이 수천 건인 큰 목록용 —
+   * 깊은 반응형이면 항목의 필드를 읽을 때마다 추적 비용이 붙어 한 건만 고쳐도 화면이 수백 ms 멈춘다.
+   * 항목이나 배열을 제자리에서 고치면 화면에도 저장에도 반영되지 않으므로 항상 새 값을 대입해야 한다.
+   * 자동 저장은 깊은 변경 감시에 기대므로 autoPersist:false와 함께만 쓴다.
+   */
+  shallow?: boolean
 }
 
 export interface Repository<T> {
@@ -68,7 +75,7 @@ export function normalizeForSync(key: string, raw: unknown): unknown | undefined
 
 export function createRepository<T>(opts: RepositoryOptions<T>): Repository<T> {
   const initial = loadInitial(opts)
-  const state = ref(initial) as Ref<T>
+  const state = (opts.shallow ? shallowRef(initial) : ref(initial)) as Ref<T>
 
   if (opts.autoPersist !== false) {
     // 깊은 변경까지 추적해 자동 영속화
