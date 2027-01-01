@@ -91,6 +91,12 @@ const salaryRange = (tiers: readonly { maxSalary: number | null }[], i: number):
 const tierIndex = (tiers: readonly { maxSalary: number | null }[], salary: number | null): number =>
   salary === null || salary <= 0 ? -1 : tiers.findIndex((t) => t.maxSalary === null || salary <= t.maxSalary)
 
+/** 추가한도 대상 구분 이름 — 결과가 없으면(총급여 미입력) 기준표에서 읽는다 */
+const extraNames = (res: DeductionResult, rules: DeductionRules): string => {
+  const list = res.extraBuckets.length ? res.extraBuckets : rules.extraLimit[rules.extraLimit.length - 1]?.buckets ?? []
+  return list.filter((b) => !(b === 'transit' && rules.transitFollowsPayment)).map((b) => BUCKET_LABEL[b]).join('·')
+}
+
 const bucketName = (b: RatedBucket, rules: DeductionRules): string => `${BUCKET_LABEL[b]}(${pct(rules.rates[b])})`
 
 export function explainDeduction(key: TermKey, x: ExplainInput): Explanation {
@@ -129,6 +135,7 @@ export function explainDeduction(key: TermKey, x: ExplainInput): Explanation {
       if (x.salary !== null && rules.cultureMaxSalary !== null && x.salary > rules.cultureMaxSalary) {
         out.notes.push(`총급여가 ${manWon(rules.cultureMaxSalary)}을 넘어 문화체육 사용분은 원래 결제수단(신용·체크)으로 옮겨 계산했어요.`)
       }
+      if (rules.transitFollowsPayment) out.notes.push('대중교통 사용분은 원래 결제수단(신용·체크)으로 옮겨 계산했어요.')
       out.links.push({ label: '자동 판정이 애매한 거래 확인', view: 'review' }, { label: '결제수단 공제 구분 정하기', view: 'rules' })
       break
     }
@@ -211,7 +218,7 @@ export function explainDeduction(key: TermKey, x: ExplainInput): Explanation {
     }
 
     case 'extraLimit': {
-      const buckets = res.extraBuckets.length ? res.extraBuckets.map((b) => BUCKET_LABEL[b]).join('·') : '전통시장·대중교통'
+      const buckets = extraNames(res, rules)
       out.summary = `기본한도를 다 채운 뒤에도 ${buckets} 사용분은 추가한도까지 더 공제받을 수 있어요.`
       out.formula = '추가공제 = min(기본한도를 넘은 공제 가능액, 추가한도, 추가 대상 사용액 × 공제율)'
       const at = tierIndex(rules.extraLimit, x.salary)
@@ -231,7 +238,7 @@ export function explainDeduction(key: TermKey, x: ExplainInput): Explanation {
         { label: '추가공제 (세 값 중 가장 작은 값)', value: won(res.extra), strong: true }
       )
       if (res.base < res.baseLimit) out.notes.push('아직 기본한도를 다 채우지 않아 추가공제는 없어요. 기본한도를 넘는 부분부터 추가공제가 붙어요.')
-      if (rules.transitFollowsPayment) out.notes.push('기준표에서 대중교통을 결제수단 공제율로 계산하도록 켜 두어 대중교통은 추가한도 대상에서 빠졌어요.')
+      if (rules.transitFollowsPayment) out.notes.push('대중교통은 결제수단 공제율로 계산해서 추가한도 대상이 아니에요.')
       if (x.salary !== null && rules.cultureMaxSalary !== null && x.salary > rules.cultureMaxSalary) {
         out.notes.push(`총급여가 ${manWon(rules.cultureMaxSalary)}을 넘어 문화체육은 추가한도 대상이 아니에요.`)
       }
@@ -269,13 +276,13 @@ export function explainDeduction(key: TermKey, x: ExplainInput): Explanation {
       )
       if (hr.totalUsage < hr.threshold) out.notes.push('아직 공제 기준금액 전이라 결제 구성을 알기 어려워 신용카드만 쓴다고 보고 계산했어요.')
       out.notes.push(`체크카드(${pct(rules.rates.debit)}) 비중이 높을수록 공제율이 높아 더 적은 지출로 한도에 닿아요.`)
-      out.notes.push('전통시장·대중교통 등 추가한도 대상은 기본한도를 넘어도 추가한도까지 공제돼요.')
+      out.notes.push(`추가한도 대상(${extraNames(res, rules)})은 기본한도를 넘어도 추가한도까지 공제돼요.`)
       break
     }
 
     case 'excess': {
       out.summary = '기본한도를 다 채운 뒤 쓴 일반 사용액이에요. 이 금액은 더 써도 공제가 늘지 않아요.'
-      out.formula = '초과분 = 공제 대상 사용액 − 한도 도달 사용액 (추가한도가 남은 동안 전통시장·대중교통 등은 제외)'
+      out.formula = `초과분 = 공제 대상 사용액 − 한도 도달 사용액 (추가한도가 남은 동안 ${extraNames(res, rules)}은 제외)`
       if (noSalary || !x.headroom) { needSalary(); break }
       const hr = x.headroom
       out.rows.push(

@@ -65,7 +65,7 @@ const barMax = computed(() => {
   return r ? Math.max(r.totalUsage, r.threshold, 1) : 1
 })
 
-/** 기본한도 여유일 때 체크카드보다 공제율이 높은 특별 구분 — 전통시장, (개편안이 아니면) 대중교통 */
+/** 기본한도 여유일 때 체크카드보다 공제율이 높은 특별 구분 — 전통시장, (2026년까지) 대중교통 */
 const specialBuckets = computed<RatedBucket[]>(() => {
   const rules = d.rules.value
   const list: RatedBucket[] = ['market', 'transit']
@@ -307,6 +307,9 @@ const chart = computed(() => {
           </table>
           <p v-if="cur.profile.salary && d.rules.value.cultureMaxSalary !== null && cur.profile.salary > d.rules.value.cultureMaxSalary" class="mt-1 text-[11px] text-slate-400">
             총급여가 {{ man(d.rules.value.cultureMaxSalary) }} 원을 넘어 문화체육 사용분은 원래 결제수단 공제율로 계산했어요.
+          </p>
+          <p v-if="d.rules.value.transitFollowsPayment" class="mt-1 text-[11px] text-slate-400" data-test="deduction-transit-note">
+            대중교통 사용분은 결제수단 공제율로 계산해서 신용카드·체크·현금 사용액에 넣었어요.
           </p>
         </div>
 

@@ -145,7 +145,7 @@ export interface EarnerSummary {
   monthlyCumulative: number[]
   /** 거래가 있는 달 */
   monthsWithData: number[]
-  /** 지금까지 구분별 사용액 (문화 상한·개편안 되돌리기 전) — 맞벌이 비교에서 다시 계산할 때 */
+  /** 지금까지 구분별 사용액 (문화 상한·대중교통 되돌리기 전) — 맞벌이 비교에서 다시 계산할 때 */
   rawUsage: BucketAmounts
   cultureFallback: { credit: number; debit: number }
   transitFallback: { credit: number; debit: number }

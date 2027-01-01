@@ -7,7 +7,7 @@ import { sortRows } from '~/utils/tableSort'
 import { useCardDeduction } from '~/composables/useCardDeduction'
 import { useTaxonomies } from '~/composables/useTaxonomies'
 import { DEFAULT_CATEGORY_MAP, CULTURE_CATEGORY } from '~/utils/cardDeduction'
-import { BUCKET_LABEL, RATED_BUCKETS, type DeductionBucket, type RatedBucket } from '~/utils/deductionRules'
+import { BUCKET_LABEL, RATED_BUCKETS, bucketRateLabel, type DeductionBucket, type RatedBucket } from '~/utils/deductionRules'
 
 const emit = defineEmits<{ (e: 'notify', kind: 'ok' | 'err', text: string): void }>()
 const d = useCardDeduction()
@@ -96,10 +96,8 @@ const paySorter = useTableSort(
 )
 // ── 가맹점 규칙 (구분 점검에서 ‘같은 가맹점에 계속 적용’으로 만든 것) ──
 type MerchantRow = (typeof d.merchantRules.value)[number]
-const MERCHANT_TEXT: Record<DeductionBucket, string> = {
-  credit: '일반 결제 (결제수단대로)', debit: '일반 결제 (결제수단대로)', culture: '문화체육 30%', market: '전통시장 40%',
-  transit: '대중교통 40%', excluded: '공제 제외', none: '카드 결제 아님'
-}
+const merchantText = (b: DeductionBucket) =>
+  b === 'credit' || b === 'debit' ? '일반 결제 (결제수단대로)' : bucketRateLabel(b, r.value)
 const merchantSorter = useTableSort(
   () => d.merchantRules.value,
   {
@@ -128,11 +126,17 @@ function setMap(category: string, v: string) {
   <div class="space-y-5">
     <section>
       <div class="flex items-center justify-between flex-wrap gap-2 mb-2">
-        <h4 class="text-sm font-semibold text-slate-800">{{ d.year.value }}년 기준표</h4>
+        <h4 class="text-sm font-semibold text-slate-800">{{ d.year.value }}년 기준표 <span v-if="hasOverride" class="text-xs font-normal text-amber-700">직접 고친 값 적용 중</span></h4>
         <button v-if="hasOverride" type="button" class="px-2 py-1 rounded border border-slate-300 bg-white text-xs" @click="resetRules">기본값으로</button>
       </div>
       <div v-if="d.rulesFallbackFrom.value" class="mb-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
         {{ d.year.value }}년 기준표가 앱에 없어 {{ d.rulesFallbackFrom.value }}년 값을 쓰고 있어요. 세법 변경 여부를 확인해 주세요.
+      </div>
+      <div v-if="r.changes?.length && !d.rulesFallbackFrom.value" class="mb-2 rounded-lg border border-blue-100 bg-blue-50 px-3 py-2 text-xs text-blue-900" data-test="deduction-changes">
+        <div class="font-semibold">{{ d.year.value }}년 사용분부터 바뀐 점</div>
+        <ul class="mt-1 list-disc pl-4 space-y-0.5">
+          <li v-for="c in r.changes" :key="c">{{ c }}</li>
+        </ul>
       </div>
       <div class="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
         <div class="rounded-lg border border-slate-200 p-3 space-y-1.5">
@@ -143,9 +147,10 @@ function setMap(category: string, v: string) {
           </label>
           <label v-for="b in RATED_BUCKETS" :key="b" class="flex items-center justify-between gap-2">
             <span>{{ BUCKET_LABEL[b] }}</span>
-            <span><input type="number" step="1" min="0" max="100" class="w-16 rounded-md border-slate-300 text-xs py-1 text-right" :value="Math.round(r.rates[b] * 100)" @change="setRate(b, $event.target as HTMLInputElement)" /> %</span>
+            <span v-if="b === 'transit' && r.transitFollowsPayment" class="py-1 text-slate-500">결제수단 공제율</span>
+            <span v-else><input type="number" step="1" min="0" max="100" class="w-16 rounded-md border-slate-300 text-xs py-1 text-right" :value="Math.round(r.rates[b] * 100)" @change="setRate(b, $event.target as HTMLInputElement)" /> %</span>
           </label>
-          <div class="text-slate-400">문화체육은 총급여 {{ man(r.cultureMaxSalary) }} 원 이하만</div>
+          <div class="text-slate-400">{{ r.cultureMaxSalary === null ? '문화체육은 총급여와 관계없이 적용' : `문화체육은 총급여 ${man(r.cultureMaxSalary)} 원 이하만` }}</div>
           <label class="flex items-start gap-1.5 pt-1 text-slate-600">
             <input
               type="checkbox"
@@ -154,7 +159,7 @@ function setMap(category: string, v: string) {
               @change="d.setRulesOverride(d.year.value, { transitFollowsPayment: ($event.target as HTMLInputElement).checked })"
             />
             <span>대중교통을 결제수단 공제율(신용 15%·체크 30%)로 계산하고 추가한도 대상에서 빼기
-              <span class="block text-slate-400">2027년 사용분 정부 개편안(국회 미확정). 확정되면 그 연도 기준표에서 켜세요.</span></span>
+              <span class="block text-slate-400">2027년 사용분부터 적용되는 방식이에요. 2026년까지는 꺼 두세요.</span></span>
           </label>
         </div>
         <div class="rounded-lg border border-slate-200 p-3 space-y-2">
@@ -178,7 +183,10 @@ function setMap(category: string, v: string) {
         </div>
       </div>
       <p class="mt-2 text-[11px] text-slate-400">
-        근거: 조세특례제한법 제126조의2 · 시행령 제121조의2 (2026년 사용분 기준). 2027년 이후 세법이 바뀌면 이 표를 고치거나 앱 업데이트를 기다려 주세요.
+        근거: {{ r.source ?? '조세특례제한법 제126조의2 · 시행령 제121조의2' }}. 이후 세법이 바뀌면 이 표를 고치거나 앱 업데이트를 기다려 주세요.
+      </p>
+      <p v-if="d.year.value >= 2027" class="mt-1 text-[11px] text-slate-400">
+        기본공제 소득요건은 2027년부터 소득금액 300만 원(근로소득만이면 총급여 750만 원) 이하로 올랐지만, 가족 카드 사용액 합산과 자녀 한도 가산은 2027년 1월 2일 기준 시행령상 아직 100만 원(총급여 500만 원) 이하예요.
       </p>
     </section>
 
@@ -252,7 +260,7 @@ function setMap(category: string, v: string) {
                   :aria-label="`${m.label} 가맹점 규칙 구분`"
                   @change="setMerchant(m, ($event.target as HTMLSelectElement).value)"
                 >
-                  <option v-for="c in (['credit', 'culture', 'market', 'transit', 'excluded', 'none'] as DeductionBucket[])" :key="c" :value="c">{{ MERCHANT_TEXT[c] }}</option>
+                  <option v-for="c in (['credit', 'culture', 'market', 'transit', 'excluded', 'none'] as DeductionBucket[])" :key="c" :value="c">{{ merchantText(c) }}</option>
                 </select>
               </td>
               <td class="py-1 text-right">

@@ -87,9 +87,9 @@ test('총급여 미입력이면 공제 계산 안 함', () => {
 })
 
 test('rulesFor: 기준표 없는 연도는 이전 가장 가까운 연도 값 + 알림, 사용자 수정은 덮는다', () => {
-  const r = rulesFor(2027)
-  assert.equal(r.fallbackFrom, 2026)
-  assert.equal(r.rules.year, 2027)
+  const r = rulesFor(2028)
+  assert.equal(r.fallbackFrom, 2027)
+  assert.equal(r.rules.year, 2028)
   assert.equal(r.rules.baseLimit[0]!.perChild, 500_000)
   const o = rulesFor(2026, { 2026: { rates: { transit: 0.8 } as any } })
   assert.equal(o.fallbackFrom, null)

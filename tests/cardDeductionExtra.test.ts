@@ -60,7 +60,7 @@ test('spendToFillBase: 기본한도 여유일 때 전통시장(40%)이 체크(30
   assert.equal(spendToFillBase(r, R, 'credit'), 1700 * M)
 })
 
-// ── 2027 개편안 옵션 (A-3) ──
+// ── 대중교통 결제수단 공제율 (2027년 사용분부터) ──
 
 test('transitFollowsPayment: 대중교통을 원래 결제수단 공제율로, 추가 대상에서도 빠짐', () => {
   const R27: DeductionRules = { ...R, year: 2027, transitFollowsPayment: true }

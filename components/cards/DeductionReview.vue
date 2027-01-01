@@ -7,7 +7,7 @@
 import { computed, ref } from 'vue'
 import { useCardDeduction, type DedRow } from '~/composables/useCardDeduction'
 import { useFamily } from '~/composables/useFamily'
-import type { DeductionBucket } from '~/utils/deductionRules'
+import { bucketRateLabel, type DeductionBucket } from '~/utils/deductionRules'
 import { formatGrouped } from '~/utils/format'
 import { useTableSort } from '~/composables/useTableSort'
 import { sortRows } from '~/utils/tableSort'
@@ -27,10 +27,8 @@ const FILTERS: { value: Filter; label: string }[] = [
 ]
 // 'none' = 카드·현금영수증 결제가 아님(카드로 잘못 잡힌 계좌이체 등). '공제 제외'는 카드 결제지만 법상 제외되는 것
 const CHOICES: DeductionBucket[] = ['credit', 'debit', 'culture', 'market', 'transit', 'excluded', 'none']
-const CHOICE_TEXT: Record<DeductionBucket, string> = {
-  credit: '신용카드 15%', debit: '체크·현금 30%', culture: '문화체육 30%', market: '전통시장 40%', transit: '대중교통 40%',
-  excluded: '공제 제외', none: '카드 결제 아님'
-}
+/** 구분 이름의 공제율은 선택한 연도 기준표에서 읽는다 (2027년부터 대중교통은 결제수단대로) */
+const choiceText = (b: DeductionBucket) => bucketRateLabel(b, d.rules.value)
 
 const overrides = computed(() => d.state.value.overrides)
 const list = computed<DedRow[]>(() => {
@@ -92,7 +90,7 @@ function preview(g: Group): string {
 
 function onGroupConfirm(g: Group) {
   d.dismissReview(g.rows.map((r) => r.tx.id))
-  emit('notify', 'ok', `${g.rows.length}건을 지금 판정(${g.bucket ? CHOICE_TEXT[g.bucket] : '—'})대로 확인했어요`)
+  emit('notify', 'ok', `${g.rows.length}건을 지금 판정(${g.bucket ? choiceText(g.bucket) : '—'})대로 확인했어요`)
 }
 // 가맹점 규칙으로 저장 — 켜 두면 고른 구분을 같은 거래 내용(가맹점)의 앞으로 올 거래에도 적용한다 (설계 §4-5, P2)
 const MERCHANT_PREF = 'cards:deduction:merchantRule'
@@ -109,11 +107,11 @@ function onGroupSet(g: Group, v: string) {
   if (asRule.value) {
     const descs = distinctDescs(g.rows)
     d.setMerchantRules(descs, v as DeductionBucket, ids)
-    emit('notify', 'ok', `가맹점 ${descs.length}곳(${g.rows.length}건)을 ${CHOICE_TEXT[v as DeductionBucket]}(으)로 정했어요 — 앞으로 올 거래에도 적용돼요`)
+    emit('notify', 'ok', `가맹점 ${descs.length}곳(${g.rows.length}건)을 ${choiceText(v as DeductionBucket)}(으)로 정했어요 — 앞으로 올 거래에도 적용돼요`)
     return
   }
   d.setOverrides(ids, v as DeductionBucket)
-  emit('notify', 'ok', `${g.rows.length}건을 ${CHOICE_TEXT[v as DeductionBucket]}(으)로 지정했어요`)
+  emit('notify', 'ok', `${g.rows.length}건을 ${choiceText(v as DeductionBucket)}(으)로 지정했어요`)
 }
 
 // ── 한 건씩 보기 ──
@@ -150,13 +148,13 @@ function onSet(r: DedRow, v: string) {
       emit('notify', 'ok', `‘${r.tx.description}’ 가맹점 규칙을 지우고 자동 판정으로 되돌렸어요`)
     } else {
       d.setMerchantRules([r.tx.description], v as DeductionBucket, [r.tx.id])
-      emit('notify', 'ok', `‘${r.tx.description}’을(를) 가맹점 규칙으로 ${CHOICE_TEXT[v as DeductionBucket]}(으)로 정했어요`)
+      emit('notify', 'ok', `‘${r.tx.description}’을(를) 가맹점 규칙으로 ${choiceText(v as DeductionBucket)}(으)로 정했어요`)
     }
     return
   }
   if (v === 'auto') d.setOverride(r.tx.id, null)
   else d.setOverride(r.tx.id, v as DeductionBucket)
-  emit('notify', 'ok', v === 'auto' ? '자동 판정으로 되돌렸어요' : `‘${r.tx.description}’을(를) ${CHOICE_TEXT[v as DeductionBucket]}(으)로 지정했어요`)
+  emit('notify', 'ok', v === 'auto' ? '자동 판정으로 되돌렸어요' : `‘${r.tx.description}’을(를) ${choiceText(v as DeductionBucket)}(으)로 지정했어요`)
 }
 function onConfirm(r: DedRow) {
   d.dismissReview([r.tx.id])
@@ -218,7 +216,7 @@ function onConfirmAll() {
             </div>
           </button>
           <div v-if="g.bucket" class="flex items-center gap-1 flex-wrap">
-            <span class="text-[11px] text-slate-500">지금: <b>{{ CHOICE_TEXT[g.bucket] }}</b></span>
+            <span class="text-[11px] text-slate-500">지금: <b>{{ choiceText(g.bucket) }}</b></span>
             <button v-if="filter === 'review'" type="button" class="px-2 py-1 rounded border border-slate-300 bg-white text-xs" @click="onGroupConfirm(g)">맞음 · 확인</button>
             <select
               class="rounded-md border-slate-300 text-xs py-1"
@@ -227,7 +225,7 @@ function onConfirmAll() {
               @change="onGroupSet(g, ($event.target as HTMLSelectElement).value); ($event.target as HTMLSelectElement).value = ''"
             >
               <option value="">모두 바꾸기…</option>
-              <option v-for="c in CHOICES" :key="c" :value="c" :disabled="c === g.bucket">{{ CHOICE_TEXT[c] }}</option>
+              <option v-for="c in CHOICES" :key="c" :value="c" :disabled="c === g.bucket">{{ choiceText(c) }}</option>
             </select>
           </div>
         </div>
@@ -248,8 +246,8 @@ function onConfirmAll() {
                   :aria-label="`${r.tx.description} 공제 구분`"
                   @change="onSet(r, ($event.target as HTMLSelectElement).value)"
                 >
-                  <option value="auto">{{ r.tx.id in overrides ? '자동 판정으로' : `자동: ${CHOICE_TEXT[r.cls.bucket]}` }}</option>
-                  <option v-for="c in CHOICES" :key="c" :value="c">{{ CHOICE_TEXT[c] }}</option>
+                  <option value="auto">{{ r.tx.id in overrides ? '자동 판정으로' : `자동: ${choiceText(r.cls.bucket)}` }}</option>
+                  <option v-for="c in CHOICES" :key="c" :value="c">{{ choiceText(c) }}</option>
                 </select>
               </td>
             </tr>
@@ -289,8 +287,8 @@ function onConfirmAll() {
                   :aria-label="`${r.tx.description} 공제 구분`"
                   @change="onSet(r, ($event.target as HTMLSelectElement).value)"
                 >
-                  <option value="auto">{{ r.tx.id in overrides ? '자동 판정으로' : `자동: ${CHOICE_TEXT[r.cls.bucket]}` }}</option>
-                  <option v-for="c in CHOICES" :key="c" :value="c">{{ CHOICE_TEXT[c] }}</option>
+                  <option value="auto">{{ r.tx.id in overrides ? '자동 판정으로' : `자동: ${choiceText(r.cls.bucket)}` }}</option>
+                  <option v-for="c in CHOICES" :key="c" :value="c">{{ choiceText(c) }}</option>
                 </select>
                 <button v-if="filter === 'review'" type="button" class="px-2 py-1 rounded border border-slate-300 bg-white text-xs" @click="onConfirm(r)">확인</button>
               </div>

@@ -84,11 +84,11 @@ test('추가한도: 기본한도 여유면 추가공제 없음 안내', () => {
   assert.ok(e.notes.some((n) => n.includes('아직 기본한도를 다 채우지 않아')))
 })
 
-test('추가한도: 대중교통 개편안을 켜면 대상에서 빠진다', () => {
+test('추가한도: 대중교통을 결제수단 공제율로 계산하면 대상에서 빠진다', () => {
   const rules = { ...R, transitFollowsPayment: true }
   const e = explainDeduction('extraLimit', input(EX1, 6000 * M, {}, rules))
   assert.ok(!row(e, '추가 대상 공제액')!.includes('대중교통') && !e.summary.includes('대중교통'))
-  assert.ok(e.notes.some((n) => n.includes('대중교통은 추가한도 대상에서 빠졌어요')))
+  assert.ok(e.notes.some((n) => n.includes('대중교통은 결제수단 공제율로 계산해서 추가한도 대상이 아니에요')))
 })
 
 test('총급여가 없으면 계산 줄 없이 입력 안내', () => {
@@ -113,9 +113,9 @@ test('연말 예상이면 제목이 연말 예상 공제액', () => {
 })
 
 test('기준표 대체 연도 안내', () => {
-  const rules = { ...R, year: 2027 }
-  const e = explainDeduction('threshold', input(EX1, 6000 * M, { fallbackFrom: 2026 }, rules))
-  assert.ok(e.notes.some((n) => n.includes('2027년 기준표가 아직 없어 2026년 값')))
+  const rules = { ...R, year: 2028 }
+  const e = explainDeduction('threshold', input(EX1, 6000 * M, { fallbackFrom: 2027 }, rules))
+  assert.ok(e.notes.some((n) => n.includes('2028년 기준표가 아직 없어 2027년 값')))
 })
 
 test('최대 공제액·한도 도달 사용액·초과분 팝업', async () => {

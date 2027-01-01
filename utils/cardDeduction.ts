@@ -134,7 +134,7 @@ function basePaymentBucket(t: DedTx, ctx: ClassifyContext): { bucket: DeductionB
  */
 export function classifyTx(t: DedTx, ctx: ClassifyContext, override?: DeductionBucket): Classified {
   const c = classifyInner(t, ctx, override)
-  // 문화체육·대중교통은 조건(총급여 상한, 2027 개편안의 대중교통 결제수단 공제율)에 따라 원래 결제수단 구분으로
+  // 문화체육·대중교통은 조건(총급여 상한, 2027년부터 대중교통은 결제수단 공제율)에 따라 원래 결제수단 구분으로
   // 되돌아갈 수 있어 원래 구분을 함께 들고 다닌다
   if ((c.bucket === 'culture' || c.bucket === 'transit') && !c.fallback) {
     c.fallback = basePaymentBucket(t, ctx).bucket === 'debit' ? 'debit' : 'credit'
@@ -344,7 +344,7 @@ const FILL_ORDER: RatedBucket[][] = [['credit'], ['debit', 'culture'], ['market'
 /**
  * 근로자 1명의 공제액 (설계 §6-3).
  * cultureFallback: 문화체육 사용액 중 원래 신용/체크였던 금액 — 총급여가 문화 상한을 넘으면 그 구분으로 되돌린다.
- * transitFallback: 대중교통 사용액 중 원래 신용/체크였던 금액 — 기준표 transitFollowsPayment(2027 개편안)면 그 구분으로 되돌린다.
+ * transitFallback: 대중교통 사용액 중 원래 신용/체크였던 금액 — 기준표 transitFollowsPayment(2027년 사용분부터)면 그 구분으로 되돌린다.
  */
 export function computeDeduction(
   rawUsage: BucketAmounts,
